@@ -6,7 +6,52 @@ test("catalog stays the one-time packages and checkout stays closed", () => {
   const catalog = handlePay("GET", "/api/packages", {}, "");
   assert.deepEqual(catalog.body.packages.map((item) => item.id), ["p70", "p99", "p140", "p700"]);
   assert.equal(catalog.body.payments, false);
-  assert.equal(handlePay("POST", "/api/alipay", {}, "").body.ok, false);
+  assert.equal(handlePay("POST", "/api/alipay", {}, "").status, 404);
+  assert.equal(handlePay("POST", "/api/pay", {}, "").status, 404);
+  assert.equal(handlePay("GET", "/api/alipay/notify", {}, "").status, 404);
+});
+
+test("a local order stays pending and an Alipay notify does not pay it", () => {
+  const account = handlePay("POST", "/api/accounts", { clientId: "desk_1" }, "");
+  const again = handlePay("POST", "/api/accounts", { clientId: "desk_1" }, "");
+  assert.equal(again.body.account.id, account.body.account.id);
+  const placed = handlePay("POST", "/api/orders", { accountId: account.body.account.id, packageId: "p70" }, "");
+  assert.equal(placed.body.ok, true);
+  assert.equal(placed.body.order.status, "pending");
+  assert.equal(placed.body.payUrl, undefined);
+  const notify = handlePay("POST", "/api/alipay/notify", { out_trade_no: placed.body.order.id, trade_status: "TRADE_SUCCESS", sign: "nope" }, "");
+  assert.equal(notify.body, "failure");
+  assert.equal(handlePay("GET", `/api/orders/${placed.body.order.id}`, {}, "").status, 404);
+});
+
+test("a signed-in order uses the session user and is hidden without that bearer", () => {
+  const created = handlePay("POST", "/api/auth/register", { email: "buyer@b.c", password: "long-enough" }, "");
+  const authorization = `Bearer ${created.body.token}`;
+  const placed = handlePay("POST", "/api/orders", { packageId: "p140" }, authorization);
+  assert.equal(placed.body.order.accountId, created.body.user.id);
+  assert.equal(placed.body.order.status, "pending");
+  assert.equal(placed.body.payUrl, undefined);
+  assert.equal(handlePay("POST", "/api/orders", { accountId: created.body.user.id, packageId: "p99" }, authorization).body.ok, true);
+  assert.equal(handlePay("POST", "/api/orders", { accountId: "someone-else", packageId: "p70" }, authorization).status, 400);
+  assert.equal(handlePay("GET", `/api/orders/${placed.body.order.id}`, {}, authorization).body.order.status, "pending");
+  assert.equal(handlePay("GET", `/api/orders/${placed.body.order.id}`, {}, "").status, 404);
+  assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).body.user.id, created.body.user.id);
+});
+
+test("an Alipay notify that does not verify is failure and does not add turns", () => {
+  const created = handlePay("POST", "/api/auth/register", { email: "notify@b.c", password: "long-enough" }, "");
+  const authorization = `Bearer ${created.body.token}`;
+  const before = handlePay("GET", "/api/board", {}, authorization).body;
+  const notify = handlePay("POST", "/api/alipay/notify", {
+    out_trade_no: "probe", total_amount: "70.00", trade_status: "TRADE_SUCCESS", sign: "not-a-signature",
+  }, "");
+  assert.equal(notify.status, 200);
+  assert.equal(notify.type, "text");
+  assert.equal(notify.body, "failure");
+  const after = handlePay("GET", "/api/board", {}, authorization).body;
+  assert.equal(after.turns, before.turns);
+  assert.equal(after.total, before.total);
+  assert.notEqual(notify.body, "success");
 });
 
 test("email register then login, and a China phone code, mint a session", () => {
@@ -29,6 +74,13 @@ test("a signed-in user gets three turns, then the quota gate closes", () => {
     const settled = handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/settle`, { text: "ok" }, authorization);
     assert.equal(settled.body.task.status, "done");
   }
-  assert.equal(handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization).body.ok, false);
+  const refused = handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization);
+  assert.equal(refused.body.ok, false);
+  assert.equal(refused.body.total, 0);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+  const order = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization);
+  assert.equal(order.body.order.status, "pending");
+  assert.equal(order.body.order.accountId, created.body.user.id);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.total, 0);
+  assert.equal(handlePay("POST", "/api/chat", { messages: [] }, authorization).status, 404);
 });

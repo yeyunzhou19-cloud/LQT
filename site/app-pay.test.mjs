@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { handlePay } from "../commercial/pay/server.mjs";
+import {
+  alipayPagePayUrl,
+  chatUrl,
+  cloudRunUrl,
+  endpoints,
+  orderBody,
+  packageTurns,
+  paymentNote,
+  publicNote,
+  quotaLine,
+  readPayment,
+  startCheckout,
+} from "./public/app/pay.js";
+
+const home = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+const app = readFileSync(new URL("./public/app/index.html", import.meta.url), "utf8");
+const token = "ab".repeat(32);
+
+function payFetch(input, init) {
+  const url = new URL(String(input));
+  const headers = new Headers(init?.headers);
+  const body = init?.body ? JSON.parse(String(init.body)) : {};
+  const result = handlePay(init?.method ?? "GET", url.pathname, body, headers.get("authorization") ?? "");
+  const text = result.type === "text" ? String(result.body) : JSON.stringify(result.body);
+  return Promise.resolve(new Response(text, {
+    status: result.status,
+    headers: { "content-type": result.type === "text" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" },
+  }));
+}
+
+test("the homepage keeps the published Windows packages and paid-beta copy", () => {
+  assert.match(home, /lingqitu-0\.1\.0-setup\.exe/);
+  assert.match(home, /75974824 字节。SHA256 a20af3322c5cc40d29ea0bb524aa5b7da84c155fcf45e8168b072b04177bfdc5/);
+  assert.match(home, /lingqitu-0\.1\.0-portable\.exe/);
+  assert.match(home, /75693909 字节。SHA256 17a20cab8c15e6e9993ae8ba5e52c1b5ca8cff331b1bbc416e53751ce49bba50/);
+  assert.match(home, /https:\/\/github.com\/yeyunzhou19-cloud\/LQT\/issues/);
+  assert.equal(home.includes("lingqitu/issues"), false);
+  assert.equal(home.includes("真支付暂不开放"), false);
+  assert.equal(home.includes("公测期暂不开放真支付"), false);
+  assert.match(home, /付费公测/);
+  assert.match(home, /\.\/styles\.css/);
+  assert.match(readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8"), /appId: com\.lingqitu\.app/);
+});
+
+test("the web app chats on the US host and buys with the signed-in order call", () => {
+  assert.match(app, /from "\.\/pay\.js"/);
+  assert.match(app, /chatUrl\(ends\.us\)/);
+  assert.match(app, /cloudRunUrl\(ends\.us\)/);
+  assert.match(app, /ends\.pay \+ "\/api\/cloud\/tasks"/);
+  assert.equal(app.includes("vgyryo.com/api/chat"), false);
+  assert.equal(app.includes("8787/api/chat"), false);
+  assert.equal(app.includes("真支付暂不开放"), false);
+  assert.equal(app.includes("公测期暂不开放真支付"), false);
+  assert.match(app, /付费公测/);
+  assert.ok(app.indexOf("window.open(result.payUrl") > app.indexOf("if (!result.ok)"));
+  assert.match(app, /JSON\.stringify\(\{ messages, token, taskId \}\)/);
+  assert.equal(/gpt-|claude|模型选择/.test(app), false);
+});
+
+test("hosts, package turns, and the Alipay link stay narrow", () => {
+  assert.deepEqual(endpoints("localhost"), { pay: "http://127.0.0.1:8787", us: "http://127.0.0.1:8788" });
+  assert.deepEqual(endpoints("vgyryo.com"), { pay: "https://vgyryo.com", us: "https://us.vgyryo.com" });
+  assert.equal(chatUrl("https://us.vgyryo.com"), "https://us.vgyryo.com/api/chat");
+  assert.equal(chatUrl("http://127.0.0.1:8788"), "http://127.0.0.1:8788/api/chat");
+  assert.equal(chatUrl("https://vgyryo.com"), "");
+  assert.equal(chatUrl("http://127.0.0.1:8787"), "");
+  assert.equal(cloudRunUrl("https://us.vgyryo.com"), "https://us.vgyryo.com/api/cloud/run");
+  assert.equal(cloudRunUrl("https://vgyryo.com"), "");
+  assert.equal(alipayPagePayUrl("https://openapi.alipay.com/gateway.do?x=1"), "https://openapi.alipay.com/gateway.do?x=1");
+  assert.equal(alipayPagePayUrl("http://openapi.alipay.com/gateway.do"), "");
+  assert.equal(alipayPagePayUrl("https://openapi.alipay.com/other"), "");
+  assert.equal(alipayPagePayUrl("https://user:pass@openapi.alipay.com/gateway.do"), "");
+  assert.deepEqual(orderBody("p99", "user-1"), { accountId: "user-1", packageId: "p99" });
+  assert.deepEqual(orderBody("p70", ""), { packageId: "p70" });
+  assert.equal(orderBody("p18", "user-1"), null);
+  assert.equal(packageTurns("140.00"), 140);
+  assert.equal(packageTurns("700.00"), 700);
+  assert.equal(packageTurns("140"), null);
+  assert.equal(quotaLine({ turns: 3, total: 0 }), "未购买，还可对话 3 次。额度 total 是 0。");
+  assert.equal(quotaLine({ quota: { turns: 70, total: 70 } }), "已购 70 次，还可对话 70 次。");
+  assert.equal(paymentNote({ status: "paid" }), "已支付。");
+  assert.equal(paymentNote({ status: "pending" }), "待支付。");
+  assert.equal(paymentNote({ status: "closed" }), "还不能确认已支付。");
+  assert.equal(publicNote("gpt-5 unavailable"), "网络错误，稍后重试");
+});
+
+test("a local order and an unsigned notify stay unpaid", async () => {
+  const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough" }, "");
+  assert.equal(created.body.user.turns, 3);
+  assert.equal(created.body.user.total, 0);
+  const authorization = `Bearer ${created.body.token}`;
+  const placed = handlePay("POST", "/api/orders", { accountId: created.body.user.id, packageId: "p70" }, authorization);
+  assert.equal(placed.body.order.status, "pending");
+  assert.equal(placed.body.payUrl, undefined);
+  const checkout = await startCheckout(payFetch, "http://127.0.0.1:8787", created.body.token, "p70", created.body.user.id);
+  assert.equal(checkout.ok, false);
+  const pending = await readPayment(payFetch, "http://127.0.0.1:8787", created.body.token, placed.body.order.id);
+  assert.deepEqual(pending, { ok: false, status: "pending", note: "待支付。" });
+  const notify = handlePay("POST", "/api/alipay/notify", { out_trade_no: placed.body.order.id, trade_status: "TRADE_SUCCESS", sign: "nope" }, "");
+  assert.equal(notify.body, "failure");
+  const after = await readPayment(payFetch, "http://127.0.0.1:8787", created.body.token, placed.body.order.id);
+  assert.equal(after.ok, false);
+  assert.equal(after.status, "pending");
+  const board = handlePay("GET", "/api/board", {}, authorization);
+  assert.equal(board.body.turns, 3);
+  assert.equal(board.body.total, 0);
+});
+
+test("signed-in checkout posts the bearer and confirms paid only from the order read", async () => {
+  const seen = {};
+  const opened = await startCheckout(async (input, init) => {
+    seen.url = String(input);
+    seen.body = String(init?.body);
+    seen.authorization = new Headers(init?.headers).get("authorization");
+    return new Response(JSON.stringify({
+      ok: true,
+      order: { id: "o1", status: "pending", packageId: "p99" },
+      payUrl: "https://openapi.alipay.com/gateway.do?out_trade_no=o1",
+    }), { status: 200 });
+  }, "https://vgyryo.com", token, "p99", "user-1");
+  assert.deepEqual(opened, { ok: true, orderId: "o1", status: "pending", payUrl: "https://openapi.alipay.com/gateway.do?out_trade_no=o1" });
+  assert.equal(seen.url, "https://vgyryo.com/api/orders");
+  assert.deepEqual(JSON.parse(seen.body), { accountId: "user-1", packageId: "p99" });
+  assert.equal(seen.authorization, `Bearer ${token}`);
+
+  const packageOnly = await startCheckout(async (_input, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), { packageId: "p140" });
+    return new Response(JSON.stringify({
+      ok: true,
+      order: { id: "o2", status: "pending" },
+      payUrl: "https://evil.example/gateway.do",
+    }), { status: 200 });
+  }, "https://vgyryo.com", token, "p140");
+  assert.equal(packageOnly.ok, false);
+
+  const paid = await readPayment(async (input, init) => {
+    assert.equal(String(input), "https://vgyryo.com/api/orders/o1");
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
+    return new Response(JSON.stringify({ ok: true, order: { id: "o1", status: "paid" } }), { status: 200 });
+  }, "https://vgyryo.com", token, "o1");
+  assert.equal(paid.ok, true);
+  assert.equal(paid.status, "paid");
+  assert.equal(paid.note, "已支付。");
+
+  const other = await readPayment(async () => new Response(JSON.stringify({ ok: true, order: { id: "o1", status: "closed" } }), { status: 200 }), "https://vgyryo.com", token, "o1");
+  assert.equal(other.ok, false);
+  assert.equal(other.note, "还不能确认已支付。");
+});

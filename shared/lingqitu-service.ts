@@ -1,10 +1,18 @@
-/** 灵启途 public hosts and the account API the live site actually serves.
- * Payments stay off: the public beta does not open a real checkout. */
+/** 灵启途 public hosts.
+ * The model stream is a direct call to the US host. Shenzhen authenticates, opens
+ * the quota task, and settles it. Shenzhen does not hold the upstream model key.
+ * Alipay's browser return is an https URL. lingqitu://pay/success is only the
+ * in-app follow-up and is not sent to Alipay. */
+
+import { publicHostError } from "./chat-completion-text.ts";
 
 export const LINGQITU_PRODUCT_NAME = "灵启途";
 export const LINGQITU_SITE_ORIGIN = "https://vgyryo.com";
 export const LINGQITU_US_ORIGIN = "https://us.vgyryo.com";
 export const LINGQITU_REPOSITORY = "https://github.com/yeyunzhou19-cloud/LQT";
+/** https://vgyryo.com/app/ answers. Alipay must not be given the custom scheme. */
+export const LINGQITU_ALIPAY_RETURN_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
+export const LINGQITU_PAY_SUCCESS_LINK = "lingqitu://pay/success";
 
 export const LINGQITU_WEB_APP_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_CLIENT_URL = `${LINGQITU_SITE_ORIGIN}/#client`;
@@ -19,10 +27,6 @@ export const LINGQITU_CLOUD_RUN_URL = `${LINGQITU_US_ORIGIN}/api/cloud/run`;
 /** The published web app uses these loopback origins when it is opened on this machine. */
 export const LINGQITU_LOCAL_PAY_ORIGIN = "http://127.0.0.1:8787";
 export const LINGQITU_LOCAL_US_ORIGIN = "http://127.0.0.1:8788";
-
-/** Public beta copy on https://vgyryo.com : login works, checkout does not. */
-export const LINGQITU_PAYMENTS_LIVE = false;
-export const LINGQITU_PAYMENTS_CLOSED = "公测期暂不开放真支付。";
 
 export interface LingqituPackage {
   id: string;
@@ -44,9 +48,52 @@ export function lingqituEndpoints(hostname: string): LingqituEndpoints {
   return { pay: LINGQITU_SITE_ORIGIN, us: LINGQITU_US_ORIGIN };
 }
 
-export function lingqituTaskUrl(taskId: string, action?: "approve" | "deny" | "settle"): string {
-  const base = `${LINGQITU_SITE_ORIGIN}/api/${action === "approve" || action === "deny" ? "tasks" : "cloud/tasks"}/${encodeURIComponent(taskId)}`;
+export function lingqituTaskUrl(taskId: string, action?: "approve" | "deny" | "settle", origin = LINGQITU_SITE_ORIGIN): string {
+  const base = `${origin}/api/${action === "approve" || action === "deny" ? "tasks" : "cloud/tasks"}/${encodeURIComponent(taskId)}`;
   return action ? `${base}/${action}` : base;
+}
+
+/** Completion URL. Shenzhen's origin is refused: the model stream does not hop through it. */
+export function lingqituDirectChatUrl(usOrigin: string): string {
+  let url: URL;
+  try { url = new URL(usOrigin); } catch { throw new Error("模型请求只能发往美区"); }
+  const localUs = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost") && url.port === "8788";
+  const liveUs = url.protocol === "https:" && url.hostname === "us.vgyryo.com" && url.port === "";
+  if ((!localUs && !liveUs) || url.username || url.password || url.pathname !== "/") throw new Error("模型请求只能发往美区");
+  return `${url.origin}/api/chat`;
+}
+
+export function lingqituCloudRunUrl(usOrigin: string): string {
+  return lingqituDirectChatUrl(usOrigin).replace(/\/api\/chat$/, "/api/cloud/run");
+}
+
+export interface LingqituQuota {
+  turns?: number;
+  total?: number;
+}
+
+function whole(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Quota fields the task or board response actually carries. Absent fields stay absent. */
+export function readLingqituQuota(body: unknown): LingqituQuota {
+  if (!body || typeof body !== "object") return {};
+  const record = body as Record<string, unknown>;
+  const nested = record.quota && typeof record.quota === "object" && !Array.isArray(record.quota)
+    ? record.quota as Record<string, unknown>
+    : record;
+  const turns = whole(nested.turns);
+  const total = whole(nested.total);
+  return { ...(turns === undefined ? {} : { turns }), ...(total === undefined ? {} : { total }) };
+}
+
+/** Catalog amounts are yuan with two decimals. Purchased turns equal that yuan amount. */
+export function packageTurns(amount: string): number | null {
+  if (!/^\d+\.\d{2}$/.test(amount)) return null;
+  const value = Number(amount);
+  if (!Number.isInteger(value) || value <= 0) return null;
+  return value;
 }
 
 const SESSION = /^[a-f0-9]{64}$/i;
@@ -97,9 +144,152 @@ export async function loginLingqitu(email: string, password: string, fetchImpl: 
   return { ok: false, message: typeof record.message === "string" ? record.message : "网络错误，稍后重试" };
 }
 
-/** Checkout is not called. The public beta does not open real payments. */
-export function purchaseLingqituPackage(_packageId: string): { ok: false; message: string } {
-  return { ok: false, message: LINGQITU_PAYMENTS_CLOSED };
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PACKAGE_ID = /^p(?:70|99|140|700)$/;
+
+/** Alipay page pay. Anything else is not opened and is not a paid order. */
+export function alipayPagePayUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  let url: URL;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== "https:" || url.hostname !== "openapi.alipay.com" || url.pathname !== "/gateway.do" || url.username || url.password) return null;
+  return url.href;
+}
+
+export async function createLingqituAccount(
+  payOrigin: string,
+  clientId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; accountId: string } | { ok: false; message: string }> {
+  if (!CLIENT_ID.test(clientId)) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/accounts`, {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: JSON.stringify({ clientId }),
+  });
+  const body = await readJson(response);
+  const account = body && typeof body === "object" ? (body as { ok?: unknown; account?: { id?: unknown } }).account : undefined;
+  const accountId = typeof account?.id === "string" ? account.id : "";
+  if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true && accountId) return { ok: true, accountId };
+  return { ok: false, message: publicHostError(body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "") };
+}
+
+export interface LingqituOrder {
+  id: string;
+  accountId: string;
+  packageId: string;
+  amount: string;
+  currency: string;
+  subject: string;
+  status: string;
+}
+
+function readOrder(value: unknown): LingqituOrder | null {
+  if (!value || typeof value !== "object") return null;
+  const order = value as Record<string, unknown>;
+  if (typeof order.id !== "string" || typeof order.status !== "string" || typeof order.packageId !== "string") return null;
+  return {
+    id: order.id,
+    accountId: typeof order.accountId === "string" ? order.accountId : "",
+    packageId: order.packageId,
+    amount: typeof order.amount === "string" ? order.amount : "",
+    currency: typeof order.currency === "string" ? order.currency : "",
+    subject: typeof order.subject === "string" ? order.subject : "",
+    status: order.status,
+  };
+}
+
+const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+/** user.id from login, register, or GET /api/auth/me. Empty when the body has none. */
+export function lingqituUserId(body: unknown): string {
+  if (!body || typeof body !== "object") return "";
+  const id = (body as { user?: { id?: unknown } }).user?.id;
+  return typeof id === "string" && ACCOUNT_ID.test(id) ? id : "";
+}
+
+/** A bearer attaches the order to that user. accountId may be sent only when it is that same user id. */
+export async function placeLingqituOrder(
+  payOrigin: string,
+  input: { packageId: string; accountId?: string; token?: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; order: LingqituOrder; payUrl: string | null } | { ok: false; message: string }> {
+  if (!PACKAGE_ID.test(input.packageId)) return { ok: false, message: "网络错误，稍后重试" };
+  const token = input.token ? lingqituSessionToken(input.token) : "";
+  const accountId = input.accountId && ACCOUNT_ID.test(input.accountId) ? input.accountId : "";
+  if (!accountId && !token) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/orders`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(accountId ? { accountId, packageId: input.packageId } : { packageId: input.packageId }),
+  });
+  const body = await readJson(response);
+  const record = body && typeof body === "object" ? body as { ok?: unknown; order?: unknown; payUrl?: unknown; message?: unknown } : null;
+  const order = readOrder(record?.order);
+  if (record?.ok === true && order) return { ok: true, order, payUrl: alipayPagePayUrl(record.payUrl) };
+  return { ok: false, message: publicHostError(typeof record?.message === "string" ? record.message : "") };
+}
+
+export async function fetchLingqituMe(
+  payOrigin: string,
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; accountId: string } | { ok: false; message: string }> {
+  const session = lingqituSessionToken(token);
+  if (!session) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/auth/me`, {
+    headers: { accept: "application/json", authorization: `Bearer ${session}` },
+  });
+  const body = await readJson(response);
+  const accountId = lingqituUserId(body);
+  if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true && accountId) return { ok: true, accountId };
+  return { ok: false, message: publicHostError(body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "") };
+}
+
+export async function fetchLingqituOrder(
+  payOrigin: string,
+  orderId: string,
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; order: LingqituOrder } | { ok: false; message: string }> {
+  const session = lingqituSessionToken(token);
+  if (!session || !/^[A-Za-z0-9_-]{1,80}$/.test(orderId)) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/orders/${encodeURIComponent(orderId)}`, {
+    headers: { accept: "application/json", authorization: `Bearer ${session}` },
+  });
+  const body = await readJson(response);
+  const record = body && typeof body === "object" ? body as { ok?: unknown; order?: unknown; message?: unknown } : null;
+  const order = readOrder(record?.order);
+  if (record?.ok === true && order) return { ok: true, order };
+  return { ok: false, message: publicHostError(typeof record?.message === "string" ? record.message : "") };
+}
+
+/** A signed-in checkout uses the session bearer and never POST /api/accounts.
+ * clientId is only the signed-out path and cannot credit the chat account. */
+export async function startLingqituCheckout(
+  payOrigin: string,
+  packageId: string,
+  auth: { token: string; accountId?: string } | { clientId: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; orderId: string; status: string; payUrl: string } | { ok: false; message: string }> {
+  const placed = "token" in auth
+    ? await placeLingqituOrder(payOrigin, {
+      packageId,
+      token: auth.token,
+      ...(auth.accountId ? { accountId: auth.accountId } : {}),
+    }, fetchImpl)
+    : await (async () => {
+      const account = await createLingqituAccount(payOrigin, auth.clientId, fetchImpl);
+      if (!account.ok) return account;
+      return placeLingqituOrder(payOrigin, { accountId: account.accountId, packageId }, fetchImpl);
+    })();
+  if (!placed.ok) return placed;
+  if (!placed.payUrl) return { ok: false, message: "网络错误，稍后重试" };
+  return { ok: true, orderId: placed.order.id, status: placed.order.status, payUrl: placed.payUrl };
 }
 
 export interface LingqituChatTurn {
@@ -111,6 +301,7 @@ export interface LingqituOpenedTask {
   ok: boolean;
   taskId?: string;
   message?: string;
+  quota?: LingqituQuota;
 }
 
 /** Shenzhen opens a task before the US gateway will answer. A refused task is the quota gate. */
@@ -135,8 +326,63 @@ export async function openLingqituTask(
   if (!body || typeof body !== "object") return { ok: false, message: "网络错误，稍后重试" };
   const record = body as { ok?: unknown; message?: unknown; task?: { id?: unknown } };
   const taskId = typeof record.task?.id === "string" ? record.task.id : "";
-  if (record.ok === true && taskId) return { ok: true, taskId };
-  return { ok: false, message: typeof record.message === "string" ? record.message : "网络错误，稍后重试" };
+  const quota = readLingqituQuota(body);
+  const withQuota = Object.keys(quota).length ? { quota } : {};
+  if (record.ok === true && taskId) return { ok: true, taskId, ...withQuota };
+  return { ok: false, message: publicHostError(typeof record.message === "string" ? record.message : ""), ...withQuota };
+}
+
+export interface LingqituBoardTask {
+  id: string;
+  title: string;
+  body: string;
+  status: string;
+}
+
+export async function fetchLingqituBoard(
+  payOrigin: string,
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ tasks: LingqituBoardTask[]; quota: LingqituQuota } | null> {
+  const session = lingqituSessionToken(token);
+  if (!session) return null;
+  const response = await fetchImpl(`${payOrigin}/api/board`, {
+    headers: { accept: "application/json", authorization: `Bearer ${session}` },
+  });
+  const body = await readJson(response);
+  if (!body || typeof body !== "object" || (body as { ok?: unknown }).ok !== true) return null;
+  const tasks = Array.isArray((body as { tasks?: unknown }).tasks)
+    ? (body as { tasks: unknown[] }).tasks.flatMap((row) => {
+      if (!row || typeof row !== "object") return [];
+      const task = row as Record<string, unknown>;
+      if (typeof task.id !== "string" || typeof task.status !== "string") return [];
+      return [{
+        id: task.id,
+        title: typeof task.title === "string" ? task.title : "",
+        body: typeof task.body === "string" ? task.body : "",
+        status: task.status,
+      }];
+    })
+    : [];
+  return { tasks, quota: readLingqituQuota(body) };
+}
+
+export async function reviewLingqituTask(
+  payOrigin: string,
+  token: string,
+  taskId: string,
+  decision: "approve" | "deny",
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const session = lingqituSessionToken(token);
+  if (!session) return false;
+  const response = await fetchImpl(lingqituTaskUrl(taskId, decision, payOrigin), {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${session}` },
+    body: "{}",
+  });
+  const body = await readJson(response);
+  return Boolean(body && typeof body === "object" && (body as { ok?: unknown }).ok === true);
 }
 
 /** The body the published web app posts to POST /api/chat. */
@@ -144,20 +390,4 @@ export function lingqituChatBody(token: string, messages: readonly LingqituChatT
   return JSON.stringify({ messages, token: lingqituSessionToken(token), taskId });
 }
 
-/** One SSE block from POST /api/chat, the same delta the web app reads. */
-export function takeLingqituDelta(block: string): string {
-  const data = block
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(5).trim())
-    .join("\n");
-  if (!data || data === "[DONE]") return "";
-  try {
-    const row = JSON.parse(data) as { choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[] };
-    const choice = row.choices?.[0];
-    const source = choice?.delta ?? choice?.message;
-    return typeof source?.content === "string" ? source.content : "";
-  } catch {
-    return "";
-  }
-}
+export { takeChatCompletionDelta as takeLingqituDelta } from "./chat-completion-text.ts";

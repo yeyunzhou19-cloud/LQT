@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>灵启途</title>
+    <meta name="description" content="灵启途网页端。登录后看看板，跟灵启途说一句。" />
+    <meta name="theme-color" content="#f3f3f5" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f3f3f5;
+        --panel: #ffffff;
+        --ink: #1a1a1d;
+        --muted: #8b8c94;
+        --line: rgba(26, 26, 29, 0.08);
+        --gray: #f1f1f3;
+        --shadow: 0 1px 1px rgba(22, 23, 28, 0.04), 0 8px 24px rgba(22, 23, 28, 0.05);
+        font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Source Han Sans SC", "WenQuanYi Micro Hei", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; }
+      body { min-height: 100vh; background: var(--bg); color: var(--ink); }
+      button, input, textarea { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+      a { color: inherit; }
+      .column { width: min(440px, calc(100% - 32px)); margin: 0 auto; padding: 20px 0 48px; }
+      .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .word { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 560; }
+      .word img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
+      .text { border: 0; background: transparent; color: var(--ink); font-size: 14px; font-weight: 560; padding: 0; }
+      .card, .lane, .bubble, .composer {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        box-shadow: var(--shadow);
+      }
+      .card { margin-top: 28px; padding: 22px; border-radius: 28px; }
+      h1 { margin: 8px 0 0; font-size: 32px; font-weight: 640; }
+      .quiet { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+      label { display: block; margin-top: 16px; color: var(--muted); font-size: 13px; }
+      input, textarea {
+        width: 100%;
+        margin-top: 6px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--gray);
+        padding: 10px 12px;
+      }
+      textarea { min-height: 72px; resize: vertical; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+      .btn, .ghost {
+        min-height: 40px;
+        padding: 0 16px;
+        border-radius: 999px;
+        border: 0;
+        font-size: 14px;
+        font-weight: 560;
+      }
+      .btn { background: var(--ink); color: #fff; }
+      .ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+      .note { min-height: 1.4em; margin: 12px 0 0; color: #8c3a3a; font-size: 13px; }
+      #package-list { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 12px; }
+      #package-list .ghost { text-align: left; }
+      #pay-note { color: var(--muted); }
+      #pay-note.error { color: #8c3a3a; }
+      .board { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
+      .lane { padding: 14px 16px 16px; border-radius: 22px; }
+      .lane h2 { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 600; }
+      .task { width: 100%; text-align: left; border: 0; background: var(--gray); border-radius: 14px; padding: 10px 12px; margin-top: 8px; }
+      .task strong { display: block; font-weight: 560; }
+      .task em { color: var(--muted); font-style: normal; font-size: 12px; }
+      .detail { margin: 8px 2px 0; color: var(--ink); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+      .log { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+      .turn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+      .turn.mine { align-items: flex-end; }
+      .who { margin: 0; color: var(--muted); font-size: 12px; }
+      .bubble { max-width: 100%; margin: 0; padding: 10px 16px; border-radius: 18px; background: var(--gray); font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+      .turn.mine .bubble { background: var(--ink); color: #f5f5f6; border-color: transparent; }
+      .composer { margin-top: 12px; padding: 12px; border-radius: 24px; }
+      .empty { margin: 0; color: var(--muted); font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <div class="column">
+      <header class="top">
+        <a class="word" href="/">
+          <img src="/brand.png" alt="" width="36" height="36" />
+          灵启途
+        </a>
+        <button class="text" id="logout" type="button" hidden>退出</button>
+      </header>
+
+      <section class="card" id="gate">
+        <p class="quiet">网页端</p>
+        <h1>灵启途</h1>
+        <p class="quiet">用邮箱登录。看板记在账户上，这句话交给云端接着说。</p>
+        <p class="quiet">付费公测。套餐 70、99、140、700 元，对话次数与金额相同。未购买时有 3 次对话，额度 total 是 0。</p>
+        <p class="quiet">这页能登录和看看板。桌面队友要能在场、办事、连续。能进不等于已经成熟。</p>
+        <form id="login">
+          <label>邮箱<input name="email" type="email" autocomplete="username" required /></label>
+          <label>密码<input name="password" type="password" autocomplete="current-password" required /></label>
+          <div class="row"><button class="btn" type="submit">进入</button></div>
+          <p class="note" id="login-note" role="status"></p>
+        </form>
+      </section>
+
+      <section id="desk" hidden>
+        <section class="lane" id="packages" aria-label="套餐">
+          <h2>套餐</h2>
+          <p class="quiet">套餐 70、99、140、700 元，对话次数与金额相同。</p>
+          <p class="quiet" id="quota"></p>
+          <div id="package-list"></div>
+          <div class="row"><button class="ghost" id="refresh-pay" type="button">查看是否已支付</button></div>
+          <p class="note" id="pay-note" role="status"></p>
+        </section>
+        <div class="board" id="board" aria-label="看板"></div>
+        <div class="log" id="log" aria-live="polite"></div>
+        <form class="composer" id="composer">
+          <label class="quiet" for="draft">跟我说一件就好</label>
+          <textarea id="draft" name="draft" placeholder="跟我说一件就好"></textarea>
+          <div class="row">
+            <button class="btn" type="submit">发送</button>
+            <button class="ghost" id="handoff" type="button">放在云端</button>
+          </div>
+          <p class="note" id="chat-note" role="status"></p>
+        </form>
+      </section>
+    </div>
+    <script type="module">
+      import { chatUrl, cloudRunUrl, endpoints, packageTurns, publicNote, quotaLine, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
+      const SESSION_KEY = "lingqitu.session"
+      const ORDER_KEY = "lingqitu.order"
+      const ends = endpoints(location.hostname)
+      const history = []
+      let token = readToken()
+      let userId = ""
+      let openId = ""
+      let timer = 0
+
+      const gate = document.querySelector("#gate")
+      const desk = document.querySelector("#desk")
+      const logout = document.querySelector("#logout")
+      const loginNote = document.querySelector("#login-note")
+      const chatNote = document.querySelector("#chat-note")
+      const board = document.querySelector("#board")
+      const log = document.querySelector("#log")
+
+      document.querySelector("#login").addEventListener("submit", (event) => {
+        event.preventDefault()
+        const form = event.currentTarget
+        void signIn(form.email.value, form.password.value)
+      })
+      document.querySelector("#composer").addEventListener("submit", (event) => {
+        event.preventDefault()
+        void sendDraft(false)
+      })
+      document.querySelector("#handoff").addEventListener("click", () => {
+        void sendDraft(true)
+      })
+      document.querySelector("#refresh-pay").addEventListener("click", () => {
+        void refreshPay()
+      })
+      logout.addEventListener("click", () => {
+        void signOut()
+      })
+
+      if (token) void enter()
+
+      function readToken() {
+        const value = localStorage.getItem(SESSION_KEY) || ""
+        return /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : ""
+      }
+
+      async function signIn(email, password) {
+        loginNote.textContent = ""
+        const result = await postJson(ends.pay + "/api/auth/login", { email, password })
+        if (!result || result.ok !== true || typeof result.token !== "string") {
+          loginNote.textContent = messageOf(result)
+          return
+        }
+        token = result.token.toLowerCase()
+        userId = userIdOf(result)
+        localStorage.setItem(SESSION_KEY, token)
+        await enter()
+      }
+
+      async function signOut() {
+        await postJson(ends.pay + "/api/auth/logout", {}, token)
+        localStorage.removeItem(SESSION_KEY)
+        sessionStorage.removeItem(ORDER_KEY)
+        token = ""
+        userId = ""
+        window.clearInterval(timer)
+        gate.hidden = false
+        desk.hidden = true
+        logout.hidden = true
+      }
+
+      async function enter() {
+        gate.hidden = true
+        desk.hidden = false
+        logout.hidden = false
+        await loadMe()
+        await loadPackages()
+        await refreshPay()
+        await refreshBoard()
+        window.clearInterval(timer)
+        timer = window.setInterval(() => void refreshBoard(), 4000)
+      }
+
+      async function loadMe() {
+        if (userId) return
+        userId = userIdOf(await getJson(ends.pay + "/api/auth/me", token))
+      }
+
+      async function loadPackages() {
+        const list = document.querySelector("#package-list")
+        list.replaceChildren()
+        const result = await getJson(ends.pay + "/api/packages", "")
+        const rows = result && Array.isArray(result.packages) ? result.packages : []
+        for (const item of rows) {
+          if (!item || !/^p(?:70|99|140|700)$/.test(String(item.id))) continue
+          const turns = packageTurns(item.amount)
+          const button = document.createElement("button")
+          button.type = "button"
+          button.className = "ghost"
+          const count = turns === null ? "" : " · " + turns + " 次"
+          button.textContent = String(item.title || item.id) + " · " + String(item.currency || "") + " " + String(item.amount || "") + count
+          button.addEventListener("click", () => { void buy(item.id) })
+          list.append(button)
+        }
+      }
+
+      function setPayNote(text, failed) {
+        const payNote = document.querySelector("#pay-note")
+        payNote.textContent = text
+        payNote.classList.toggle("error", Boolean(failed))
+      }
+
+      async function buy(packageId) {
+        setPayNote("", false)
+        await loadMe()
+        const result = await startCheckout(fetch, ends.pay, token, packageId, userId)
+        if (!result.ok) {
+          setPayNote(result.message, true)
+          return
+        }
+        sessionStorage.setItem(ORDER_KEY, result.orderId)
+        setPayNote("待支付。", false)
+        window.open(result.payUrl, "_blank", "noopener,noreferrer")
+      }
+
+      function storedOrderId() {
+        const query = safeId(new URLSearchParams(location.search).get("orderId") || "")
+        if (query) sessionStorage.setItem(ORDER_KEY, query)
+        return query || safeId(sessionStorage.getItem(ORDER_KEY) || "")
+      }
+
+      async function refreshPay() {
+        const orderId = storedOrderId()
+        if (!orderId || !token) return
+        const view = await readPayment(fetch, ends.pay, token, orderId)
+        setPayNote(view.note, !view.ok && view.status !== "pending")
+      }
+
+      async function refreshBoard() {
+        const result = await getJson(ends.pay + "/api/board", token)
+        if (!result || result.ok !== true || !Array.isArray(result.tasks)) {
+          if (result && result.ok === false) chatNote.textContent = messageOf(result)
+          return
+        }
+        const quota = document.querySelector("#quota")
+        if (quota) quota.textContent = quotaLine(result)
+        paintBoard(result.tasks)
+      }
+
+      function paintBoard(tasks) {
+        board.replaceChildren()
+        for (const lane of [
+          ["running", "进行中"],
+          ["review", "待审批"],
+          ["done", "已完成"],
+        ]) {
+          const box = document.createElement("section")
+          box.className = "lane"
+          const title = document.createElement("h2")
+          title.textContent = lane[1]
+          box.append(title)
+          const rows = tasks.filter((task) => task && task.status === lane[0])
+          if (rows.length === 0) {
+            const empty = document.createElement("p")
+            empty.className = "empty"
+            empty.textContent = "还没有。"
+            box.append(empty)
+          }
+          for (const task of rows) box.append(taskCard(task, lane[1]))
+          board.append(box)
+        }
+      }
+
+      function taskCard(task, label) {
+        const wrap = document.createElement("div")
+        const button = document.createElement("button")
+        button.type = "button"
+        button.className = "task"
+        const name = document.createElement("strong")
+        name.textContent = String(task.title || "")
+        const meta = document.createElement("em")
+        meta.textContent = label
+        button.append(name, meta)
+        button.addEventListener("click", () => {
+          openId = openId === task.id ? "" : task.id
+          void refreshBoard()
+        })
+        wrap.append(button)
+        if (openId === task.id) {
+          const detail = document.createElement("p")
+          detail.className = "detail"
+          detail.textContent = String(task.body || "还没有进度。")
+          wrap.append(detail)
+          if (task.status === "review") {
+            const row = document.createElement("div")
+            row.className = "row"
+            row.append(actionButton("批准", () => review(task.id, "approve")), actionButton("先不", () => review(task.id, "deny")))
+            wrap.append(row)
+          }
+        }
+        return wrap
+      }
+
+      function actionButton(label, onClick) {
+        const button = document.createElement("button")
+        button.type = "button"
+        button.className = "ghost"
+        button.textContent = label
+        button.addEventListener("click", onClick)
+        return button
+      }
+
+      async function review(id, decision) {
+        chatNote.textContent = ""
+        const result = await postJson(ends.pay + "/api/tasks/" + id + "/" + decision, {}, token)
+        if (!result || result.ok !== true) chatNote.textContent = messageOf(result)
+        await refreshBoard()
+      }
+
+      async function sendDraft(durable) {
+        const draft = document.querySelector("#draft")
+        const text = draft.value.trim()
+        if (!text || !token) return
+        chatNote.textContent = ""
+        draft.value = ""
+        const messages = history.concat([{ role: "user", content: text }]).slice(-20)
+        const opened = await postJson(ends.pay + "/api/cloud/tasks", { messages }, token)
+        if (!opened || opened.ok !== true || !opened.task || !opened.task.id) {
+          chatNote.textContent = messageOf(opened)
+          draft.value = text
+          return
+        }
+        history.push({ role: "user", content: text })
+        appendTurn("我", text, true)
+        const taskId = opened.task.id
+        await refreshBoard()
+        if (durable) {
+          const node = appendTurn("灵启途", "已交给云端。这页关掉也会继续。", false)
+          const handed = await postJson(cloudRunUrl(ends.us), { payOrigin: ends.pay, token, taskId, messages })
+          if (!handed || handed.ok !== true) {
+            node.textContent = messageOf(handed)
+            await postJson(ends.pay + "/api/cloud/tasks/" + taskId + "/settle", { error: "网络错误，稍后重试" }, token)
+            await refreshBoard()
+            return
+          }
+          await watch(taskId, node)
+          return
+        }
+        const node = appendTurn("灵启途", "", false)
+        const spoken = await streamReply(messages, node, taskId)
+        const settle = await postJson(
+          ends.pay + "/api/cloud/tasks/" + taskId + "/settle",
+          spoken ? { text: spoken } : { error: "网络错误，稍后重试" },
+          token,
+        )
+        if (!spoken) node.textContent = messageOf(settle)
+        else history.push({ role: "assistant", content: spoken })
+        await refreshBoard()
+      }
+
+      async function streamReply(messages, node, taskId) {
+        let response
+        try {
+          response = await fetch(chatUrl(ends.us), {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "text/event-stream, application/json",
+              authorization: "Bearer " + token,
+            },
+            body: JSON.stringify({ messages, token, taskId }),
+          })
+        } catch {
+          return ""
+        }
+        if (!response.ok) return ""
+        const reader = response.body && response.body.getReader ? response.body.getReader() : null
+        let buffer = ""
+        if (!reader) {
+          buffer = await response.text()
+          const piece = takeDelta(buffer)
+          node.textContent += piece
+          return node.textContent.trim()
+        }
+        const decoder = new TextDecoder()
+        while (true) {
+          const step = await reader.read()
+          buffer += decoder.decode(step.value || new Uint8Array(), { stream: !step.done })
+          const parts = buffer.split(/\r?\n\r?\n/)
+          buffer = parts.pop() || ""
+          for (const part of parts) node.textContent += takeDelta(part)
+          if (step.done) break
+        }
+        if (buffer.trim()) node.textContent += takeDelta(buffer)
+        return node.textContent.trim()
+      }
+
+      async function watch(taskId, node) {
+        for (let i = 0; i < 80; i += 1) {
+          await sleep(750)
+          const view = await getJson(ends.pay + "/api/cloud/tasks/" + taskId, token)
+          const task = view && view.task
+          if (task && task.status === "done") {
+            node.textContent = String(task.body || "已完成。")
+            if (task.body) history.push({ role: "assistant", content: String(task.body) })
+            await refreshBoard()
+            return
+          }
+        }
+        chatNote.textContent = "还在云端做。过一会儿再看看板。"
+        await refreshBoard()
+      }
+
+      function appendTurn(who, text, mine) {
+        const turn = document.createElement("div")
+        turn.className = mine ? "turn mine" : "turn"
+        const name = document.createElement("p")
+        name.className = "who"
+        name.textContent = who
+        const bubble = document.createElement("p")
+        bubble.className = "bubble"
+        bubble.textContent = text
+        turn.append(name, bubble)
+        log.append(turn)
+        return bubble
+      }
+
+      function takeDelta(block) {
+        const data = String(block)
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim())
+          .join("\n")
+        if (!data || data === "[DONE]") return ""
+        try {
+          const row = JSON.parse(data)
+          const choice = row.choices && row.choices[0]
+          const source = choice && (choice.delta || choice.message)
+          return source && typeof source.content === "string" ? source.content : ""
+        } catch {
+          return ""
+        }
+      }
+
+      async function postJson(url, body, bearer) {
+        return requestJson(url, { method: "POST", body: JSON.stringify(body) }, bearer)
+      }
+
+      async function getJson(url, bearer) {
+        return requestJson(url, { method: "GET" }, bearer)
+      }
+
+      async function requestJson(url, init, bearer) {
+        const headers = { accept: "application/json" }
+        if (init.body) headers["content-type"] = "application/json"
+        if (bearer) headers.authorization = "Bearer " + bearer
+        try {
+          const response = await fetch(url, { method: init.method, headers, body: init.body })
+          return await response.json()
+        } catch {
+          return null
+        }
+      }
+
+      function messageOf(result) {
+        return publicNote(result && typeof result.message === "string" ? result.message : "")
+      }
+
+      function sleep(ms) {
+        return new Promise((resolve) => window.setTimeout(resolve, ms))
+      }
+    </script>
+  </body>
+</html>

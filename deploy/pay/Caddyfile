@@ -1,8 +1,9 @@
-# Separate from deploy/Caddyfile, which fronts the desktop sidecar on 8799.
-# This file is only for the account sidecar on 127.0.0.1:8787.
-# Alipay's browser return must stay an http(s) URL on vgyryo.com. The app
-# also accepts lingqitu://pay/success after that return.
+# Separate from deploy/Caddyfile, which fronts the desktop sidecar.
+# This file is only the account sidecar. It does not listen on the US model
+# port and does not reverse-proxy chat onto Shenzhen.
+# Alipay's browser return is https://vgyryo.com/app/ . lingqitu://pay/success
+# is the in-app follow-up, not an Alipay return URL.
 
-:8788 {
+:8780 {
 	reverse_proxy 127.0.0.1:8787
 }
