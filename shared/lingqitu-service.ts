@@ -144,11 +144,117 @@ export async function loginLingqitu(email: string, password: string, fetchImpl: 
   return { ok: false, message: typeof record.message === "string" ? record.message : "网络错误，稍后重试" };
 }
 
-/** Live POST /api/orders does not publish a request body. POST /api/pay and POST /api/alipay
- * are not served. POST /api/alipay/notify is Alipay's server callback and answers "failure";
- * the desktop does not call it and does not treat that word as a paid order. */
-export function startLingqituCheckout(packageId: string): { ok: false; incomplete: true; packageId: string } {
-  return { ok: false, incomplete: true, packageId };
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PACKAGE_ID = /^p(?:70|99|140|700)$/;
+
+/** Alipay page pay. Anything else is not opened and is not a paid order. */
+export function alipayPagePayUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  let url: URL;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== "https:" || url.hostname !== "openapi.alipay.com" || url.pathname !== "/gateway.do" || url.username || url.password) return null;
+  return url.href;
+}
+
+export async function createLingqituAccount(
+  payOrigin: string,
+  clientId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; accountId: string } | { ok: false; message: string }> {
+  if (!CLIENT_ID.test(clientId)) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/accounts`, {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: JSON.stringify({ clientId }),
+  });
+  const body = await readJson(response);
+  const account = body && typeof body === "object" ? (body as { ok?: unknown; account?: { id?: unknown } }).account : undefined;
+  const accountId = typeof account?.id === "string" ? account.id : "";
+  if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true && accountId) return { ok: true, accountId };
+  return { ok: false, message: publicHostError(body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "") };
+}
+
+export interface LingqituOrder {
+  id: string;
+  accountId: string;
+  packageId: string;
+  amount: string;
+  currency: string;
+  subject: string;
+  status: string;
+}
+
+function readOrder(value: unknown): LingqituOrder | null {
+  if (!value || typeof value !== "object") return null;
+  const order = value as Record<string, unknown>;
+  if (typeof order.id !== "string" || typeof order.status !== "string" || typeof order.packageId !== "string") return null;
+  return {
+    id: order.id,
+    accountId: typeof order.accountId === "string" ? order.accountId : "",
+    packageId: order.packageId,
+    amount: typeof order.amount === "string" ? order.amount : "",
+    currency: typeof order.currency === "string" ? order.currency : "",
+    subject: typeof order.subject === "string" ? order.subject : "",
+    status: order.status,
+  };
+}
+
+/** Anonymous checkout: {accountId, packageId}. A bearer is sent only when accountId is omitted. */
+export async function placeLingqituOrder(
+  payOrigin: string,
+  input: { packageId: string; accountId?: string; token?: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; order: LingqituOrder; payUrl: string | null } | { ok: false; message: string }> {
+  if (!PACKAGE_ID.test(input.packageId)) return { ok: false, message: "网络错误，稍后重试" };
+  const token = input.token ? lingqituSessionToken(input.token) : "";
+  const accountId = input.accountId ?? "";
+  if (!accountId && !token) return { ok: false, message: "网络错误，稍后重试" };
+  if (accountId && token) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/orders`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(accountId ? { accountId, packageId: input.packageId } : { packageId: input.packageId }),
+  });
+  const body = await readJson(response);
+  const record = body && typeof body === "object" ? body as { ok?: unknown; order?: unknown; payUrl?: unknown; message?: unknown } : null;
+  const order = readOrder(record?.order);
+  if (record?.ok === true && order) return { ok: true, order, payUrl: alipayPagePayUrl(record.payUrl) };
+  return { ok: false, message: publicHostError(typeof record?.message === "string" ? record.message : "") };
+}
+
+export async function fetchLingqituOrder(
+  payOrigin: string,
+  orderId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; order: LingqituOrder } | { ok: false; message: string }> {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(orderId)) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/orders/${encodeURIComponent(orderId)}`, {
+    headers: { accept: "application/json" },
+  });
+  const body = await readJson(response);
+  const record = body && typeof body === "object" ? body as { ok?: unknown; order?: unknown; message?: unknown } : null;
+  const order = readOrder(record?.order);
+  if (record?.ok === true && order) return { ok: true, order };
+  return { ok: false, message: publicHostError(typeof record?.message === "string" ? record.message : "") };
+}
+
+/** Opens Alipay only when the order response carries an https://openapi.alipay.com/gateway.do URL. */
+export async function startLingqituCheckout(
+  payOrigin: string,
+  packageId: string,
+  clientId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; orderId: string; status: string; payUrl: string } | { ok: false; message: string }> {
+  const account = await createLingqituAccount(payOrigin, clientId, fetchImpl);
+  if (!account.ok) return account;
+  const placed = await placeLingqituOrder(payOrigin, { accountId: account.accountId, packageId }, fetchImpl);
+  if (!placed.ok) return placed;
+  if (!placed.payUrl) return { ok: false, message: "网络错误，稍后重试" };
+  return { ok: true, orderId: placed.order.id, status: placed.order.status, payUrl: placed.payUrl };
 }
 
 export interface LingqituChatTurn {

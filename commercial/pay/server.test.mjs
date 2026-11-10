@@ -11,6 +11,19 @@ test("catalog stays the one-time packages and checkout stays closed", () => {
   assert.equal(handlePay("GET", "/api/alipay/notify", {}, "").status, 404);
 });
 
+test("a local order stays pending and an Alipay notify does not pay it", () => {
+  const account = handlePay("POST", "/api/accounts", { clientId: "desk_1" }, "");
+  const again = handlePay("POST", "/api/accounts", { clientId: "desk_1" }, "");
+  assert.equal(again.body.account.id, account.body.account.id);
+  const placed = handlePay("POST", "/api/orders", { accountId: account.body.account.id, packageId: "p70" }, "");
+  assert.equal(placed.body.ok, true);
+  assert.equal(placed.body.order.status, "pending");
+  assert.equal(placed.body.payUrl, undefined);
+  const notify = handlePay("POST", "/api/alipay/notify", { out_trade_no: placed.body.order.id, trade_status: "TRADE_SUCCESS", sign: "nope" }, "");
+  assert.equal(notify.body, "failure");
+  assert.equal(handlePay("GET", `/api/orders/${placed.body.order.id}`, {}, "").body.order.status, "pending");
+});
+
 test("an Alipay notify that does not verify is failure and does not add turns", () => {
   const created = handlePay("POST", "/api/auth/register", { email: "notify@b.c", password: "long-enough" }, "");
   const authorization = `Bearer ${created.body.token}`;

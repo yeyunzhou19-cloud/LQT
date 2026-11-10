@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   fetchLingqituBoard,
+  fetchLingqituOrder,
   packageTurns,
   reviewLingqituTask,
   startLingqituCheckout,
@@ -10,7 +11,7 @@ import {
   type LingqituQuota,
 } from "../../shared/lingqitu-service";
 import { t } from "@/lib/i18n";
-import { completeLingqituChat, handOffLingqituCloud, lingqituPayOrigin, readLingqituSession, rememberLingqituSession } from "@/lib/lingqitu-chat";
+import { completeLingqituChat, handOffLingqituCloud, lingqituPayOrigin, readLingqituClientId, readLingqituOrder, readLingqituSession, rememberLingqituOrder, rememberLingqituSession } from "@/lib/lingqitu-chat";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
 
@@ -141,10 +142,31 @@ export function LingqituAccountPanel() {
       })
       .catch(() => { setTasks([]); setQuota({}); });
   }, [token]);
+  const refreshOrder = useCallback((orderId: string) => {
+    if (!orderId) return;
+    void fetchLingqituOrder(lingqituPayOrigin(), orderId).then((view) => {
+      setNote(view.ok && view.order.status === "pending" ? t("lingqitu.pay.pending") : t("lingqitu.pay.unconfirmed"));
+    });
+  }, []);
   useEffect(() => {
     load();
-    return window.ogb?.onPaySuccess?.(() => { load(); });
-  }, [load]);
+    return window.ogb?.onPaySuccess?.((orderId) => {
+      refreshOrder(orderId || readLingqituOrder());
+      load();
+    });
+  }, [load, refreshOrder]);
+  const buy = async (packageId: string) => {
+    setNote(t("lingqitu.pay.opening"));
+    const result = await startLingqituCheckout(lingqituPayOrigin(), packageId, readLingqituClientId()).catch(() => null);
+    if (!result?.ok) {
+      setNote(result?.message || t("lingqitu.pay.unavailable"));
+      return;
+    }
+    rememberLingqituOrder(result.orderId);
+    setNote(t("lingqitu.pay.pending"));
+    if (window.ogb?.openExternal) await window.ogb.openExternal(result.payUrl);
+    else window.open(result.payUrl, "_blank", "noopener,noreferrer");
+  };
   const line = quotaLine(quota);
   const lanes = [
     ["running", t("lingqitu.board.running")],
@@ -165,7 +187,7 @@ export function LingqituAccountPanel() {
               <button
                 type="button"
                 className="rounded-full bg-ink px-3 py-1 text-[13px] text-app"
-                onClick={() => { startLingqituCheckout(item.id); setNote(t("lingqitu.pay.unavailable")); }}
+                onClick={() => { void buy(item.id); }}
               >
                 {t("lingqitu.pay.buy")}
               </button>

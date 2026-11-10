@@ -6,6 +6,8 @@ import {
   LINGQITU_CLIENT_URL,
   LINGQITU_PAY_SUCCESS_LINK,
   LINGQITU_US_ORIGIN,
+  alipayPagePayUrl,
+  fetchLingqituOrder,
   fetchLingqituPackages,
   lingqituCloudRunUrl,
   lingqituDirectChatUrl,
@@ -37,8 +39,11 @@ describe("灵启途 hosts", () => {
     expect(() => lingqituDirectChatUrl("https://vgyryo.com")).toThrow(/美区/);
     expect(() => lingqituDirectChatUrl("https://us.vgyryo.com/chat/completions")).toThrow(/美区/);
     expect(LINGQITU_ALIPAY_RETURN_URL).toBe("https://vgyryo.com/app/");
-    expect(LINGQITU_PAY_SUCCESS_LINK.startsWith("lingqitu://")).toBe(true);
-    expect(startLingqituCheckout("p70")).toEqual({ ok: false, incomplete: true, packageId: "p70" });
+    expect(LINGQITU_PAY_SUCCESS_LINK).toBe("lingqitu://pay/success");
+    expect(alipayPagePayUrl("https://openapi.alipay.com/gateway.do?x=1")).toBe("https://openapi.alipay.com/gateway.do?x=1");
+    expect(alipayPagePayUrl("http://openapi.alipay.com/gateway.do")).toBeNull();
+    expect(alipayPagePayUrl("https://openapi.alipay.com/other")).toBeNull();
+    expect(alipayPagePayUrl("https://evil.example/gateway.do")).toBeNull();
     expect(packageTurns("70.00")).toBe(70);
     expect(packageTurns("700.00")).toBe(700);
     expect(readLingqituQuota({ turns: 3, total: 0 })).toEqual({ turns: 3, total: 0 });
@@ -79,5 +84,37 @@ describe("灵启途 hosts", () => {
     });
     expect(takeLingqituDelta('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n')).toBe("你好");
     expect(takeLingqituDelta("data: [DONE]")).toBe("");
+  });
+
+  it("places an order on the account from POST /api/accounts and opens only an Alipay page-pay URL", async () => {
+    const payUrl = "https://openapi.alipay.com/gateway.do?out_trade_no=o1";
+    const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/api/accounts")) {
+        expect(JSON.parse(String(init?.body))).toEqual({ clientId: "desk_1" });
+        return new Response(JSON.stringify({ ok: true, account: { id: "acc-1", createdAt: "2026-11-10T00:00:00.000Z" } }));
+      }
+      if (path.endsWith("/api/orders")) {
+        expect(JSON.parse(String(init?.body))).toEqual({ accountId: "acc-1", packageId: "p70" });
+        expect(init?.headers && "authorization" in (init.headers as object)).toBe(false);
+        return new Response(JSON.stringify({
+          ok: true,
+          order: { id: "o1", accountId: "acc-1", packageId: "p70", amount: "70.00", currency: "CNY", subject: "灵启途套餐 70", status: "pending" },
+          payUrl,
+        }));
+      }
+      return new Response(JSON.stringify({ ok: false }), { status: 404 });
+    });
+    await expect(startLingqituCheckout("https://vgyryo.com", "p70", "desk_1", fetchImpl)).resolves.toEqual({
+      ok: true, orderId: "o1", status: "pending", payUrl,
+    });
+    const missing = vi.fn(async (url: unknown) => new Response(JSON.stringify(
+      String(url).endsWith("/api/accounts")
+        ? { ok: true, account: { id: "acc-1" } }
+        : { ok: true, order: { id: "o2", packageId: "p99", status: "pending" } },
+    )));
+    await expect(startLingqituCheckout("https://vgyryo.com", "p99", "desk_1", missing)).resolves.toEqual({ ok: false, message: "网络错误，稍后重试" });
+    const pending = vi.fn(async () => new Response(JSON.stringify({ ok: true, order: { id: "o1", packageId: "p70", status: "pending" } })));
+    await expect(fetchLingqituOrder("https://vgyryo.com", "o1", pending)).resolves.toMatchObject({ ok: true, order: { status: "pending" } });
   });
 });

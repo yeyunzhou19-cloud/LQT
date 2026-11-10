@@ -27,15 +27,24 @@ export function packageUrlFromDeepLink(rawValue) {
   return packageUrl.toString();
 }
 
-/** In-app return after a browser checkout. Alipay itself must return to an http(s) URL. */
+const ORDER_ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+/** In-app return after the https pay return. Alipay itself is not given this scheme.
+ * The live return redirects to lingqitu://pay/success?orderId=<id>. */
 export function paySuccessFromDeepLink(rawValue) {
   let link;
   try {
     link = new URL(String(rawValue));
   } catch {
-    return false;
+    return null;
   }
-  return link.protocol === "lingqitu:" && link.hostname === "pay" && link.pathname === "/success" && !link.search && !link.hash && !link.username && !link.password;
+  if (link.protocol !== "lingqitu:" || link.hostname !== "pay" || link.pathname !== "/success" || link.hash || link.username || link.password) return null;
+  const keys = [...link.searchParams.keys()];
+  if (keys.length === 0) return { orderId: "" };
+  if (keys.length !== 1 || keys[0] !== "orderId") return null;
+  const orderId = link.searchParams.get("orderId") ?? "";
+  if (!ORDER_ID.test(orderId)) return null;
+  return { orderId };
 }
 
 export function packageUrlFromCommandLine(argv) {
@@ -47,5 +56,9 @@ export function packageUrlFromCommandLine(argv) {
 }
 
 export function paySuccessFromCommandLine(argv) {
-  return argv.some((value) => paySuccessFromDeepLink(value));
+  for (const value of argv) {
+    const parsed = paySuccessFromDeepLink(value);
+    if (parsed) return parsed.orderId;
+  }
+  return null;
 }

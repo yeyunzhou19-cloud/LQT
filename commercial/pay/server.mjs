@@ -15,6 +15,8 @@ const FREE_TURNS = 3;
 const users = new Map();
 const sessions = new Map();
 const tasks = new Map();
+const accounts = new Map();
+const orders = new Map();
 
 function token() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -61,13 +63,44 @@ export function handlePay(method, path, body, authorization) {
     sessions.delete(raw);
     return { status: 200, body: { ok: true } };
   }
-  // Live POST /api/alipay/notify answers text/plain "failure" and does not credit a package.
-  // GET /api/alipay/notify, POST /api/alipay, and POST /api/pay are not served there.
+  // Unsigned Alipay callbacks stay failure and do not change an order.
   if (method === "POST" && (path === "/api/alipay/notify" || path === "/api/alipay/notify/")) {
     return { status: 200, body: "failure", type: "text" };
   }
+  if (method === "POST" && path === "/api/accounts") {
+    const clientId = String(body.clientId ?? "");
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(clientId)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    let account = accounts.get(clientId);
+    if (!account) {
+      account = { id: crypto.randomUUID(), createdAt: new Date().toISOString() };
+      accounts.set(clientId, account);
+    }
+    return { status: 200, body: { ok: true, account: { id: account.id, createdAt: account.createdAt } } };
+  }
   if (method === "POST" && path === "/api/orders") {
-    return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    const accountId = String(body.accountId ?? "");
+    const packageId = String(body.packageId ?? "");
+    const pack = PACKAGES.find((item) => item.id === packageId);
+    const known = [...accounts.values()].some((account) => account.id === accountId);
+    if (!known || !pack) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    const order = {
+      id: `o${crypto.randomUUID().replaceAll("-", "")}`,
+      accountId,
+      packageId,
+      amount: pack.amount,
+      currency: pack.currency,
+      subject: pack.title,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+    };
+    orders.set(order.id, order);
+    return { status: 200, body: { ok: true, order } };
+  }
+  const orderMatch = path.match(/^\/api\/orders\/([^/]+)$/);
+  if (method === "GET" && orderMatch) {
+    const order = orders.get(decodeURIComponent(orderMatch[1]));
+    if (!order) return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: true, order } };
   }
   if (method === "GET" && path === "/api/board") {
     const user = userFrom(authorization);

@@ -154,7 +154,7 @@ const cloudEntry = createCloudEntry({
 });
 cloudEntry.fromLaunch(process.argv);
 let pendingPackageInstallUrl = pendingOrganizationEntry ? null : packageUrlFromCommandLine(process.argv);
-let pendingPaySuccess = pendingOrganizationEntry ? false : paySuccessFromCommandLine(process.argv);
+let pendingPayOrderId = pendingOrganizationEntry ? null : paySuccessFromCommandLine(process.argv);
 let pendingChatLink = pendingOrganizationEntry ? null : chatLinkFromCommandLine(process.argv);
 let organizationEntryReady = false;
 let mainWindow = null;
@@ -212,7 +212,7 @@ function deliverPackageInstall(win = mainWindow) {
 }
 
 function deliverPaySuccess(win = mainWindow) {
-  if (pendingPaySuccess && sendToPage(win, "pay:success", true)) pendingPaySuccess = false;
+  if (pendingPayOrderId !== null && sendToPage(win, "pay:success", pendingPayOrderId)) pendingPayOrderId = null;
 }
 
 function deliverChatLink(win = mainWindow) {
@@ -239,8 +239,9 @@ function queuePackageInstall(rawLink) {
 }
 
 function queuePaySuccess(rawLink) {
-  if (!paySuccessFromDeepLink(rawLink)) return false;
-  pendingPaySuccess = true;
+  const parsed = paySuccessFromDeepLink(rawLink);
+  if (!parsed) return false;
+  pendingPayOrderId = parsed.orderId;
   revealForLink();
   deliverPaySuccess();
   return true;
@@ -268,7 +269,8 @@ app.on("second-instance", (_event, commandLine) => {
   if (cloudEntry.fromArgs(commandLine)) return;
   const packageUrl = packageUrlFromCommandLine(commandLine);
   if (packageUrl) pendingPackageInstallUrl = packageUrl;
-  if (paySuccessFromCommandLine(commandLine)) pendingPaySuccess = true;
+  const payOrderId = paySuccessFromCommandLine(commandLine);
+  if (payOrderId !== null) pendingPayOrderId = payOrderId;
   const chatLink = chatLinkFromCommandLine(commandLine);
   if (chatLink) pendingChatLink = chatLink;
   revealForLink();

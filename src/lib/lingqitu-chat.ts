@@ -18,7 +18,10 @@ export function lingqituUsOrigin(): string {
 }
 
 const SESSION_KEY = "lingqitu.session";
+const CLIENT_KEY = "lingqitu.clientId";
+const ORDER_KEY = "lingqitu.orderId";
 const TOKEN = /^[a-f0-9]{64}$/i;
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function readLingqituSession(): string {
   try {
@@ -31,6 +34,30 @@ export function readLingqituSession(): string {
 
 export function rememberLingqituSession(token: string): void {
   localStorage.setItem(SESSION_KEY, token.toLowerCase());
+}
+
+export function readLingqituClientId(): string {
+  try {
+    const stored = localStorage.getItem(CLIENT_KEY) ?? "";
+    if (CLIENT_ID.test(stored)) return stored;
+    const next = crypto.randomUUID();
+    localStorage.setItem(CLIENT_KEY, next);
+    return next;
+  } catch {
+    return "lingqitu";
+  }
+}
+
+export function rememberLingqituOrder(orderId: string): void {
+  localStorage.setItem(ORDER_KEY, orderId);
+}
+
+export function readLingqituOrder(): string {
+  try {
+    return localStorage.getItem(ORDER_KEY) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 async function settle(payOrigin: string, session: string, taskId: string, spoken: string): Promise<void> {
