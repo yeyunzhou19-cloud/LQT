@@ -2,62 +2,12 @@
 
 # lingqitu
 
-**The open-source Grok Bot alternative: your own team of AI bots, in a chat app.**
-
-[**openmausbot.com**](https://www.openmausbot.com) &nbsp;·&nbsp; [Download](https://www.openmausbot.com/download) &nbsp;·&nbsp; [Open source Grok Bot alternative, compared](https://www.openmausbot.com/blog/grok-bot-vs-openmausbot)
-
-<sub>lingqitu is an open-source Grok Bot alternative: an independent project inspired by **Grok Bot**, and the open-source alternative to **Meta Muse**, **OpenAI dots** and **Cue by Manus** — bring-your-own-agent, local-first, on the models you already have. Also known as **lingqitu**; formerly **OpenGrokBot**. Not affiliated with xAI, Meta, OpenAI or Manus.</sub>
-
-Every bot in the sidebar is a real agent — Claude or Codex running locally under the hood — with its own
-personality, its own model, its own cloud computer, and its own connected apps.
-Talk to them like contacts. Watch them work. Approve what matters.
-
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![Electron](https://img.shields.io/badge/Electron-macOS%20%C2%B7%20Windows%20%C2%B7%20Ubuntu-2B2E3A?logo=electron&logoColor=9FEAF9)
 ![Agents](https://img.shields.io/badge/agents-Claude%20·%20Codex-d97757)
-[![Release](https://img.shields.io/github/v/release/yeyunzhou19-cloud/LQT?label=release&color=1084fe&cacheSeconds=300)](https://github.com/yeyunzhou19-cloud/LQT/releases/latest)
 ![PRs](https://img.shields.io/badge/PRs-welcome-38d591)
 
-<br>
-
-<a href="https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu.dmg">
-  <img src="https://img.shields.io/github/v/release/yeyunzhou19-cloud/LQT?style=for-the-badge&label=%E2%AC%87%EF%B8%8F%20%20Download%20for%20Mac%20%28Apple%20silicon%29&labelColor=070707&color=1084fe&cacheSeconds=300" alt="Download the latest lingqitu for Mac with Apple silicon (.dmg)" height="40">
-</a>
-&nbsp;
-<a href="https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu-intel.dmg">
-  <img src="https://img.shields.io/github/v/release/yeyunzhou19-cloud/LQT?style=for-the-badge&label=%E2%AC%87%EF%B8%8F%20%20Download%20for%20Mac%20%28Intel%29&labelColor=070707&color=2a9d8f&cacheSeconds=300" alt="Download the latest lingqitu for Intel Macs (.dmg)" height="40">
-</a>
-&nbsp;
-<a href="https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu-setup.exe">
-  <img src="https://img.shields.io/github/v/release/yeyunzhou19-cloud/LQT?style=for-the-badge&label=%E2%AC%87%EF%B8%8F%20%20Download%20for%20Windows&labelColor=070707&color=4cc2ff&cacheSeconds=300" alt="Download the latest lingqitu for Windows (.exe)" height="40">
-</a>
-&nbsp;
-<a href="https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu-amd64.deb">
-  <img src="https://img.shields.io/github/v/release/yeyunzhou19-cloud/LQT?style=for-the-badge&label=%E2%AC%87%EF%B8%8F%20%20Download%20for%20Ubuntu&labelColor=070707&color=e95420&cacheSeconds=300" alt="Download the latest lingqitu for Ubuntu (.deb)" height="40">
-</a>
-
-<sub>[latest release](https://github.com/yeyunzhou19-cloud/LQT/releases/latest) &nbsp;·&nbsp; macOS: Apple silicon & Intel · signed & notarized .dmg &nbsp;·&nbsp; Windows: x64 installer &nbsp;·&nbsp; Ubuntu 24.04 x64: .deb or AppImage beta &nbsp;·&nbsp; [all releases](https://github.com/yeyunzhou19-cloud/LQT/releases)</sub>
-
-<br>
-
-<a href="https://github.com/sponsors/milind-soni">
-  <img src="https://img.shields.io/badge/%E2%9D%A4%EF%B8%8F%20%20Support%20Lingqitu-GitHub%20Sponsors-38d591?style=for-the-badge&labelColor=070707" alt="Support lingqitu via GitHub Sponsors" height="40">
-</a>
-
-<br>
-<br>
-
-<sub>Powered by <a href="https://boat.dev">boat.dev</a></sub>
-<br>
-<a href="https://boat.dev">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/boat-logo-white.svg">
-    <img src="docs/assets/sponsors/boat-logo.svg" alt="Boat (boat.dev)" height="34">
-  </picture>
-</a>
-
-<br>
 <br>
 
 <img src="docs/screenshots/hero.png" alt="lingqitu — a Telegram-style chat app where every chat is a real AI agent" width="900">
@@ -520,11 +470,8 @@ scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
 ## License
 
-[Apache License 2.0](LICENSE) © 2026 Milind Soni and lingqitu contributors,
-except `enterprise/`, which is source-available under its
-[own license](enterprise/LICENSE); delete that folder and what remains is the
-open-source edition. Details, including how contributions are signed off, are
-in [LICENSING.md](LICENSING.md).
+[Apache License 2.0](LICENSE) © 2026 Milind Soni and lingqitu contributors.
+Details are in [LICENSING.md](LICENSING.md).
 
 Packaged Cua Driver components retain their upstream MIT, SIL OFL 1.1, MPL-2.0, and other dependency terms;
 the corresponding notices, license texts, source locations, and SBOM are in
