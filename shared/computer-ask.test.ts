@@ -16,10 +16,10 @@ describe("a bot's ask to turn on what it needs from the person's computer", () =
     expect(line("not-running", "PC")).toBe("Screen control isn't running on your PC.");
     expect(line("blocked", "PC")).toBe("Screen control is blocked on your PC: Windows Security may have stopped it.");
     expect(line("blocked", "Mac")).toBe("Screen control is blocked on your Mac.");
-    expect(line("permissions", "Mac")).toBe("macOS hasn't allowed lingqitu to see and use the screen yet.");
-    expect(line("closed", "PC")).toBe("lingqitu isn't open on your PC. Open it there and Scout carries on.");
-    expect(line("never", "computer")).toBe("lingqitu isn't on your computer yet. Install it, sign in to lingqitu Cloud there, and Scout carries on.");
-    expect(line("update", "PC")).toBe("lingqitu on your PC needs an update first. Update it, and Scout carries on.");
+    expect(line("permissions", "Mac")).toBe("macOS hasn't allowed 灵启途 to see and use the screen yet.");
+    expect(line("closed", "PC")).toBe("灵启途 isn't open on your PC. Open it there and Scout carries on.");
+    expect(line("never", "computer")).toBe("灵启途 isn't on your computer yet. Install it, sign in to 灵启途 Cloud there, and Scout carries on.");
+    expect(line("update", "PC")).toBe("灵启途 on your PC needs an update first. Update it, and Scout carries on.");
   });
 
   it("offers Turn on only where the app on that computer can do it, and the app itself where it's the fix", () => {

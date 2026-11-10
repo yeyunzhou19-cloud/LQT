@@ -23,7 +23,7 @@ const briefChief = (store: Store) => createBrief({ store, dataDir: DATA_DIR, hos
   address: () => undefined, failRun: () => {}, keep: () => {}, items: () => null }).chief();
 /** A new install from before lingqitu was marked: its first bot was lingqitu in silver, made its Chief. */
 function seededBefore(store: Store): BotRecord {
-  const seeded = store.createBot({ name: "lingqitu", color: "silver" });
+  const seeded = store.createBot({ name: "灵启途", color: "silver" });
   store.setChiefOfStaff(seeded.id);
   return seeded;
 }
@@ -42,7 +42,7 @@ describe("lingqitu, every person's helper", () => {
     boot(again);
     expect(again.bots).toHaveLength(1);
     const lingqitu = placeLingqitus(again)[0]!;
-    expect(lingqitu).toMatchObject({ name: "lingqitu", color: "chrome", chiefOfStaff: true, defaultBot: {} });
+    expect(lingqitu).toMatchObject({ name: "灵启途", color: "chrome", chiefOfStaff: true, defaultBot: {} });
     expect(intros(again, lingqitu)).toHaveLength(1);
   });
 
@@ -63,7 +63,7 @@ describe("lingqitu, every person's helper", () => {
     store.createBot({ name: "Writer", title: "Writer", soul: "Write." });
     const before = structuredClone(store.bot(chief.id));
     const lingqitu = boot(store)!;
-    expect(lingqitu).toMatchObject({ name: "lingqitu", color: "chrome", defaultBot: {} });
+    expect(lingqitu).toMatchObject({ name: "灵启途", color: "chrome", defaultBot: {} });
     expect(lingqitu.chiefOfStaff).toBeFalsy();
     expect(chiefLevel(lingqitu)).toBe(true);
     expect(store.bot(chief.id)).toEqual(before);
@@ -108,7 +108,7 @@ describe("lingqitu, every person's helper", () => {
     const lingqitu = boot(store)!;
     expect(store.bot(lingqitu.id)?.chiefOfStaff).toBe(true);
     expect(briefChief(store)?.id).toBe(lingqitu.id);
-    expect(intros(store, lingqitu)[0]?.text).toContain("Hey! I'm lingqitu. I'm new here. I'm here to be your Chief of Staff. I can manage your other bots.");
+    expect(intros(store, lingqitu)[0]?.text).toContain("Hey! I'm 灵启途. I'm new here. I'm here to be your Chief of Staff. I can manage your other bots.");
   });
 
   it("makes an adopted lingqitu the Chief when its place has none left", () => {
@@ -188,10 +188,10 @@ describe("lingqitu, every person's helper", () => {
     const store = new Store(selection);
     const lingqitu = boot(store)!;
     const other = store.createBot({ name: "Writer" });
-    expect(() => store.deleteBot(lingqitu.id)).toThrow(/lingqitu can't be deleted or archived/);
+    expect(() => store.deleteBot(lingqitu.id)).toThrow(/灵启途 can't be deleted or archived/);
     expect(store.bot(lingqitu.id)).toBeTruthy();
-    expect(defaultBotPatchRefusal(lingqitu, { hidden: true })).toMatch(/Show lingqitu in the sidebar/);
-    expect(defaultBotPatchRefusal(other, { sidebarHidden: true })).toMatch(/Only lingqitu/);
+    expect(defaultBotPatchRefusal(lingqitu, { hidden: true })).toMatch(/Show 灵启途 in the sidebar/);
+    expect(defaultBotPatchRefusal(other, { sidebarHidden: true })).toMatch(/Only 灵启途/);
     expect(defaultBotPatchRefusal(lingqitu, { sidebarHidden: "yes" })).toBe("sidebarHidden must be true or false");
     expect(defaultBotPatchRefusal(lingqitu, { sidebarHidden: true })).toBeNull();
     store.patchBot(lingqitu.id, { sidebarHidden: true });
@@ -228,7 +228,7 @@ describe("lingqitu, every person's helper", () => {
     const ada = ensureDefaultBot(store, { dataDir: DATA_DIR, person: "Ada@Example.com", team: "Acme" })!;
     const bea = ensureDefaultBot(store, { dataDir: DATA_DIR, person: "bea@example.com", team: "Acme" })!;
     expect(ensureDefaultBot(store, { dataDir: DATA_DIR, person: "ada@example.com", team: "Acme" })?.id).toBe(ada.id);
-    expect(ada).toMatchObject({ name: "lingqitu", defaultBot: { person: "ada@example.com" }, visibility: { people: ["ada@example.com"] } });
+    expect(ada).toMatchObject({ name: "灵启途", defaultBot: { person: "ada@example.com" }, visibility: { people: ["ada@example.com"] } });
     expect(bea).toMatchObject({ defaultBot: { person: "bea@example.com" }, visibility: { people: ["bea@example.com"] } });
     expect(ada.chiefOfStaff).toBeFalsy();
     expect(intros(store, ada)[0]?.text).toContain("On Acme, I'm here for you and look after your own bots.");

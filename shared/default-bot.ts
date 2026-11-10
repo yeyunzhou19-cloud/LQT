@@ -3,7 +3,7 @@ import type { LingqituColor } from "./wire.ts";
 
 /** lingqitu: every person's built-in helper. A new install's first bot (its Chief of Staff too); an existing place or
  * person without one is given one once. It can be renamed and recoloured, hidden from the sidebar, never deleted. */
-export const DEFAULT_BOT_NAME = "lingqitu";
+export const DEFAULT_BOT_NAME = "灵启途";
 export const DEFAULT_BOT_COLOR: LingqituColor = "chrome";
 
 export interface DefaultBotMark {

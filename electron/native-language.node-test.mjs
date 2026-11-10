@@ -98,8 +98,8 @@ test("a new language redraws main's menu, both trays, the window title and the b
 
   text.set("pt-br");
   context.applyNativeLanguage();
-  assert.deepEqual(calls, [["menu", "Servidor"], ["title", "lingqitu — Hospedado: Office (office.example.test)"], ["badge", "Nenhuma conversa não lida"]]);
-  assert.deepEqual(said(trays[0]), ["Abrir o lingqitu", "Sair do lingqitu"]);
+  assert.deepEqual(calls, [["menu", "Servidor"], ["title", "灵启途 — Hospedado: Office (office.example.test)"], ["badge", "Nenhuma conversa não lida"]]);
+  assert.deepEqual(said(trays[0]), ["Abrir o 灵启途", "Sair do 灵启途"]);
   assert.deepEqual(said(trays[1]), ["My Cloud com acesso a este PC", "Pausar", "Permitir que os Clouds executem comandos neste PC", "Ver atividade"]);
-  assert.equal(trays[1].tip, "lingqitu: My Cloud com acesso a este PC");
+  assert.equal(trays[1].tip, "灵启途: My Cloud com acesso a este PC");
 });

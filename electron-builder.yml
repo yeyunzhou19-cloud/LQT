@@ -1,9 +1,9 @@
-appId: com.lingqitu.app
-productName: lingqitu
+appId: app.lingqitu.desktop
+productName: 灵启途
 artifactName: lingqitu-${version}-${arch}.${ext}
 
 protocols:
-  - name: lingqitu package install
+  - name: 灵启途 package install
     schemes: [lingqitu]
 
 # In-app auto-update reads latest-mac.yml + the .zip (macOS) or latest.yml +
@@ -133,11 +133,11 @@ mac:
     - from: dist-native/duckdb/darwin-${arch}/node_modules
       to: duckdb/node_modules
   extendInfo:
-    NSMicrophoneUsageDescription: lingqitu uses the microphone for voice dictation into the composer.
-    NSSpeechRecognitionUsageDescription: lingqitu transcribes your voice on-device to type messages for you.
-    NSAccessibilityUsageDescription: lingqitu uses Accessibility when you let a bot control this Mac.
-    NSScreenCaptureUsageDescription: lingqitu uses Screen Recording so bots can see this Mac before acting.
-    NSDownloadsFolderUsageDescription: lingqitu looks in Downloads for the file your Grok Bot saved when you move it here.
+    NSMicrophoneUsageDescription: 灵启途 uses the microphone for voice dictation into the composer.
+    NSSpeechRecognitionUsageDescription: 灵启途 transcribes your voice on-device to type messages for you.
+    NSAccessibilityUsageDescription: 灵启途 uses Accessibility when you let a bot control this Mac.
+    NSScreenCaptureUsageDescription: 灵启途 uses Screen Recording so bots can see this Mac before acting.
+    NSDownloadsFolderUsageDescription: 灵启途 looks in Downloads for the file your Grok Bot saved when you move it here.
   # Notarization runs manually after the build (notarytool + staple),
   # mirroring the BlueyLite ship_release.sh flow.
   notarize: false
@@ -167,6 +167,7 @@ win:
     - target: zip
       arch: x64
   icon: build/icon.ico
+  executableName: lingqitu
   extraResources:
     - from: dist-native/cloudflared/win32-x64/cloudflared.exe
       to: cloudflared/cloudflared.exe
@@ -194,7 +195,9 @@ win:
 nsis:
   oneClick: true
   perMachine: false
-  shortcutName: lingqitu
+  shortcutName: 灵启途
+  uninstallDisplayName: 灵启途
+  unicode: true
   # Versioned, like the .dmg. The README's /latest/download/ button needs a
   # STABLE filename, so ship a second copy named lingqitu-setup.exe on the
   # release — the same trick as lingqitu.dmg beside lingqitu-${version}.dmg.
@@ -211,10 +214,10 @@ linux:
   icon: build/icon.svg
   category: Utility
   executableName: lingqitu
-  synopsis: Your own team of AI bots, in a chat app
-  description: A local-first chat app for running a team of AI agents.
-  maintainer: Milind Soni <46266943+milind-soni@users.noreply.github.com>
-  vendor: lingqitu
+  synopsis: 灵启途，常驻桌面队友
+  description: 打开就是灵启途。它在，能在这台电脑上办一件看得见的事，下次还接着。
+  maintainer: 灵启途
+  vendor: 灵启途
   syncDesktopName: true
   # The reviewed x64 CLI runtime is staged before packaging and remains
   # outside ASAR so executable modes and adjacent sidecars are preserved.
@@ -231,8 +234,8 @@ linux:
       to: lingqitu-browser.apparmor
   desktop:
     entry:
-      Name: lingqitu
-      Comment: Your own team of AI bots, in a chat app
+      Name: 灵启途
+      Comment: 常驻桌面队友
       Keywords: AI;Agents;Chat;Productivity;
 
 deb:

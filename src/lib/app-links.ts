@@ -1,21 +1,21 @@
-export const APP_NAME = "lingqitu";
+export const APP_NAME = "灵启途";
 export const APP_REPOSITORY = "https://github.com/yeyunzhou19-cloud/LQT";
 export const DOCS_URL = `${APP_REPOSITORY}/tree/main/docs`;
 export const HELP_CENTER_URL = DOCS_URL;
 export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
-export const PASSKEY_HELP_URL = "https://docs.openmausbot.com/docs/troubleshooting/google-sign-in-cloud-browser";
-export const FEEDBACK_URL = "https://discord.gg/9Wb8MEpXRs";
+export const PASSKEY_HELP_URL = DOCS_URL;
+export const FEEDBACK_URL = "https://github.com/yeyunzhou19-cloud/lingqitu/issues";
 export const RELEASES_URL = `${APP_REPOSITORY}/releases`;
-export const PRICING_URL = "https://www.openmausbot.com/pricing";
-export const CLOUD_PLAN_URL = "https://cloud.openmausbot.com/cloud";
+export const PRICING_URL = "https://vgyryo.com";
+export const CLOUD_PLAN_URL = "https://vgyryo.com/app/";
 export function withSource(url: string, source: string): string {
   const target = new URL(url);
   target.searchParams.set("src", source);
   return target.href;
 }
 export const LICENSE_URL = `${APP_REPOSITORY}/blob/main/LICENSE`;
-export const IOS_APP_STORE_URL = "https://apps.apple.com/in/app/mausbot/id6803387923";
-export const ANDROID_APK_URL = "https://github.com/milind-soni/OpenMausBot/releases/download/android-v1.5.0/OpenMausBot.apk";
+export const IOS_APP_STORE_URL = "https://vgyryo.com/#client";
+export const ANDROID_APK_URL = "https://vgyryo.com/#client";
 
 export function appVersion(): string {
   return typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";

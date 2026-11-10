@@ -424,7 +424,7 @@ const fields = execFileSync(
 for (const expected of [
   "Package: lingqitu",
   "Architecture: amd64",
-  "Maintainer: Milind Soni",
+  "Maintainer: 灵启途",
   "Section: utils",
   "Priority: optional",
 ]) {
@@ -434,7 +434,7 @@ for (const expected of [
 const extracted = mkdtempSync(path.join(tmpdir(), "lingqitu-deb-verify-"));
 try {
   execFileSync("dpkg-deb", ["--extract", deb, extracted]);
-  const debAppRoot = path.join(extracted, "opt", "lingqitu");
+  const debAppRoot = path.join(extracted, "opt", "灵启途");
   requireDirectoryMode(debAppRoot, 0o755);
   const debResources = path.join(debAppRoot, "resources");
   // Routes the in-app updater to the package-manager hand-off.
@@ -454,7 +454,7 @@ try {
     "usr",
     "share",
     "applications",
-    "com.lingqitu.app.desktop",
+    "app.lingqitu.desktop",
   );
   const scalableIcon = path.join(
     extracted,
@@ -470,10 +470,10 @@ try {
   requireFile(scalableIcon);
   const desktop = readFileSync(desktopFile, "utf8");
   for (const expected of [
-    "Name=lingqitu",
-    "Exec=/opt/lingqitu/lingqitu %U",
+    "Name=灵启途",
+    "Exec=/opt/灵启途/lingqitu %U",
     "Icon=lingqitu",
-    "StartupWMClass=com.lingqitu.app",
+    "StartupWMClass=app.lingqitu.desktop",
     "Categories=Utility;",
   ]) {
     if (!desktop.includes(expected)) fail(`desktop entry is missing ${JSON.stringify(expected)}`);
