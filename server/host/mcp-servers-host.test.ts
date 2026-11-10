@@ -21,7 +21,7 @@ function script(data: string, ...parts: string[]): string {
 }
 
 function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }> } = {}) {
-  const data = options.data ?? mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  const data = options.data ?? mkdtempSync(join(tmpdir(), "lingqitu-mcp-host-"));
   if (!options.data) dirs.push(data);
   const cfg: AppConfig = {
     mcpServers: {
@@ -124,7 +124,7 @@ it("a restart, or turning a server off and on, shows in what the next turn start
   await host.health.settled();
   const notes = () => host.mounted(PAUL).notes as { env: Record<string, string> };
   const fresh = JSON.stringify(host.mounted(PAUL).notes);
-  expect(notes().env.OMB_MCP_RESTART).toBeUndefined();
+  expect(notes().env.LINGQITU_MCP_RESTART).toBeUndefined();
 
   host.health.changed("notes");
   const restarted = JSON.stringify(host.mounted(PAUL).notes);

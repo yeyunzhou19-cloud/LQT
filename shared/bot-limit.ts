@@ -8,7 +8,7 @@ export const BOT_PAUSED_CODE = "bot_paused";
 
 export interface BotLimitRefusal { error: string; code: typeof BOT_LIMIT_CODE }
 
-/** The bots a plan's limit counts. A place's MausBot comes with it; an archived bot or one that moved away isn't at work here. */
+/** The bots a plan's limit counts. A place's lingqitu comes with it; an archived bot or one that moved away isn't at work here. */
 export function botsTowardLimit(bots: ReadonlyArray<Pick<DefaultBotFields, "defaultBot"> & { hidden?: boolean; movedTo?: unknown }>): number {
   return bots.filter((bot) => !bot.defaultBot && !bot.hidden && !bot.movedTo).length;
 }

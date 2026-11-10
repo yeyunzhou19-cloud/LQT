@@ -16,8 +16,8 @@ import {
   type AccountSnapshot,
 } from "../src/endpoint-accounts";
 
-const TOKEN_SECRET = "CLOUDFLARE_API_TOKEN_MAUSBOT_SI";
-const TOKEN = "test-only-mausbot-si-api-token-with-no-real-access";
+const TOKEN_SECRET = "CLOUDFLARE_API_TOKEN_LINGQITU_SI";
+const TOKEN = "test-only-lingqitu-si-api-token-with-no-real-access";
 const SECOND_ENTRY = {
   accountId: "2B".repeat(16),
   zoneId: "3c".repeat(16),
@@ -296,7 +296,7 @@ describe("endpoint account rules", () => {
       [SECOND.accountId, `www.${label}.mausbot.si`],
       [SECOND.accountId, `${label.toUpperCase()}.mausbot.si`],
       [SECOND.accountId, "c-abc.mausbot.si"],
-      [SECOND.accountId, `${label}.evilmausbot.si`],
+      [SECOND.accountId, `${label}.evillingqitu.si`],
       [SECOND.accountId, "mausbot.si"],
     ]) {
       expect(endpointAccountFor(config, { hostname, provider_account: providerAccount }), hostname).toBeNull();
@@ -318,7 +318,7 @@ describe("endpoint account rules", () => {
       [SECOND.accountId, `c-${"0123456789abcdeg".repeat(2)}.mausbot.si`],
       [SECOND.accountId, "c-abc.mausbot.si"],
       [SECOND.accountId, `${label(8)}0.mausbot.si`],
-      [SECOND.accountId, `${label(9)}.evilmausbot.si`],
+      [SECOND.accountId, `${label(9)}.evillingqitu.si`],
       [SECOND.accountId, `${label(10)}.mausbot.si.evil.test`],
       [SECOND.accountId, `${label(11)}.mausbot.si.`],
       [SECOND.accountId, `d-${"0".repeat(31)}c.mausbot.si`],

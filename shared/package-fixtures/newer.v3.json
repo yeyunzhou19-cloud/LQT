@@ -1,5 +1,5 @@
 {
-  "format": "openmaus.package",
+  "format": "lingqitu.package",
   "version": 3,
   "package": {
     "id": "from-the-future",

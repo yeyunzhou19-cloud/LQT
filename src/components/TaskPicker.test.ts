@@ -98,7 +98,7 @@ describe("filterTasks", () => {
 
   const tasks = [
     { title: "Clean up" },
-    { title: "OpenMausBot Update" },
+    { title: "lingqitu Update" },
     { title: "Investment report" },
     { title: "Report drafts" },
   ];
@@ -109,7 +109,7 @@ describe("filterTasks", () => {
   });
 
   it("matches titles case-insensitively", () => {
-    expect(filterTasks(tasks, "openmaus").map((task) => task.title)).toEqual(["OpenMausBot Update"]);
+    expect(filterTasks(tasks, "lingqitu").map((task) => task.title)).toEqual(["lingqitu Update"]);
   });
 
   it("ranks prefix hits ahead of substring hits, keeping input order in each tier", () => {

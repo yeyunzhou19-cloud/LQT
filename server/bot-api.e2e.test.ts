@@ -8,7 +8,7 @@ import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
-import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
+import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-lingqitu.ts";
 import { botApiCurl } from "../shared/bot-api.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { BOT_API_REFUSAL } from "./bot-api-fence.ts";
@@ -110,7 +110,7 @@ it.each(["ask", "full", "auto"])("a bot at %s stops at the approval: nothing ans
   expect(launch.argv[launch.argv.indexOf("--permission-mode") + 1]).toBe("default");
   expect(JSON.stringify(launch.prompt)).toContain("[UNTRUSTED BOT API MESSAGE]");
   expect(JSON.stringify(launch.systemPrompt)).toContain("through this bot's API");
-  // Whatever the bot's own level: confined, and no tool of OpenMausBot's, so it can start, schedule or change nothing.
+  // Whatever the bot's own level: confined, and no tool of lingqitu's, so it can start, schedule or change nothing.
   expect(launch.argv).toContain("--restricted");
   expect(launch.argv[launch.argv.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Edit,Write,WebSearch");
   expect(Object.keys(launch.mcpConfig.mcpServers)).toEqual(["ogb"]);

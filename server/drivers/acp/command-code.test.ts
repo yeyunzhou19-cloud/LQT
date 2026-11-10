@@ -30,7 +30,7 @@ describe("Command Code ACP driver", () => {
 
   beforeEach(() => {
     ensureDirs();
-    scratch = mkdtempSync(join(tmpdir(), "omb-command-code-contract-"));
+    scratch = mkdtempSync(join(tmpdir(), "lingqitu-command-code-contract-"));
   });
   afterEach(async () => {
     recorder?.stop();
@@ -107,12 +107,12 @@ describe("Command Code ACP driver", () => {
       return join(projects, folder, name);
     };
     // The folder names are command-code 1.88.4's slugs of the discovery's temporary cwd and of a real project.
-    const ours = file("private-var-folders-t-omb-acp-models-1kng-q5", "c7b01536.meta.json");
-    const sibling = file("private-var-folders-t-omb-acp-models-zz", "other.meta.json");
+    const ours = file("private-var-folders-t-lingqitu-acp-models-1kng-q5", "c7b01536.meta.json");
+    const sibling = file("private-var-folders-t-lingqitu-acp-models-zz", "other.meta.json");
     const project = file("users-someone-code-app", "c7b01536.meta.json");
     await forgetCommandCodeDiscoverySession({ sessionId: "c7b01536", env: { [homeVar]: home } });
     expect(existsSync(ours)).toBe(false);
-    expect(existsSync(join(projects, "private-var-folders-t-omb-acp-models-1kng-q5"))).toBe(false);
+    expect(existsSync(join(projects, "private-var-folders-t-lingqitu-acp-models-1kng-q5"))).toBe(false);
     expect([existsSync(sibling), existsSync(project)]).toEqual([true, true]);
     await forgetCommandCodeDiscoverySession({ sessionId: "../../x", env: { [homeVar]: home } });
     await forgetCommandCodeDiscoverySession({ sessionId: "c7b01536", env: { [homeVar]: join(scratch, "no-home") } });

@@ -2,8 +2,8 @@
 // failure is sorted into one thing the person can fix.
 import { EXAMPLE_ADDRESS, isLoopbackHost, parseServerInput, serverTransport } from "./server-address.mjs";
 
-const DESCRIPTOR = "/.well-known/openmausbot/environment";
-/** A MausBot desktop app's Remote access (companion/src/routes.ts) refuses the descriptor with this until a phone pairs. */
+const DESCRIPTOR = "/.well-known/lingqitu/environment";
+/** A lingqitu desktop app's Remote access (companion/src/routes.ts) refuses the descriptor with this until a phone pairs. */
 const DESKTOP_APP_REFUSAL = /^pair this device from Remote access settings/;
 
 /** The sentence for each problem, in the window's catalog and main's alike ({host}, {example} filled in). */
@@ -20,7 +20,7 @@ export const CONNECT_PROBLEM_KEYS = Object.freeze({
   unreachable: "native.connect.unreachable",
   dns: "native.connect.dns",
   certificate: "native.connect.certificate",
-  notMausBot: "native.connect.notMausBot",
+  notLingqitu: "native.connect.notLingqitu",
   desktopApp: "native.connect.desktopApp",
   loopback: "native.connect.loopback",
   localNetwork: "native.connect.localNetwork",
@@ -77,10 +77,10 @@ async function describe(origin, fetchImpl, timeoutMs) {
   } catch (error) {
     return { ok: false, kind: failureKind(error) };
   }
-  if (response.status === 401) return { ok: false, kind: await isDesktopAppRefusal(response) ? "desktopApp" : "notMausBot" };
-  if (!response.ok) return { ok: false, kind: "notMausBot" };
+  if (response.status === 401) return { ok: false, kind: await isDesktopAppRefusal(response) ? "desktopApp" : "notLingqitu" };
+  if (!response.ok) return { ok: false, kind: "notLingqitu" };
   const body = await response.json().catch(() => null);
-  if (typeof body?.environmentId !== "string" || !body.environmentId) return { ok: false, kind: "notMausBot" };
+  if (typeof body?.environmentId !== "string" || !body.environmentId) return { ok: false, kind: "notLingqitu" };
   return { ok: true, environmentId: body.environmentId, label: typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : new URL(origin).host,
     version: typeof body.version === "string" ? body.version.slice(0, 32) : null };
 }
@@ -88,7 +88,7 @@ async function describe(origin, fetchImpl, timeoutMs) {
 /**
  * Reads the sheet's fields and finds the server: `{ outcome: "found", origin, label, version, transport, code, credential }`,
  * or `{ outcome: "problem", problem, host?, code? }` with one of parseServerInput's problems or: unreachable, dns,
- * certificate, notMausBot, desktopApp (another computer's MausBot desktop app, which can't be a server), loopback (an address on this computer that is this app's own workspace, or nothing at all).
+ * certificate, notLingqitu, desktopApp (another computer's lingqitu desktop app, which can't be a server), loopback (an address on this computer that is this app's own workspace, or nothing at all).
  * `ownEnvironmentId()`: this app's own local workspace, so a "this computer" link copied off a server is caught.
  */
 export async function probeServer({ address, code = "", fetch: fetchImpl, ownEnvironmentId = async () => null, timeoutMs = 6_000, platform = process.platform }) {

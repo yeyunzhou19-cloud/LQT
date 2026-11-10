@@ -17,8 +17,8 @@ function fakeFetch(...responses: Reply[]) {
 }
 
 const OWN = { token: "treg_own_key", api: "https://treg.example.test", included: false };
-const PLAN = { token: "omb_xd_plan", api: "https://cloud.example.test/api/cloud/services/x", included: true };
-const PEOPLE = { id: "apollo.people.search", name: "Find people", method: "GET", platform: "people", cost: { usd: 0.002, type: "per_call" }, input: { type: "object" }, test_request: { q: "maus" } };
+const PLAN = { token: "lingqitu_xd_plan", api: "https://cloud.example.test/api/cloud/services/x", included: true };
+const PEOPLE = { id: "apollo.people.search", name: "Find people", method: "GET", platform: "people", cost: { usd: 0.002, type: "per_call" }, input: { type: "object" }, test_request: { q: "lingqitu" } };
 const COMPANIES = { id: "dataforseo.domains.bulk", name: "Domains", method: "POST", platform: "seo", input: { queryArrayEncoding: "comma" } };
 
 async function failure(promise: Promise<unknown>): Promise<XResearchError> {
@@ -39,16 +39,16 @@ describe("research with the person's own treg key", () => {
     expect(calls[0]!.headers.get("x-treg-token")).toBe("treg_own_key");
     expect(answer).toEqual({ query: "work email of a person", verdict: "strong", results: [{
       id: "apollo.people.search", name: "Find people", platform: "people", method: "GET", cost: { estimatedUsd: 0.002, type: "per_call" },
-      params: { type: "object" }, example: { q: "maus" },
+      params: { type: "object" }, example: { q: "lingqitu" },
     }] });
   });
 
   it("reads the endpoint's method from the catalog, sends params as its query string, a fresh Idempotency-Key and the key, and reports treg's cost", async () => {
     const { fetcher, calls } = fakeFetch({ body: { endpoint: PEOPLE } }, { body: { people: [] }, headers: { "x-treg-cost-micro": "2000", "x-treg-call-id": "call-1" } });
-    const answer = await createResearchClient(OWN, { fetcher }).call({ id: "apollo.people.search", params: { q: "maus", titles: ["CEO", "CTO"] } });
+    const answer = await createResearchClient(OWN, { fetcher }).call({ id: "apollo.people.search", params: { q: "lingqitu", titles: ["CEO", "CTO"] } });
     expect(calls.map((call) => [call.method, call.url])).toEqual([
       ["GET", "https://treg.example.test/catalog/endpoints/apollo.people.search"],
-      ["GET", "https://treg.example.test/call/apollo.people.search?q=maus&titles=CEO&titles=CTO"],
+      ["GET", "https://treg.example.test/call/apollo.people.search?q=lingqitu&titles=CEO&titles=CTO"],
     ]);
     expect(calls[1]!.headers.get("x-treg-token")).toBe("treg_own_key");
     expect(calls[1]!.headers.get("idempotency-key")).toMatch(/^[0-9a-f-]{36}$/);
@@ -97,22 +97,22 @@ describe("research through the plan's relay", () => {
     const { fetcher, calls } = fakeFetch(
       { body: { query: "people", results: [], budget: { leftUsd: 14 } } },
       { body: { endpoint: { id: "apollo.people.search" } } },
-      { body: { people: [] }, headers: { "x-omb-research-charged-usd": "0.0045", "x-omb-research-pending": "true" } },
+      { body: { people: [] }, headers: { "x-lingqitu-research-charged-usd": "0.0045", "x-lingqitu-research-pending": "true" } },
     );
     const client = createResearchClient(PLAN, { fetcher });
     expect(await client.search({ job: "people", limit: 3 })).toEqual({ query: "people", results: [], budget: { leftUsd: 14 } });
     await client.endpoint("apollo.people.search");
-    const answer = await client.call({ id: "apollo.people.search", params: { q: "maus" }, query: { page: 2 } });
+    const answer = await client.call({ id: "apollo.people.search", params: { q: "lingqitu" }, query: { page: 2 } });
     expect(calls.map((call) => [call.method, call.url])).toEqual([
       ["GET", `${PLAN.api}/research/search?q=people&limit=3`],
       ["GET", `${PLAN.api}/research/endpoints/apollo.people.search`],
       ["POST", `${PLAN.api}/research/call/apollo.people.search`],
     ]);
     for (const call of calls) {
-      expect(call.headers.get("authorization")).toBe("Bearer omb_xd_plan");
+      expect(call.headers.get("authorization")).toBe("Bearer lingqitu_xd_plan");
       expect(call.headers.get("x-treg-token")).toBeNull();
     }
-    expect(calls[2]!.body).toEqual({ params: { q: "maus" }, query: { page: 2 } });
+    expect(calls[2]!.body).toEqual({ params: { q: "lingqitu" }, query: { page: 2 } });
     expect(calls[2]!.headers.get("idempotency-key")).toMatch(/^[0-9a-f-]{36}$/);
     expect(answer).toEqual({ result: { people: [] }, costUsd: 0.0045, costPending: true });
     expect(costLine(answer)).toBe("about $0.0045, settled when treg finishes");
@@ -130,7 +130,7 @@ describe("whether research works", () => {
   it("asks the plan's relay with a search that names no job, which spends nothing, and reads its answer", async () => {
     const asked = fakeFetch({ status: 400, body: { error: "invalid_request", message: "Say what the research is for in q." } });
     expect(await researchOffered(PLAN, asked)).toBe(true);
-    expect(asked.calls.map((call) => [call.method, call.url, call.headers.get("authorization")])).toEqual([["GET", `${PLAN.api}/research/search`, "Bearer omb_xd_plan"]]);
+    expect(asked.calls.map((call) => [call.method, call.url, call.headers.get("authorization")])).toEqual([["GET", `${PLAN.api}/research/search`, "Bearer lingqitu_xd_plan"]]);
     for (const [status, body] of [[503, { error: "service_unavailable", message: "Research isn't available right now." }], [402, { error: "subscription_inactive" }], [404, { error: "not_found" }], [401, { error: "invalid_api_key" }]] as const) {
       expect(await researchOffered(PLAN, fakeFetch({ status, body })), String(status)).toBe(false);
     }

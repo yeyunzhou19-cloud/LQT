@@ -38,9 +38,9 @@ Run the permanent isolated HTTP checks:
 pnpm exec vitest run server/guarded-messages-api.test.ts
 ```
 
-Each case launches the prescribed `control-omb` verification server in a fresh
+Each case launches the prescribed `control-lingqitu` verification server in a fresh
 home and uses only its gated fake provider. The test records the exact HTTP
-requests, `control:omb` commands, bounded transcripts and wait results next to
+requests, `control:lingqitu` commands, bounded transcripts and wait results next to
 the server log in a `.log.guarded-messages.json` receipt. Temporary homes and
 their child processes are closed by each fixture.
 
@@ -124,11 +124,11 @@ isolated fakes.
 ## Dedicated shared-workspace operator policy
 
 An operator who explicitly authorizes Full access in a dedicated company
-workspace can provision `OMB_SHARED_WORKSPACE_FULL_ACCESS=1` at server startup.
-It is active only with a fully validated HTTPS `OMB_ADMIN_URL`,
-`OMB_PUBLIC_URL`, workspace slug `OMB_ADMIN_WORKSPACE`,
-`OMB_ADMIN_MEMBERSHIP=portal`, a loaded hosted-access hook and a live `admin`
-entitlement. `OMB_DESKTOP_PARENT=1` disallows it. HTTP settings cannot toggle it.
+workspace can provision `LINGQITU_SHARED_WORKSPACE_FULL_ACCESS=1` at server startup.
+It is active only with a fully validated HTTPS `LINGQITU_ADMIN_URL`,
+`LINGQITU_PUBLIC_URL`, workspace slug `LINGQITU_ADMIN_WORKSPACE`,
+`LINGQITU_ADMIN_MEMBERSHIP=portal`, a loaded hosted-access hook and a live `admin`
+entitlement. `LINGQITU_DESKTOP_PARENT=1` disallows it. HTTP settings cannot toggle it.
 
 Only while that policy is active does authenticated health advertise
 `capabilities.sharedWorkspaceFullAccess: 1`. A trusted loopback caller may then

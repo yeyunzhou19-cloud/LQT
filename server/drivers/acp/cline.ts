@@ -1,4 +1,4 @@
-// Cline owns its saved provider/model configuration; no static OMB catalog switches providers.
+// Cline owns its saved provider/model configuration; no static LINGQITU catalog switches providers.
 import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,7 +109,7 @@ export const ClineAgentDriver = {
   async create(input: Parameters<ReturnType<typeof createAcpDriver>["create"]>[0]) {
     // Cline 3.0.70 records ACP mcpServers without connecting them; its native settings override connects
     // the scoped stdio servers instead, without rewriting the user's MCP file.
-    const directory = mkdtempSync(join(tmpdir(), "omb-cline-mcp-"));
+    const directory = mkdtempSync(join(tmpdir(), "lingqitu-cline-mcp-"));
     const cleanup = () => {
       try { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
     };

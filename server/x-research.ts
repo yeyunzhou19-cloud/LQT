@@ -1,5 +1,5 @@
 // X research: the x_* agents tools' only way out, through treg (treg.to). With the person's own treg key it calls treg
-// directly, billed to their treg balance; otherwise it calls the MausBot Cloud Admin's relay, which calls treg on our
+// directly, billed to their treg balance; otherwise it calls the lingqitu Cloud Admin's relay, which calls treg on our
 // account for paying Cloud plans within each plan's monthly calls. It hands back compact posts and profiles, never a
 // scraper's raw JSON, and turns every failure into an XResearchError carrying a sentence a bot can pass on.
 //
@@ -47,13 +47,13 @@ export const TREG_TOP_UP_URL = "https://treg.to";
 
 /** Every sentence a bot or the Settings page can be shown about X research. */
 export const X_MESSAGES = {
-  noKey: "Research isn't set up on this server. Add a treg key in Settings → API keys, or use a paid MausBot Cloud plan.",
+  noKey: "Research isn't set up on this server. Add a treg key in Settings → API keys, or use a paid lingqitu Cloud plan.",
   botOff: "Research is off for this bot. Turn it on in this bot's settings under Access.",
-  badKey: "Sign in to MausBot Cloud again in Settings to use X research.",
+  badKey: "Sign in to lingqitu Cloud again in Settings to use X research.",
   ownBadKey: "treg rejected your key. Check it in Settings → API keys.",
   /** A Cloud home's relay token is the Admin's to replace; the person has no sign-in to redo there. */
-  homeBadKey: "X research isn't connected on this Cloud right now. It comes with your plan, so there is nothing to sign in to: try again later, and tell MausBot support if it keeps happening.",
-  noPlan: "X research comes with MausBot Cloud plans, and this account's plan isn't active.",
+  homeBadKey: "X research isn't connected on this Cloud right now. It comes with your plan, so there is nothing to sign in to: try again later, and tell lingqitu support if it keeps happening.",
+  noPlan: "X research comes with lingqitu Cloud plans, and this account's plan isn't active.",
   rateLimited: "X research is busy right now. Try again in a moment.",
   badRequest: "That X research request was refused. Check the query, handle or post link.",
   unavailable: "X research is temporarily unavailable. Try again shortly.",
@@ -169,7 +169,7 @@ function idOf(...values: unknown[]): string | undefined {
   return undefined;
 }
 
-/** "@maus", "maus" or an x.com profile link (https:// optional) → "maus";
+/** "@lingqitu", "lingqitu" or an x.com profile link (https:// optional) → "lingqitu";
  * anything else, X's own pages included, → null. */
 export function normalizeHandle(raw: string): string | null {
   let value = raw.trim();
@@ -400,7 +400,7 @@ export function tregAuthHeaders(credential: ServiceCredential): Record<string, s
   return credential.included ? { authorization: `Bearer ${credential.token}` } : { "x-treg-token": credential.token };
 }
 
-/** `url` and `token` are the relay's (OMB_CLOUD_X_URL, or a desktop's from its Cloud sign-in), or, with `own`, treg's
+/** `url` and `token` are the relay's (LINGQITU_CLOUD_X_URL, or a desktop's from its Cloud sign-in), or, with `own`, treg's
  * own base URL and the person's treg key. */
 export function createXRelayClient(options: { url: string; token: string; own?: boolean; fetcher?: typeof fetch; timeoutMs?: number }): XResearchClient {
   const fetcher = options.fetcher ?? fetch;

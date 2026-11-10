@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 export function handoffDir(): string {
-  return resolve(process.env.OMB_DATA_DIR || join(homedir(), ".openmausbot"), "handoffs");
+  return resolve(process.env.LINGQITU_DATA_DIR || join(homedir(), ".lingqitu"), "handoffs");
 }
 
 export interface HandoffInput {

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAc
 import type { FollowUp } from "../../shared/follow-up.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
-const KEY = "omb-drafts";
-const ATTACHMENTS_KEY = "omb-draft-attachments";
-const SEND_IDS_KEY = "omb-draft-send-ids";
-const CHANNEL_MODES_KEY = "omb-draft-channel-modes";
+const KEY = "lingqitu-drafts";
+const ATTACHMENTS_KEY = "lingqitu-draft-attachments";
+const SEND_IDS_KEY = "lingqitu-draft-send-ids";
+const CHANNEL_MODES_KEY = "lingqitu-draft-channel-modes";
 // Outside React, so a late failure from an unmounted composer cannot overwrite a newer draft.
 const draftRevisions = new Map<string, number>();
 const replyDrafts = new Map<string, string>();

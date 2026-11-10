@@ -46,7 +46,7 @@ const { desktopCapabilities } = createRequire(import.meta.url)("../../electron/c
 };
 const PRELOAD = readFileSync(join(process.cwd(), "electron", "preload.cjs"), "utf8");
 const LOCAL_ORIGIN = "http://127.0.0.1:8799";
-const CLOUD_ORIGIN = "https://omb-t-0123456789ab.fly.dev";
+const CLOUD_ORIGIN = "https://lingqitu-t-0123456789ab.fly.dev";
 
 type Bridge = NonNullable<Window["ogb"]>;
 type Platform = "darwin" | "win32" | "linux";
@@ -58,7 +58,7 @@ let microphone: "allowed" | "refused";
 function desktopApp(platform: Platform, page: "this-computer" | "my-cloud"): { bridge: Bridge; desktop: Desktop } {
   let bridge: Bridge | undefined;
   runInNewContext(PRELOAD, {
-    process: { platform, argv: [`--omb-local-origin=${LOCAL_ORIGIN}`] },
+    process: { platform, argv: [`--lingqitu-local-origin=${LOCAL_ORIGIN}`] },
     location: { origin: page === "this-computer" ? LOCAL_ORIGIN : CLOUD_ORIGIN },
     TextEncoder,
     localStorage: { getItem: () => null },
@@ -301,7 +301,7 @@ describe("calling a bot off the Mac", () => {
     expect(globalThis.navigator.mediaDevices).toBeUndefined();
     chat(SERVER);
     press(callButton());
-    await vi.waitFor(() => expect(text()).toContain("Live calls need a microphone, and this window can't use one. Open MausBot at a secure https address to make the call."));
+    await vi.waitFor(() => expect(text()).toContain("Live calls need a microphone, and this window can't use one. Open lingqitu at a secure https address to make the call."));
     expect(text()).not.toContain("WebRTC");
     expect(text()).not.toContain(KEY_NEEDED);
     expect(requests.filter((request) => request.method !== "GET")).toEqual([]);

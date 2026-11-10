@@ -11,12 +11,12 @@ import { WEB_PANELS_KEY } from "./web-panel-preferences";
 
 /** What this browser's mode was when Simple became the only one: "due" (Advanced; the one-time notice is owed), "seen"
  * (Advanced; it was closed) or "none" (Simple, or a new install). Absent until a Simple-only app first booted here. */
-export const NEW_LOOK_KEY = "omb-new-look";
+export const NEW_LOOK_KEY = "lingqitu-new-look";
 
 /** Device settings only Advanced mode could change: each goes back to its default once. The sidebar's are spelled out,
  * since importing its module would put zod in the first page's bundle. */
 export const ADVANCED_ONLY_PREFS = [FONT_KEY, CHAT_WIDTH_KEY, SHOW_THREADS_KEY, RUN_CARD_KEY, WEB_PANELS_KEY,
-  "openmausbot.sidebarToolsLayout", "openmausbot.pinnedCircles", "openmausbot.universalPins"];
+  "lingqitu.sidebarToolsLayout", "lingqitu.pinnedCircles", "lingqitu.universalPins"];
 
 /** Where this page cannot write its storage, its memory stands in, so the notice still closes for the session. */
 let seenHere = false;

@@ -44,8 +44,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); setLocale("en"); config.value = {}; });
 
-const LOCAL_ENV = { id: "env-1", kind: "local", name: "Work", dataDir: "/home/me/.openmausbot-work", missing: false };
-const GONE_ENV = { id: "env-2", kind: "local", name: "Old", dataDir: "/home/me/.openmausbot-old", missing: true };
+const LOCAL_ENV = { id: "env-1", kind: "local", name: "Work", dataDir: "/home/me/.lingqitu-work", missing: false };
+const GONE_ENV = { id: "env-2", kind: "local", name: "Old", dataDir: "/home/me/.lingqitu-old", missing: true };
 const envState = (overrides: Record<string, unknown> = {}) => ({
   localOrigin: "http://127.0.0.1:1", remote: false, packaged: true, activeId: "local",
   environments: [LOCAL_ENV, GONE_ENV, VPS], ...overrides,
@@ -67,7 +67,7 @@ it("lists local environments with their folders above the servers, marking a mis
   expect(html).toContain("Environments on this computer");
   expect(html).toContain("Your servers");
   expect(html.indexOf("Environments on this computer")).toBeLessThan(html.indexOf("Your servers"));
-  expect(html).toContain("/home/me/.openmausbot-work");
+  expect(html).toContain("/home/me/.lingqitu-work");
   expect(html.match(/>missing</g)).toHaveLength(1);
   expect(html).toContain("bots.example.test · HTTPS");
 });
@@ -77,7 +77,7 @@ it("hides local environments and the create form in a dev build", async () => {
   const { html } = render();
   expect(html).not.toContain("Environments on this computer");
   expect(html).not.toContain("Choose…");
-  expect(html).not.toContain("/home/me/.openmausbot-work");
+  expect(html).not.toContain("/home/me/.lingqitu-work");
 });
 
 it("creates an environment with the chosen folder — and without one when the field is left empty", async () => {
@@ -174,8 +174,8 @@ it("offers no Forget for the environment this app is on", async () => {
 
 it("a Cloud of the person's own has no lending control here, since this computer is lent to it by itself; other servers keep Computer access", async () => {
   config.value = { features: { sharedComputers: true } };
-  const cloud = { id: "cloud", name: "My Cloud", origin: "https://omb-u-1.fly.dev", home: true };
-  const other = { id: "a", name: "Client A", origin: "https://omb-c-a.fly.dev", cloud: { id: "c-a", role: "owner" } };
+  const cloud = { id: "cloud", name: "My Cloud", origin: "https://lingqitu-u-1.fly.dev", home: true };
+  const other = { id: "a", name: "Client A", origin: "https://lingqitu-c-a.fly.dev", cloud: { id: "c-a", role: "owner" } };
   stub({ computerSharing: { state: vi.fn() } });
   vi.mocked((globalThis.window as unknown as { ogb: { environments: { state: ReturnType<typeof vi.fn> } } }).ogb.environments.state)
     .mockResolvedValue({ localOrigin: "http://127.0.0.1:1", remote: false, activeId: "local", environments: [VPS, cloud, other] });

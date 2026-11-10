@@ -1,4 +1,4 @@
-// Email sign-in codes sent through the server's own mail server (OMB_SIGNIN_SMTP_URL) instead of the OpenMausBot account
+// Email sign-in codes sent through the server's own mail server (LINGQITU_SIGNIN_SMTP_URL) instead of the lingqitu account
 // service. A code is 8 digits, works once for ten minutes and for five tries, and only its hash is kept, in memory.
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 
@@ -38,9 +38,9 @@ export function smtpOptions(url: string) {
   try {
     parsed = new URL(url);
   } catch {
-    throw new SignInMailError("OMB_SIGNIN_SMTP_URL is not a URL such as smtps://user:password@smtp.example.com:465");
+    throw new SignInMailError("LINGQITU_SIGNIN_SMTP_URL is not a URL such as smtps://user:password@smtp.example.com:465");
   }
-  if (parsed.protocol !== "smtps:" && parsed.protocol !== "smtp:") throw new SignInMailError("OMB_SIGNIN_SMTP_URL must start with smtps:// or smtp://");
+  if (parsed.protocol !== "smtps:" && parsed.protocol !== "smtp:") throw new SignInMailError("LINGQITU_SIGNIN_SMTP_URL must start with smtps:// or smtp://");
   const secure = parsed.protocol === "smtps:";
   const user = decodeURIComponent(parsed.username);
   return {
@@ -59,7 +59,7 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
   let transport: Promise<MailTransport> | undefined = options.transport ? Promise.resolve(options.transport) : undefined;
   const from = (): string => {
     const named = options.from?.trim() || smtpOptions(options.url).auth?.user || "";
-    if (!named.includes("@")) throw new SignInMailError("set OMB_SIGNIN_SMTP_FROM to the address sign-in codes come from");
+    if (!named.includes("@")) throw new SignInMailError("set LINGQITU_SIGNIN_SMTP_FROM to the address sign-in codes come from");
     return named;
   };
   const prune = () => {
@@ -77,8 +77,8 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
       pending.set(email, { hash: digest(code), sentAt: now(), tries: 0 });
       try {
         await (await transport).sendMail({
-          from: sender, to: email, subject: target ? `Your MausBot sign-in code for ${target}` : "Your MausBot sign-in code",
-          text: `Your code to sign in to ${target ?? "MausBot"} is\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n\nIt works once, for the next ten minutes.\n`
+          from: sender, to: email, subject: target ? `Your lingqitu sign-in code for ${target}` : "Your lingqitu sign-in code",
+          text: `Your code to sign in to ${target ?? "lingqitu"} is\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n\nIt works once, for the next ten minutes.\n`
             + "If you did not ask to sign in, ignore this email: nobody gets in without the code.\n",
         });
       } catch (error) {

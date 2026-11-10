@@ -1,10 +1,10 @@
-// What a person types or pastes to reach a MausBot server: a pairing link, an address, an address and a code typed
-// apart, or a code on its own. One reader for the desktop's Connect sheet, `openmausbot connect` and the MCP bridge.
+// What a person types or pastes to reach a lingqitu server: a pairing link, an address, an address and a code typed
+// apart, or a code on its own. One reader for the desktop's Connect sheet, `lingqitu connect` and the MCP bridge.
 
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
-const PAIRING_CREDENTIAL = /^omb_pair_[A-Za-z0-9_-]{43}$/;
-/** The port `openmausbot serve` listens on, used in examples only. */
+const PAIRING_CREDENTIAL = /^lingqitu_pair_[A-Za-z0-9_-]{43}$/;
+/** The port `lingqitu serve` listens on, used in examples only. */
 export const EXAMPLE_ADDRESS = "http://192.168.1.20:8799";
 
 const bareHost = (host) => String(host ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -70,13 +70,13 @@ export function formatPairingCode(code) {
 /**
  * A pairing code as typed: `{ kind: "code", code }` (formatted XXXX-XXXX-XXXX), the high-entropy credential a QR may
  * carry, nothing, or the wrong kind of secret with what it is: an emailed sign-in code (8 digits), a code from an older
- * MausBot (6 digits), a script key (`omb_sess_…`), or not a code at all.
+ * lingqitu (6 digits), a script key (`lingqitu_sess_…`), or not a code at all.
  */
 export function readPairingCode(raw) {
   const value = String(raw ?? "").trim();
   if (!value) return { kind: "empty" };
-  if (value.startsWith("omb_sess_")) return { kind: "wrong", problem: "scriptKey" };
-  if (value.startsWith("omb_pair_")) return PAIRING_CREDENTIAL.test(value) ? { kind: "credential", credential: value } : { kind: "wrong", problem: "notACode" };
+  if (value.startsWith("lingqitu_sess_")) return { kind: "wrong", problem: "scriptKey" };
+  if (value.startsWith("lingqitu_pair_")) return PAIRING_CREDENTIAL.test(value) ? { kind: "credential", credential: value } : { kind: "wrong", problem: "notACode" };
   const digits = value.replace(/[\s-]/g, "");
   if (/^\d{8}$/.test(digits)) return { kind: "wrong", problem: "emailCode" };
   if (/^\d{6}$/.test(digits)) return { kind: "wrong", problem: "oldCode" };
@@ -93,7 +93,7 @@ function decoded(value) {
   }
 }
 
-/** `{ address, secret }` from an `openmausbot://pair` link; only one naming a server's own http(s) origin. */
+/** `{ address, secret }` from an `lingqitu://pair` link; only one naming a server's own http(s) origin. */
 function appLink(url) {
   const address = url.searchParams.get("address") ?? "";
   if (!/^https?:\/\//i.test(address)) return null;
@@ -120,7 +120,7 @@ export function parseServerInput(addressInput, codeInput = "") {
   if (asCode.kind === "wrong" && asCode.problem !== "notACode") return { ok: false, problem: asCode.problem };
   if (/[\s\\]/.test(text)) return { ok: false, problem: "notAnAddress" };
   let secret = null;
-  if (/^openmausbot:/i.test(text)) {
+  if (/^lingqitu:/i.test(text)) {
     let link;
     try {
       link = appLink(new URL(text));

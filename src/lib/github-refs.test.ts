@@ -8,7 +8,7 @@ const render = (text: string) => renderToStaticMarkup(createElement(ChatMarkdown
 
 describe("parseGithubUrl", () => {
   it("reads pull requests, issues and commits", () => {
-    expect(parseGithubUrl("https://github.com/milind-soni/OpenMausBot/pull/2547")).toMatchObject({ kind: "pull", owner: "milind-soni", repo: "OpenMausBot", number: 2547 });
+    expect(parseGithubUrl("https://github.com/milind-soni/OpenMausBot/pull/2547")).toMatchObject({ kind: "pull", owner: "milind-soni", repo: "lingqitu", number: 2547 });
     expect(parseGithubUrl("https://github.com/milind-soni/OpenMausBot/issues/12#issuecomment-1")).toMatchObject({ kind: "issue", number: 12 });
     expect(parseGithubUrl("https://github.com/milind-soni/OpenMausBot/pull/2547/files")).toMatchObject({ kind: "pull", number: 2547 });
     expect(parseGithubUrl("https://github.com/octo-org/sample-app/commit/68189CF0a1")).toMatchObject({ kind: "commit", sha: "68189cf0a1" });
@@ -16,7 +16,7 @@ describe("parseGithubUrl", () => {
 
   it("leaves everything else alone", () => {
     for (const url of [
-      "https://github.com/milind-soni/OpenMausBot",
+      "https://github.com/yeyunzhou19-cloud/LQT",
       "https://github.com/milind-soni/OpenMausBot/pull/0",
       "https://github.com/milind-soni/OpenMausBot/pull/abc",
       "https://gist.github.com/a/b/pull/1",
@@ -29,8 +29,8 @@ describe("parseGithubUrl", () => {
 
 describe("owner/repo#N in text", () => {
   it("finds a reference in running text", () => {
-    const spans = splitShortRefs("fixed in milind-soni/OpenMausBot#2547, see there.");
-    expect(spans.map((span) => span.text)).toEqual(["fixed in ", "milind-soni/OpenMausBot#2547", ", see there."]);
+    const spans = splitShortRefs("fixed in yeyunzhou19-cloud/LQT#2547, see there.");
+    expect(spans.map((span) => span.text)).toEqual(["fixed in ", "yeyunzhou19-cloud/LQT#2547", ", see there."]);
     expect(spans[1]!.ref).toMatchObject({ kind: "ref", url: "https://github.com/milind-soni/OpenMausBot/issues/2547" });
   });
 

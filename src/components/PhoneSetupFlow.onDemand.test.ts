@@ -40,7 +40,7 @@ function desktop() {
         companion = {
           ...companion,
           pairing: open
-            ? { code: "123456", token: `omb_pair_${"a".repeat(43)}`, expiresAt: Date.now() + 120_000 }
+            ? { code: "123456", token: `lingqitu_pair_${"a".repeat(43)}`, expiresAt: Date.now() + 120_000 }
             : null,
         };
         return companion;

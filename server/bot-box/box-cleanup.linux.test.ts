@@ -14,7 +14,7 @@ function descriptorsFor(file: string): number[] {
 
 describe.skipIf(process.platform !== "linux")("BoxRunner refusal cleanup", () => {
   it.each(["explicit", "argv"] as const)("releases seccomp descriptors and broker grants on %s read-only refusal", async (source) => {
-    const root = mkdtempSync(join(tmpdir(), "omb-wrap-cleanup-"));
+    const root = mkdtempSync(join(tmpdir(), "lingqitu-wrap-cleanup-"));
     const home = join(root, "home"), dataDir = join(root, "data");
     const file = join(dataDir, "mcp.json"), filter = join(root, "seccomp.bpf");
     let broker: CredentialBroker | undefined;

@@ -21,7 +21,7 @@ await loadLocale(params.get("lang") ?? "en");
 
 const now = Date.now();
 const K = "BJiFmi3bzpQUayMJErl6eqt24mUOvHEUR6uzutPTHfundIgyZxs3bSzUMydGOfgbWdwQshIyzzlMWqxMkNHnmd0";
-const TOKEN = `omb_pair_${"Q".repeat(43)}`;
+const TOKEN = `lingqitu_pair_${"Q".repeat(43)}`;
 const device = (id: string, name: string, extra: object) => ({ id, name, createdAt: now - 9e8, lastSeenAt: now - 60_000, cloudDesktopAccess: false, ...extra });
 let state: CompanionState = {
   enabled: true,

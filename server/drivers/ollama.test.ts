@@ -93,7 +93,7 @@ const EMBED: FakeModel = { name: "nomic-embed-text:latest", size: 274_302_450, d
 
 describe("Ollama's model list", () => {
   it("keeps the chat models with their size, parameters and quantization", () => {
-    expect(ollamaTags({ models: [LLAMA, EMBED, { name: "llama3.2:latest-omb-32k", size: GB }, { name: "mxbai-embed-large" }, LLAMA] })).toEqual([
+    expect(ollamaTags({ models: [LLAMA, EMBED, { name: "llama3.2:latest-lingqitu-32k", size: GB }, { name: "mxbai-embed-large" }, LLAMA] })).toEqual([
       { name: "llama3.2:latest", bytes: 2_019_393_189, parameters: "3.2B", quantization: "Q4_K_M" },
     ]);
   });

@@ -1219,7 +1219,7 @@
       "mcp_server"
     ]
   },
-  "default+mausbot": {
+  "default+lingqitu": {
     "bytes": 61244,
     "sha256": "a0a415783fb518c1d700b3e18c06a8669e875890eec442d7d24261f175ede714",
     "tools": [
@@ -1273,7 +1273,7 @@
       "mark_notifications_read"
     ]
   },
-  "skills+shared+voice+mausbot": {
+  "skills+shared+voice+lingqitu": {
     "bytes": 67366,
     "sha256": "975adc0f77ca1ca1678b5986a10132e2d34b46e998ad1fd9be6d5cf6cd1f38a6",
     "tools": [

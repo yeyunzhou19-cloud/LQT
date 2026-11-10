@@ -519,7 +519,7 @@
       "use_tool"
     ]
   },
-  "default+mausbot": {
+  "default+lingqitu": {
     "bytes": 17829,
     "sha256": "5bfc4911f2f61d0e73da29ec71dac2056879fb374aa386f03d1bad4f44b7240d",
     "tools": [
@@ -541,7 +541,7 @@
       "use_tool"
     ]
   },
-  "skills+shared+voice+mausbot": {
+  "skills+shared+voice+lingqitu": {
     "bytes": 18677,
     "sha256": "90583a3635d74d2ce3d324b3d2620cc0324e952ccf40ea6f2ca9ba553712b47b",
     "tools": [

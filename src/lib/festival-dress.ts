@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { FESTIVALS, isFestival, type BotBodyId, type FestivalId } from "../../shared/bot-body";
-import type { MausColor } from "@/lib/mascot";
+import type { LingqituColor } from "@/lib/mascot";
 
 /** Shared by every festival; the stored key keeps its Halloween name so a saved choice still applies. */
-export const DRESS_UP_KEY = "omb-halloween-dress";
+export const DRESS_UP_KEY = "lingqitu-halloween-dress";
 
 let sessionChoice: boolean | undefined;
 const listeners = new Set<() => void>();
@@ -81,7 +81,7 @@ export function useFestivalDress(): FestivalId | null {
 }
 
 /** The body a bot shows: its own, or its colour's costume for the festival it is dressed for. A body from that festival it already wears is kept. */
-export function wornBody(body: BotBodyId | null | undefined, color: MausColor, festival: FestivalId | null): BotBodyId | undefined {
+export function wornBody(body: BotBodyId | null | undefined, color: LingqituColor, festival: FestivalId | null): BotBodyId | undefined {
   if (!festival || color === "silver" || color === "chrome") return body ?? undefined;
   const { bodies, costumes } = FESTIVALS[festival];
   return (bodies as readonly unknown[]).includes(body) ? body ?? undefined : costumes[color];

@@ -18,7 +18,7 @@ import { PageBoundary } from "./components/PageBoundary";
 import { endedBeforeReload, forgetEndedSession } from "./lib/session-ended";
 import "./styles.css";
 
-// Before first paint; settleInterfaceMode must run before applySkin writes omb-skin.
+// Before first paint; settleInterfaceMode must run before applySkin writes lingqitu-skin.
 settleInterfaceMode();
 applySkinChoice(readSkinChoice());
 applyFont(readFont());

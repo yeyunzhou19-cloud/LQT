@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { launchVerificationServer, runControlOmb } from "../scripts/control-lingqitu.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 
 // App events end to end on a real server (temporary home, scripted engine) against the connected-apps service's own
@@ -19,7 +19,7 @@ beforeAll(async () => {
   broker = await startBrokerFake();
   owner = await broker.install();
   gmail = broker.account(owner.userId, "gmail", "sales");
-  fixture = await launchVerificationServer({ ...process.env, OMB_COMPOSIO_BROKER_URL: broker.url, OMB_COMPOSIO_BROKER_TOKEN: owner.token }, undefined, undefined, undefined, undefined, { scripted: true });
+  fixture = await launchVerificationServer({ ...process.env, LINGQITU_COMPOSIO_BROKER_URL: broker.url, LINGQITU_COMPOSIO_BROKER_TOKEN: owner.token }, undefined, undefined, undefined, undefined, { scripted: true });
   evidence.push({ fixture: fixture.info, broker: broker.url });
 }, 60_000);
 

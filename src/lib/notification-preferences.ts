@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 
-export const NOTIFICATION_SOUNDS_KEY = "omb-notification-sounds";
-export const NOTIFICATION_FEED_KEY = "omb-notification-feed";
-export const FINISHED_NOTIFICATIONS_KEY = "omb-finished-notifications";
-export const NOTIFICATION_TRAY_PINNED_KEY = "omb-notification-tray-pinned";
+export const NOTIFICATION_SOUNDS_KEY = "lingqitu-notification-sounds";
+export const NOTIFICATION_FEED_KEY = "lingqitu-notification-feed";
+export const FINISHED_NOTIFICATIONS_KEY = "lingqitu-finished-notifications";
+export const NOTIFICATION_TRAY_PINNED_KEY = "lingqitu-notification-tray-pinned";
 
 let sessionChoice: boolean | undefined;
 let feedSessionChoice: boolean | undefined;

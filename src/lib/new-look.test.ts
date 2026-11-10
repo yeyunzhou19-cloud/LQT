@@ -19,10 +19,10 @@ async function boot(simpleOnly = true) {
 }
 
 const ADVANCED_PREFS = {
-  "omb-font": "serif", "omb-chat-width": "full", "omb-show-threads": "1", "openmausbot.sidebarToolsLayout": "toolbar",
-  "openmausbot.pinnedCircles": "1", "openmausbot.universalPins": "1", "omb-show-run-card": "0", "omb-web-panels": "[]",
+  "lingqitu-font": "serif", "lingqitu-chat-width": "full", "lingqitu-show-threads": "1", "lingqitu.sidebarToolsLayout": "toolbar",
+  "lingqitu.pinnedCircles": "1", "lingqitu.universalPins": "1", "lingqitu-show-run-card": "0", "lingqitu-web-panels": "[]",
 };
-const KEPT = { "omb-skin": "lagoon", "openmausbot.sidebarDensity": "avatars", "omb-drafts": "{}" };
+const KEPT = { "lingqitu-skin": "lagoon", "lingqitu.sidebarDensity": "avatars", "lingqitu-drafts": "{}" };
 
 beforeEach(() => {
   values.clear();
@@ -38,56 +38,56 @@ afterEach(() => {
 
 describe("the move to Simple as the only mode", () => {
   it("owes the notice to a browser that chose Advanced, retires its mode key, and puts Advanced's own settings back once", async () => {
-    for (const [key, value] of Object.entries({ ...ADVANCED_PREFS, ...KEPT, "omb-advanced-mode": "1" })) values.set(key, value);
+    for (const [key, value] of Object.entries({ ...ADVANCED_PREFS, ...KEPT, "lingqitu-advanced-mode": "1" })) values.set(key, value);
     const first = await boot();
     expect(first.newLookDue()).toBe(true);
-    expect(values.get("omb-new-look")).toBe("due");
-    expect(values.has("omb-advanced-mode")).toBe(false);
+    expect(values.get("lingqitu-new-look")).toBe("due");
+    expect(values.has("lingqitu-advanced-mode")).toBe(false);
     for (const key of Object.keys(ADVANCED_PREFS)) expect(values.has(key), key).toBe(false);
     for (const [key, value] of Object.entries(KEPT)) expect(values.get(key), key).toBe(value);
     expect([first.font, first.width]).toEqual(["skin", "standard"]);
     expect(first.mode.readAdvancedMode()).toBe(false);
 
     // Once: what is set after the move stays, and the notice stays owed until it is closed.
-    values.set("omb-font", "inter");
+    values.set("lingqitu-font", "inter");
     const second = await boot();
     expect(second.font).toBe("inter");
     expect(second.newLookDue()).toBe(true);
   });
 
   it("owes it where Advanced was the default for an earlier install that never chose", async () => {
-    values.set("omb-installed", "2026-01-01T00:00:00.000Z");
+    values.set("lingqitu-installed", "2026-01-01T00:00:00.000Z");
     expect((await boot()).newLookDue()).toBe(true);
   });
 
   it("never owes it to a browser on Simple, nor to a new install, even once prior-run keys pile up", async () => {
-    for (const [key, value] of Object.entries({ ...ADVANCED_PREFS, "omb-skin": "midnight", "omb-advanced-mode": "0" })) values.set(key, value);
+    for (const [key, value] of Object.entries({ ...ADVANCED_PREFS, "lingqitu-skin": "midnight", "lingqitu-advanced-mode": "0" })) values.set(key, value);
     expect((await boot()).newLookDue()).toBe(false);
-    expect(values.get("omb-new-look")).toBe("none");
+    expect(values.get("lingqitu-new-look")).toBe("none");
     for (const key of Object.keys(ADVANCED_PREFS)) expect(values.has(key), key).toBe(false);
     expect((await boot()).newLookDue(), "the retired key is not read as an old default").toBe(false);
 
     values.clear();
     expect((await boot()).newLookDue()).toBe(false);
-    values.set("omb-skin", "system");
-    values.set("omb-show-threads", "1");
+    values.set("lingqitu-skin", "system");
+    values.set("lingqitu-show-threads", "1");
     expect((await boot()).newLookDue()).toBe(false);
   });
 
   it("closes for good, and for the session where storage will not take it", async () => {
-    values.set("omb-advanced-mode", "1");
+    values.set("lingqitu-advanced-mode", "1");
     const look = await boot();
     look.markNewLookSeen();
     expect(look.newLookDue()).toBe(false);
-    expect(values.get("omb-new-look")).toBe("seen");
+    expect(values.get("lingqitu-new-look")).toBe("seen");
     expect((await boot()).newLookDue()).toBe(false);
 
-    values.set("omb-new-look", "due");
+    values.set("lingqitu-new-look", "due");
     const blocked = await boot();
     local.setItem.mockImplementationOnce(() => { throw new Error("quota"); });
     blocked.markNewLookSeen();
     expect(blocked.newLookDue()).toBe(false);
-    expect(values.get("omb-new-look")).toBe("due");
+    expect(values.get("lingqitu-new-look")).toBe("due");
   });
 
   it("never throws at boot when storage cannot be read", async () => {
@@ -106,25 +106,25 @@ describe("the move to Simple as the only mode", () => {
 
 describe("with the switch put back", () => {
   it("gives each browser the mode it had before the move, and leaves the notice alone", async () => {
-    values.set("omb-new-look", "seen");
+    values.set("lingqitu-new-look", "seen");
     let rolled = await boot(false);
     expect(rolled.mode.readAdvancedMode()).toBe(true);
-    expect(values.get("omb-advanced-mode")).toBe("1");
+    expect(values.get("lingqitu-advanced-mode")).toBe("1");
 
     values.clear();
-    values.set("omb-new-look", "none");
-    values.set("omb-skin", "midnight");
+    values.set("lingqitu-new-look", "none");
+    values.set("lingqitu-skin", "midnight");
     rolled = await boot(false);
     expect(rolled.mode.readAdvancedMode()).toBe(false);
-    expect(values.get("omb-advanced-mode")).toBe("0");
-    expect(values.get("omb-new-look")).toBe("none");
+    expect(values.get("lingqitu-advanced-mode")).toBe("0");
+    expect(values.get("lingqitu-new-look")).toBe("none");
   });
 
   it("keeps the old default for a browser the move never reached", async () => {
-    values.set("omb-skin", "midnight");
+    values.set("lingqitu-skin", "midnight");
     const rolled = await boot(false);
     expect(rolled.mode.readAdvancedMode()).toBe(true);
-    expect(values.get("omb-advanced-mode")).toBe("1");
-    expect(values.has("omb-new-look")).toBe(false);
+    expect(values.get("lingqitu-advanced-mode")).toBe("1");
+    expect(values.has("lingqitu-new-look")).toBe(false);
   });
 });

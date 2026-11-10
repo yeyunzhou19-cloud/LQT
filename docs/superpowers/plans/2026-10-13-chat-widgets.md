@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Two repos, two branches named `feat/chat-widgets`: server, shared and desktop in `OpenGrokBot-widgets` (milind-soni/OpenMausBot); iOS and Android in `mausbot-mobile-widgets` (SupaMaus/mausbot-mobile). Never put phone code in the first or desktop code in the second. No push, no PR.
+- Two repos, two branches named `feat/chat-widgets`: server, shared and desktop in `OpenGrokBot-widgets` (yeyunzhou19-cloud/LQT); iOS and Android in `mausbot-mobile-widgets` (SupaMaus/mausbot-mobile). Never put phone code in the first or desktop code in the second. No push, no PR.
 - Ratchets (`scripts/testing/file-size-ratchet.test.ts`, `index-route-ratchet.test.ts`): `server/index.ts`, `src/state/store.tsx`, `server/store.ts`, `server/config.ts`, `ChatView.tsx`, `GroupView.tsx`, `scripts/mcp-server.ts`, `server/drivers/agents-call.ts` may not gain a line; `server/index.ts` may not gain a path guard; no new file over 1,000 lines. Move code out to make room and lower the pinned number.
 - Server code runs on type stripping: type-only imports must be `import type`, no enums, no parameter properties.
 - Tests are colocated `*.test.ts` (never `.tsx`); React tests start with `// @vitest-environment happy-dom` and use `createElement`.
@@ -112,7 +112,7 @@ export function resolveWidgetAction(payload: WidgetPayload, ref: string, values:
 - Modify: `Models.kt` (`Kind.WIDGET`, serializer, `widget` field last), `StateSnapshot.kt` and its test, `ChatPreferences.kt`, `ChatPolicy.kt` kind switches, `Client.kt`, `Session.kt` (`sendWidgetAction`), `MessageRow.kt` (dispatch), the three `strings.xml`
 
 - [ ] Core tests first, mirroring Task 4 on the shared fixture.
-- [ ] Implement core, then composables with `Maus.colors`, `Space`, `MausShapes`; charts on a Canvas; https images through a small bounded loader.
+- [ ] Implement core, then composables with `lingqitu.colors`, `Space`, `LingqituShapes`; charts on a Canvas; https images through a small bounded loader.
 - [ ] Run `:core:test :app:testDebugUnitTest` and `:app:assembleDebug`. Read the real counts from `build/test-results`. Commit.
 
 ### Task 6: End-to-end verification and review

@@ -8,7 +8,7 @@ import { NEW_LOOK_KEY, newLookDue } from "@/lib/new-look";
 
 const analytics = vi.hoisted(() => ({ track: vi.fn() }));
 vi.mock("@/lib/analytics", () => analytics);
-vi.mock("@/lib/brand", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/brand")>(), productName: () => "MausBot" }));
+vi.mock("@/lib/brand", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/brand")>(), productName: () => "lingqitu" }));
 const { NewLookNotice } = await import("./NewLookNotice");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,7 +48,7 @@ describe("the new look notice", () => {
     await show();
     expect(dialog()?.getAttribute("role")).toBe("dialog");
     expect(dialog()?.getAttribute("aria-modal")).toBe("true");
-    expect(host.querySelector("h2")?.textContent).toBe("MausBot has a simpler look");
+    expect(host.querySelector("h2")?.textContent).toBe("lingqitu has a simpler look");
     expect(host.textContent).toContain("Everything you need is still here; rarer settings are under Settings → More settings.");
     expect(host.querySelector('[role="switch"]')).toBeNull();
     expect(host.textContent).not.toContain("Advanced");
