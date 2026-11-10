@@ -10,7 +10,6 @@ const PACKAGES = [
   { id: "p140", title: "灵启途套餐 140", amount: "140.00", currency: "CNY", quota: 140 },
   { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700 },
 ];
-const UNPAID = "支付凭证未配置，不能收款。";
 const FREE_TURNS = 3;
 
 const users = new Map();
@@ -62,11 +61,14 @@ export function handlePay(method, path, body, authorization) {
     sessions.delete(raw);
     return { status: 200, body: { ok: true } };
   }
-  if (method === "POST" && path === "/api/orders") {
-    if (!userFrom(authorization)) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    return { status: 200, body: { ok: false, message: UNPAID } };
+  // Live POST /api/alipay/notify answers text/plain "failure" and does not credit a package.
+  // GET /api/alipay/notify, POST /api/alipay, and POST /api/pay are not served there.
+  if (method === "POST" && (path === "/api/alipay/notify" || path === "/api/alipay/notify/")) {
+    return { status: 200, body: "failure", type: "text" };
   }
-  if (path === "/api/pay" || path.startsWith("/api/alipay")) return { status: 200, body: { ok: false, message: UNPAID } };
+  if (method === "POST" && path === "/api/orders") {
+    return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+  }
   if (method === "GET" && path === "/api/board") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
@@ -112,8 +114,9 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization);
-    response.writeHead(result.status, { "content-type": "application/json; charset=utf-8" });
-    response.end(JSON.stringify(result.body));
+    const text = result.type === "text";
+    response.writeHead(result.status, { "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
+    response.end(text ? String(result.body) : JSON.stringify(result.body));
   });
   server.listen(port, "127.0.0.1");
   return server;

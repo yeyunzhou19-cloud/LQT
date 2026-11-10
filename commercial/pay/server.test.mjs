@@ -6,7 +6,25 @@ test("catalog stays the one-time packages and checkout stays closed", () => {
   const catalog = handlePay("GET", "/api/packages", {}, "");
   assert.deepEqual(catalog.body.packages.map((item) => item.id), ["p70", "p99", "p140", "p700"]);
   assert.equal(catalog.body.payments, false);
-  assert.equal(handlePay("POST", "/api/alipay", {}, "").body.ok, false);
+  assert.equal(handlePay("POST", "/api/alipay", {}, "").status, 404);
+  assert.equal(handlePay("POST", "/api/pay", {}, "").status, 404);
+  assert.equal(handlePay("GET", "/api/alipay/notify", {}, "").status, 404);
+});
+
+test("an Alipay notify that does not verify is failure and does not add turns", () => {
+  const created = handlePay("POST", "/api/auth/register", { email: "notify@b.c", password: "long-enough" }, "");
+  const authorization = `Bearer ${created.body.token}`;
+  const before = handlePay("GET", "/api/board", {}, authorization).body;
+  const notify = handlePay("POST", "/api/alipay/notify", {
+    out_trade_no: "probe", total_amount: "70.00", trade_status: "TRADE_SUCCESS", sign: "not-a-signature",
+  }, "");
+  assert.equal(notify.status, 200);
+  assert.equal(notify.type, "text");
+  assert.equal(notify.body, "failure");
+  const after = handlePay("GET", "/api/board", {}, authorization).body;
+  assert.equal(after.turns, before.turns);
+  assert.equal(after.total, before.total);
+  assert.notEqual(notify.body, "success");
 });
 
 test("email register then login, and a China phone code, mint a session", () => {
@@ -33,6 +51,9 @@ test("a signed-in user gets three turns, then the quota gate closes", () => {
   assert.equal(refused.body.ok, false);
   assert.equal(refused.body.total, 0);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
-  assert.equal(handlePay("POST", "/api/orders", { packageId: "p70" }, authorization).body.ok, false);
+  const order = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization);
+  assert.equal(order.status, 400);
+  assert.equal(order.body.ok, false);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.total, 0);
   assert.equal(handlePay("POST", "/api/chat", { messages: [] }, authorization).status, 404);
 });

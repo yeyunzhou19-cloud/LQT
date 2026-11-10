@@ -144,7 +144,9 @@ export async function loginLingqitu(email: string, password: string, fetchImpl: 
   return { ok: false, message: typeof record.message === "string" ? record.message : "网络错误，稍后重试" };
 }
 
-/** Live POST /api/orders does not publish a request body. /api/pay and /api/alipay are not served. */
+/** Live POST /api/orders does not publish a request body. POST /api/pay and POST /api/alipay
+ * are not served. POST /api/alipay/notify is Alipay's server callback and answers "failure";
+ * the desktop does not call it and does not treat that word as a paid order. */
 export function startLingqituCheckout(packageId: string): { ok: false; incomplete: true; packageId: string } {
   return { ok: false, incomplete: true, packageId };
 }
