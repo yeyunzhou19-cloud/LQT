@@ -77,12 +77,24 @@ export function handlePay(method, path, body, authorization) {
     }
     return { status: 200, body: { ok: true, account: { id: account.id, createdAt: account.createdAt } } };
   }
+  if (method === "GET" && path === "/api/auth/me") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: true, user } };
+  }
   if (method === "POST" && path === "/api/orders") {
-    const accountId = String(body.accountId ?? "");
+    const sessionUser = userFrom(authorization);
     const packageId = String(body.packageId ?? "");
     const pack = PACKAGES.find((item) => item.id === packageId);
-    const known = [...accounts.values()].some((account) => account.id === accountId);
-    if (!known || !pack) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    const requested = body.accountId === undefined || body.accountId === null ? "" : String(body.accountId);
+    let accountId = "";
+    if (sessionUser) {
+      if (requested && requested !== sessionUser.id) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+      accountId = sessionUser.id;
+    } else if ([...accounts.values()].some((account) => account.id === requested)) {
+      accountId = requested;
+    }
+    if (!accountId || !pack) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     const order = {
       id: `o${crypto.randomUUID().replaceAll("-", "")}`,
       accountId,
@@ -98,8 +110,9 @@ export function handlePay(method, path, body, authorization) {
   }
   const orderMatch = path.match(/^\/api\/orders\/([^/]+)$/);
   if (method === "GET" && orderMatch) {
+    const user = userFrom(authorization);
     const order = orders.get(decodeURIComponent(orderMatch[1]));
-    if (!order) return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (!user || !order || order.accountId !== user.id) return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
     return { status: 200, body: { ok: true, order } };
   }
   if (method === "GET" && path === "/api/board") {

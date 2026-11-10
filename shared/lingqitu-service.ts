@@ -199,7 +199,16 @@ function readOrder(value: unknown): LingqituOrder | null {
   };
 }
 
-/** Anonymous checkout: {accountId, packageId}. A bearer is sent only when accountId is omitted. */
+const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+/** user.id from login, register, or GET /api/auth/me. Empty when the body has none. */
+export function lingqituUserId(body: unknown): string {
+  if (!body || typeof body !== "object") return "";
+  const id = (body as { user?: { id?: unknown } }).user?.id;
+  return typeof id === "string" && ACCOUNT_ID.test(id) ? id : "";
+}
+
+/** A bearer attaches the order to that user. accountId may be sent only when it is that same user id. */
 export async function placeLingqituOrder(
   payOrigin: string,
   input: { packageId: string; accountId?: string; token?: string },
@@ -207,9 +216,8 @@ export async function placeLingqituOrder(
 ): Promise<{ ok: true; order: LingqituOrder; payUrl: string | null } | { ok: false; message: string }> {
   if (!PACKAGE_ID.test(input.packageId)) return { ok: false, message: "网络错误，稍后重试" };
   const token = input.token ? lingqituSessionToken(input.token) : "";
-  const accountId = input.accountId ?? "";
+  const accountId = input.accountId && ACCOUNT_ID.test(input.accountId) ? input.accountId : "";
   if (!accountId && !token) return { ok: false, message: "网络错误，稍后重试" };
-  if (accountId && token) return { ok: false, message: "网络错误，稍后重试" };
   const response = await fetchImpl(`${payOrigin}/api/orders`, {
     method: "POST",
     headers: {
@@ -226,14 +234,32 @@ export async function placeLingqituOrder(
   return { ok: false, message: publicHostError(typeof record?.message === "string" ? record.message : "") };
 }
 
+export async function fetchLingqituMe(
+  payOrigin: string,
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; accountId: string } | { ok: false; message: string }> {
+  const session = lingqituSessionToken(token);
+  if (!session) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/auth/me`, {
+    headers: { accept: "application/json", authorization: `Bearer ${session}` },
+  });
+  const body = await readJson(response);
+  const accountId = lingqituUserId(body);
+  if (body && typeof body === "object" && (body as { ok?: unknown }).ok === true && accountId) return { ok: true, accountId };
+  return { ok: false, message: publicHostError(body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "") };
+}
+
 export async function fetchLingqituOrder(
   payOrigin: string,
   orderId: string,
+  token: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; order: LingqituOrder } | { ok: false; message: string }> {
-  if (!/^[A-Za-z0-9_-]{1,80}$/.test(orderId)) return { ok: false, message: "网络错误，稍后重试" };
+  const session = lingqituSessionToken(token);
+  if (!session || !/^[A-Za-z0-9_-]{1,80}$/.test(orderId)) return { ok: false, message: "网络错误，稍后重试" };
   const response = await fetchImpl(`${payOrigin}/api/orders/${encodeURIComponent(orderId)}`, {
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", authorization: `Bearer ${session}` },
   });
   const body = await readJson(response);
   const record = body && typeof body === "object" ? body as { ok?: unknown; order?: unknown; message?: unknown } : null;
@@ -242,16 +268,25 @@ export async function fetchLingqituOrder(
   return { ok: false, message: publicHostError(typeof record?.message === "string" ? record.message : "") };
 }
 
-/** Opens Alipay only when the order response carries an https://openapi.alipay.com/gateway.do URL. */
+/** A signed-in checkout uses the session bearer and never POST /api/accounts.
+ * clientId is only the signed-out path and cannot credit the chat account. */
 export async function startLingqituCheckout(
   payOrigin: string,
   packageId: string,
-  clientId: string,
+  auth: { token: string; accountId?: string } | { clientId: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; orderId: string; status: string; payUrl: string } | { ok: false; message: string }> {
-  const account = await createLingqituAccount(payOrigin, clientId, fetchImpl);
-  if (!account.ok) return account;
-  const placed = await placeLingqituOrder(payOrigin, { accountId: account.accountId, packageId }, fetchImpl);
+  const placed = "token" in auth
+    ? await placeLingqituOrder(payOrigin, {
+      packageId,
+      token: auth.token,
+      ...(auth.accountId ? { accountId: auth.accountId } : {}),
+    }, fetchImpl)
+    : await (async () => {
+      const account = await createLingqituAccount(payOrigin, auth.clientId, fetchImpl);
+      if (!account.ok) return account;
+      return placeLingqituOrder(payOrigin, { accountId: account.accountId, packageId }, fetchImpl);
+    })();
   if (!placed.ok) return placed;
   if (!placed.payUrl) return { ok: false, message: "网络错误，稍后重试" };
   return { ok: true, orderId: placed.order.id, status: placed.order.status, payUrl: placed.payUrl };

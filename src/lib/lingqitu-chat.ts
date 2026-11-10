@@ -19,9 +19,11 @@ export function lingqituUsOrigin(): string {
 
 const SESSION_KEY = "lingqitu.session";
 const CLIENT_KEY = "lingqitu.clientId";
+const USER_KEY = "lingqitu.userId";
 const ORDER_KEY = "lingqitu.orderId";
 const TOKEN = /^[a-f0-9]{64}$/i;
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const USER_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 export function readLingqituSession(): string {
   try {
@@ -34,6 +36,19 @@ export function readLingqituSession(): string {
 
 export function rememberLingqituSession(token: string): void {
   localStorage.setItem(SESSION_KEY, token.toLowerCase());
+}
+
+export function rememberLingqituUserId(accountId: string): void {
+  if (USER_ID.test(accountId)) localStorage.setItem(USER_KEY, accountId);
+}
+
+export function readLingqituUserId(): string {
+  try {
+    const stored = localStorage.getItem(USER_KEY) ?? "";
+    return USER_ID.test(stored) ? stored : "";
+  } catch {
+    return "";
+  }
 }
 
 export function readLingqituClientId(): string {

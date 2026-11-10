@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   fetchLingqituBoard,
+  fetchLingqituMe,
   fetchLingqituOrder,
+  lingqituUserId,
   packageTurns,
   reviewLingqituTask,
   startLingqituCheckout,
@@ -11,7 +13,7 @@ import {
   type LingqituQuota,
 } from "../../shared/lingqitu-service";
 import { t } from "@/lib/i18n";
-import { completeLingqituChat, handOffLingqituCloud, lingqituPayOrigin, readLingqituClientId, readLingqituOrder, readLingqituSession, rememberLingqituOrder, rememberLingqituSession } from "@/lib/lingqitu-chat";
+import { completeLingqituChat, handOffLingqituCloud, lingqituPayOrigin, readLingqituClientId, readLingqituOrder, readLingqituSession, readLingqituUserId, rememberLingqituOrder, rememberLingqituSession, rememberLingqituUserId } from "@/lib/lingqitu-chat";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
 
@@ -19,13 +21,13 @@ function remember(token: string): void {
   rememberLingqituSession(token);
 }
 
-async function post(path: string, body: Record<string, string>): Promise<{ ok?: boolean; token?: string; message?: string }> {
+async function post(path: string, body: Record<string, string>): Promise<{ ok?: boolean; token?: string; message?: string; user?: { id?: string } }> {
   const response = await fetch(`${lingqituPayOrigin()}${path}`, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return await response.json() as { ok?: boolean; token?: string; message?: string };
+  return await response.json() as { ok?: boolean; token?: string; message?: string; user?: { id?: string } };
 }
 
 export function LingqituSessionGate({ children }: { children: ReactNode }) {
@@ -64,6 +66,8 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
       ? await post("/api/auth/code", { phone, code }).catch(() => null)
       : await post(registering ? "/api/auth/register" : "/api/auth/login", { email, password }).catch(() => null);
     if (result?.ok && result.token && TOKEN.test(result.token)) {
+      const accountId = lingqituUserId(result);
+      if (accountId) rememberLingqituUserId(accountId);
       onSession(result.token);
       return;
     }
@@ -143,8 +147,9 @@ export function LingqituAccountPanel() {
       .catch(() => { setTasks([]); setQuota({}); });
   }, [token]);
   const refreshOrder = useCallback((orderId: string) => {
-    if (!orderId) return;
-    void fetchLingqituOrder(lingqituPayOrigin(), orderId).then((view) => {
+    const session = readLingqituSession();
+    if (!orderId || !session) return;
+    void fetchLingqituOrder(lingqituPayOrigin(), orderId, session).then((view) => {
       setNote(view.ok && view.order.status === "pending" ? t("lingqitu.pay.pending") : t("lingqitu.pay.unconfirmed"));
     });
   }, []);
@@ -157,7 +162,22 @@ export function LingqituAccountPanel() {
   }, [load, refreshOrder]);
   const buy = async (packageId: string) => {
     setNote(t("lingqitu.pay.opening"));
-    const result = await startLingqituCheckout(lingqituPayOrigin(), packageId, readLingqituClientId()).catch(() => null);
+    const origin = lingqituPayOrigin();
+    const session = readLingqituSession();
+    let result: Awaited<ReturnType<typeof startLingqituCheckout>> | null = null;
+    if (session) {
+      let accountId = readLingqituUserId();
+      if (!accountId) {
+        const me = await fetchLingqituMe(origin, session).catch(() => null);
+        if (me?.ok) {
+          rememberLingqituUserId(me.accountId);
+          accountId = me.accountId;
+        }
+      }
+      result = await startLingqituCheckout(origin, packageId, accountId ? { token: session, accountId } : { token: session }).catch(() => null);
+    } else {
+      result = await startLingqituCheckout(origin, packageId, { clientId: readLingqituClientId() }).catch(() => null);
+    }
     if (!result?.ok) {
       setNote(result?.message || t("lingqitu.pay.unavailable"));
       return;
