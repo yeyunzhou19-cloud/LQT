@@ -149,11 +149,11 @@ test("the tray's menu and the startup screen speak the app's language, and the t
   }
   const tray = createSystemTray({ Tray, Menu: { buildFromTemplate: value => value }, nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
     iconPath, getWindow: () => null, onQuit: () => {}, t: text.t });
-  assert.deepEqual(trayInstance.menu.map(item => item.label), ["Open OpenMaus Bot", undefined, "Quit OpenMaus Bot"]);
+  assert.deepEqual(trayInstance.menu.map(item => item.label), ["Open 灵启途", undefined, "Quit 灵启途"]);
   text.set("pt-br");
   tray.relabel();
-  assert.deepEqual(trayInstance.menu.map(item => item.label), ["Abrir o OpenMaus Bot", undefined, "Sair do OpenMaus Bot"]);
-  assert.equal(trayInstance.tooltip, "OpenMaus Bot");
+  assert.deepEqual(trayInstance.menu.map(item => item.label), ["Abrir o 灵启途", undefined, "Sair do 灵启途"]);
+  assert.equal(trayInstance.tooltip, "灵启途");
   const html = startupScreenHtml(iconPath, { t: text.t, lang: text.intlTag() });
   assert.match(html, /<html lang="pt-BR">/);
   assert.match(html, /<button aria-label="Fechar"/);
