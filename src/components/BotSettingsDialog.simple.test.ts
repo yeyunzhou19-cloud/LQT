@@ -138,9 +138,6 @@ const { PageHeader } = await import("./bot-panel/rows");
 const { ChatShareMenu } = await import("./ChatMoreMenu");
 const { SoulField } = await import("./SoulField");
 const { LocalComputerAutoWarning } = await import("./LocalComputerAutoWarning");
-const { ModelPicker } = await import("./ModelPicker");
-const { ThreadModelsLine } = await import("./ThreadModelsLine");
-const { ModelSection } = await import("./bot-settings/ModelSection");
 const { RoutineList } = await import("./routines/RoutineList");
 const { RoutineEditor } = await import("./RoutinesPage");
 const { SignedInSites } = await import("./SignedInSites");
@@ -615,7 +612,7 @@ describe("the avatar editor", () => {
 describe("the Details tab", () => {
   it("holds the model, the conversations, this conversation's rows and routines, in that order, with no switch or Thinking row", () => {
     const rendered = botTab(makeBot());
-    expect(ofType(rendered, ModelPicker)!.props).toMatchObject({ bot: expect.objectContaining({ id: "scout" }), threadId: "thread-scout", contained: true });
+    expect(rendered.html).toContain("us.vgyryo.com");
     expect(ofType(rendered, BotConversations)!.props.bot).toMatchObject({ id: "scout" });
     const order = ['data-panel-row="model"', 'data-panel-card="conversations"', 'data-panel-item="find"', 'data-panel-item="activity"', 'data-panel-empty="routines"']
       .map((marker) => rendered.html.indexOf(marker));
@@ -677,16 +674,16 @@ describe("the Bot settings page", () => {
     expect(patch).toHaveBeenCalledExactlyOnceWith({ soul: description, description: first });
   });
 
-  it("holds Instructions, Before it acts, Backup AIs, Call mode, Reply style, Notifications, Apps, Job and Hide, with every title on one edge", () => {
+  it("holds Instructions, Before it acts, Call mode, Reply style, Notifications, Apps, Job and Hide, with every title on one edge", () => {
     const rendered = settingsPage(makeBot({ defaultBot: {} }));
-    const order = ['data-panel-edit="soul"', 'data-panel-row="approval"', 'data-panel-row="backups"', 'data-panel-row="call-mode"', 'data-panel-row="reply-style"',
+    const order = ['data-panel-edit="soul"', 'data-panel-row="approval"', 'data-panel-row="call-mode"', 'data-panel-row="reply-style"',
       'data-panel-row="notifications"', 'data-panel-page="apps"', 'data-panel-row="job"', 'data-panel-row="default-bot-hide"']
       .map((marker) => rendered.html.indexOf(marker));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(switches(rendered.html)).toBe(2);
     expect(rendered.html).toContain('aria-label="Let apps talk to this bot"');
-    expect(rendered.html.match(/pl-\[38px\]/g)).toHaveLength(5);
+    expect(rendered.html.match(/pl-\[38px\]/g)).toHaveLength(3);
     for (const gone of ['data-panel-row="always-allow"', 'data-panel-row="slack"', 'data-panel-page="visibility"']) expect(rendered.html, gone).not.toContain(gone);
   });
 
@@ -694,7 +691,7 @@ describe("the Bot settings page", () => {
     const rendered = settingsPage(makeBot({ alwaysAllow: ["Bash(git status)", "mcp__linear__list_issues"] }));
     const html = rendered.html;
     expect(html.indexOf('data-panel-row="always-allow"')).toBeGreaterThan(html.indexOf('data-panel-row="approval"'));
-    expect(html.indexOf('data-panel-row="always-allow"')).toBeLessThan(html.indexOf('data-panel-row="backups"'));
+    expect(html.indexOf('data-panel-row="always-allow"')).toBeLessThan(html.indexOf('data-panel-row="call-mode"'));
     expect(html).toContain(">Always allowed<");
     expect(html).toContain(">Bash(git status)<");
     click(find(rendered, "data-panel-action", "always-allow:Bash(git status)"));
@@ -1370,7 +1367,7 @@ describe("the bot settings dialog", () => {
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
   });
 
-  it("shows Switch them too in the full Model section, and its button switches them", () => {
+  it("shows the hosted model in the full Model section", () => {
     fixture.advanced = true;
     fixture.storeState = { settingsOpen: true, botSettingsSection: "model", botSettingsExpandAccordion: true };
     const opus = { instanceId: "claude", model: "claude-opus-5-5" };
@@ -1379,13 +1376,8 @@ describe("the bot settings dialog", () => {
       ...[0, 1, 2].map((index) => ({ threadId: `own-${index}`, title: `Own ${index}`, createdAt: 1, modelSelection: { instanceId: "codex", model: "gpt-5.6" }, followsBotModel: false })),
     ];
     const rendered = dialog(makeBot({ tasks }));
-    expect(rendered.html).toContain("3 threads use their own model.");
-    expect(rendered.html).toContain("Switch them too");
-    fresh();
-    const section = capture(() => ModelSection({ bot: makeBot({ tasks }) }));
-    const line = ofType(section, ThreadModelsLine)!;
-    click(capture(() => ThreadModelsLine(line.props as never)).nodes.find((node) => node.props["data-switch-them-too"] !== undefined)!);
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "followBotModel", botId: "scout" }));
+    expect(rendered.html).toContain("us.vgyryo.com");
+    expect(rendered.html).not.toContain("Switch them too");
   });
 });
 

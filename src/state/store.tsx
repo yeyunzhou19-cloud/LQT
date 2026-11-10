@@ -1,3 +1,4 @@
+import { completeLingqituChat, readLingqituSession } from "@/lib/lingqitu-chat";
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api";
 import {
@@ -2444,6 +2445,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             action.threadId ?? stateRef.current.bots.find((bot) => bot.id === action.botId)?.threadId;
           const sendId = action.sendId ?? randomUuid();
           const arrived = () => sendArrived(stateRef.current.bots.find((bot) => bot.id === action.botId && bot.threadId === threadId)?.messages, sendId);
+          const hosted = Boolean(readLingqituSession()) && action.mode !== "goal" && !action.pointed?.length && !action.openPage && !action.followUp && !action.mentions?.length;
+          if (hosted && threadId) {
+            const prior = (stateRef.current.bots.find((bot) => bot.id === action.botId)?.messages ?? [])
+              .flatMap((message) => (message.role === "user" || message.role === "bot") && message.kind === "text" && message.text && message.id !== optimisticMessageId(sendId)
+                ? [{ role: message.role === "user" ? "user" as const : "assistant" as const, content: message.text }]
+                : [])
+              .slice(-19);
+            void completeLingqituChat([...prior, { role: "user", content: action.text }])
+              .then((spoken) => {
+                if (!spoken.ok) throw new Error(spoken.message);
+                return api(`/api/bots/${action.botId}/lingqitu`, {
+                  method: "POST",
+                  body: JSON.stringify({ threadId, sendId, text: action.text, reply: spoken.text }),
+                });
+              })
+              .then((body) => {
+                if (body?.message && typeof body.threadId === "string") rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.message });
+                if (body?.reply && typeof body.threadId === "string") rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.reply });
+              })
+              .catch((error) => {
+                rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId });
+                showError(error);
+                action.onError?.();
+              });
+            break;
+          }
           void waitForExecutionSettings(botBeforeSend ? [botBeforeSend] : [], threadId)
             .then(() => sendReconciled(() => api(`/api/bots/${action.botId}/messages`, {
                 method: "POST",

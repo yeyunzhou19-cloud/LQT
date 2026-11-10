@@ -46,6 +46,7 @@ export function handlePay(method, path, body, authorization) {
     sessions.set(session, row.user);
     return { status: 200, body: { ok: true, token: session, user: row.user } };
   }
+  // Local sidecar only. The published web app signs in with email and password; this body is not a production contract.
   if (method === "POST" && path === "/api/auth/code") {
     const phone = String(body.phone ?? "");
     const code = String(body.code ?? "");

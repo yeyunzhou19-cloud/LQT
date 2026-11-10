@@ -185,6 +185,28 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     let m: RegExpMatchArray | null = null;
     const requirePinnedClientThread = pinnedClientThread(auth, req);
     const routines = deps.routines();
+    m = path.match(/^\/api\/bots\/([\w-]+)\/lingqitu$/);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      const bot = store.bot(m[1]!);
+      if (!bot) return json(res, 404, { error: "no such bot" });
+      const threadId = typeof body?.threadId === "string" ? body.threadId : bot.threadId;
+      if (!store.taskByThread(bot.id, threadId)) return json(res, 404, { error: "no such thread" });
+      const text = typeof body?.text === "string" ? body.text.trim() : "";
+      const replyText = typeof body?.reply === "string" ? body.reply.trim() : "";
+      const sendId = parseSendId(body?.sendId);
+      if (!text || !replyText) return json(res, 400, { error: "text and reply are required" });
+      const saved = sendId ? store.messagesFor(threadId).find((message) => message.sendId === sendId) : undefined;
+      if (saved) {
+        const reply = store.messagesFor(threadId).find((message) => message.role === "bot" && message.at >= saved.at && message.kind === "text");
+        return json(res, 202, { ok: true, threadId, message: saved, reply });
+      }
+      const message = store.appendMessage(threadId, { role: "user", kind: "text", text, ...(sendId ? { sendId } : {}) });
+      const reply = store.appendMessage(threadId, { role: "bot", kind: "text", text: replyText });
+      store.setTaskAskedAt(bot.id, threadId, message.at);
+      store.setActiveLeaf(threadId, reply.id);
+      return json(res, 202, { ok: true, threadId, message, reply });
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)\/messages(?:\/(guarded))?$/);
     if (m && method === "POST") {
       const guarded = m[2] === "guarded";

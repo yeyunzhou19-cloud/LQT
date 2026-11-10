@@ -9,14 +9,13 @@ const { englishText } = nativeText;
 
 /** Empty: this product does not call the old Cloud admin. */
 export const CLOUD_ORIGIN = "";
-/** The staging Admin (Dodo test mode, real test Clouds): a fixed address, on only with LINGQITU_CLOUD_STAGING=1. */
-export const STAGING_CLOUD_ORIGIN = "https://lingqitu-cloud-staging.fly.dev";
+/** No owner staging host is published. The flag must not select a third-party address. */
+export const STAGING_CLOUD_ORIGIN = "";
 /** Which Admin this app signs in to, and the files that depend on it (the sign-in, saved servers with the Cloud's
  * entry, Files' state, the Cloud's chosen name): staging never reads or writes production's. */
 export function cloudTarget(env = process.env) {
-  return env?.LINGQITU_CLOUD_STAGING === "1"
-    ? { origin: STAGING_CLOUD_ORIGIN, staging: true, file: "cloud-account-staging.bin", saved: "cloud-accounts-staging.bin", places: "account-places-staging.json", environments: "environments-staging.json", sync: "cloud-sync-staging", look: "cloud-home-look-staging.json" }
-    : { origin: CLOUD_ORIGIN, staging: false, file: "cloud-account.bin", saved: "cloud-accounts.bin", places: "account-places.json", environments: "environments.json", sync: "cloud-sync", look: "cloud-home-look.json" };
+  void env;
+  return { origin: CLOUD_ORIGIN, staging: false, file: "cloud-account.bin", saved: "cloud-accounts.bin", places: "account-places.json", environments: "environments.json", sync: "cloud-sync", look: "cloud-home-look.json" };
 }
 const TOKEN = /^omc_[A-Za-z0-9_-]{43}$/;
 const CODE = /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/;

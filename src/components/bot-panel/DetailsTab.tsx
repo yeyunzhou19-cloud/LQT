@@ -1,16 +1,15 @@
-import { Calendar, CalendarPlus, ChevronRight, Sparkles } from "lucide-react";
+import { Calendar, CalendarPlus, ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useStore, type Bot } from "@/state/store";
 import { useChatMoreItems } from "../ChatMoreMenu";
-import { ModelPicker } from "../ModelPicker";
 import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { BotConversations } from "./Conversations";
 import type { SimplePageId } from "./page-registry";
 import { TryAsking } from "./TryAsking";
-import { Card, CardLabel, LabelAction, panelActionCls, NavRow, RowIcon, rowCls, RowText } from "./rows";
+import { Card, CardLabel, LabelAction, panelActionCls, NavRow, rowCls, RowText } from "./rows";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
@@ -54,12 +53,10 @@ export function DetailsTab({ bot, derived, onOpen }: {
       {/* One row style down the whole tab: flat rows under quiet labels, no cards. */}
       <section data-panel-card="model" className="pt-2">
         <div data-panel-row="model" className={cn(rowCls, "rounded-[8px]")}>
-          <ModelPicker
-            bot={bot}
-            contained
-            threadId={bot.threadId}
-            label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
-          />
+          <span className="flex min-w-0 flex-col">
+            <RowText title={t("lingqitu.model.title")} />
+            <span className="text-[13px] text-ink-secondary">{t("lingqitu.account.model")}</span>
+          </span>
         </div>
       </section>
 

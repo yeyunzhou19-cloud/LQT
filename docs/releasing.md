@@ -49,7 +49,7 @@ refreshes it.
 
 ## Updater migration invariant
 
-`app-update.yml` is baked into every packaged desktop app. Builds through
+Historical. `app-update.yml` is baked into every packaged desktop app. Builds through
 0.1.46 point to `milind-soni/openmausbot-releases`; newer builds point to
 `yeyunzhou19-cloud/LQT`. For that reason:
 

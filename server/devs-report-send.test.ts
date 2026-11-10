@@ -63,7 +63,7 @@ describe("where reports go", () => {
     expect(bugReportEndpoint({ LINGQITU_BUG_REPORT_URL: "http://192.0.2.1/api/bug-reports" })).toBe("");
     expect(bugReportEndpoint({ LINGQITU_BUG_REPORT_URL: "https://user:pw@evil.example/x" })).toBe("");
     expect(bugReportEndpoint({}, "https://cloud.openmausbot.com")).toBe("https://cloud.openmausbot.com/api/bug-reports");
-    expect(bugReportEndpoint({ LINGQITU_CLOUD_STAGING: "1" })).toBe("https://lingqitu-cloud-staging.fly.dev/api/bug-reports");
+    expect(bugReportEndpoint({ LINGQITU_CLOUD_STAGING: "1" })).toBe("");
     expect(bugReportEndpoint({})).toBe("");
   });
 });

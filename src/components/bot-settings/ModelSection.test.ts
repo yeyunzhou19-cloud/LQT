@@ -123,15 +123,12 @@ describe("a bot's backup models", () => {
 });
 
 describe("the bot's model in Bot settings", () => {
-  const hint = "A new bot starts on this installation&#x27;s default model unless you pick another here. To switch automatically when this model is at its usage limit, add backup models below.";
   const render = (draft: boolean) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
     createElement(ModelSection, { bot: bot(undefined) })));
 
-  it("says where a new bot's model comes from and points to backup models", () => {
-    expect(render(false)).toContain(hint);
-  });
-
-  it("leaves the hint out while a bot is still being made", () => {
-    expect(render(true)).not.toContain(hint);
+  it("names the hosted model and does not offer another engine", () => {
+    expect(render(false)).toContain("灵启途");
+    expect(render(false)).not.toContain("Add a backup AI");
+    expect(render(true)).toContain("us.vgyryo.com");
   });
 });

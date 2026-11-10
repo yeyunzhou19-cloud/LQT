@@ -1,40 +1,17 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
-  LINGQITU_LOCAL_US_ORIGIN,
   LINGQITU_PACKAGES_URL,
   LINGQITU_PAYMENTS_CLOSED,
-  LINGQITU_US_ORIGIN,
-  lingqituChatBody,
-  lingqituSessionToken,
-  openLingqituTask,
-  takeLingqituDelta,
   type LingqituChatTurn,
   type LingqituPackage,
 } from "../../shared/lingqitu-service";
 import { t } from "@/lib/i18n";
+import { completeLingqituChat, lingqituPayOrigin, readLingqituSession, rememberLingqituSession } from "@/lib/lingqitu-chat";
 
-const SESSION_KEY = "lingqitu.session";
 const TOKEN = /^[a-f0-9]{64}$/i;
 
-export function lingqituPayOrigin(): string {
-  return import.meta.env.DEV ? "http://127.0.0.1:8787" : "https://vgyryo.com";
-}
-
-export function lingqituUsOrigin(): string {
-  return import.meta.env.DEV ? LINGQITU_LOCAL_US_ORIGIN : LINGQITU_US_ORIGIN;
-}
-
-export function readLingqituSession(): string {
-  try {
-    const value = localStorage.getItem(SESSION_KEY) ?? "";
-    return TOKEN.test(value) ? value.toLowerCase() : "";
-  } catch {
-    return "";
-  }
-}
-
 function remember(token: string): void {
-  localStorage.setItem(SESSION_KEY, token.toLowerCase());
+  rememberLingqituSession(token);
 }
 
 async function post(path: string, body: Record<string, string>): Promise<{ ok?: boolean; token?: string; message?: string }> {
@@ -62,6 +39,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const inputClass = "mt-1 w-full rounded-xl border border-hairline bg-inset px-3 py-2 text-[14px] text-ink";
+
+/** https://vgyryo.com/app/ signs in with email and password only. Phone + code is the local sidecar, not a production contract. */
+const PHONE_ON_SIDECAR = import.meta.env.DEV;
 
 export function LingqituGate({ onSession }: { onSession: (token: string) => void }) {
   const [mode, setMode] = useState<"email" | "phone">("email");
@@ -92,10 +72,12 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
         <h1 className="mt-3 text-center text-[28px] font-semibold">{t("lingqitu.gate.title")}</h1>
         <p className="mt-2 text-center text-[14px] leading-relaxed text-ink-secondary">{t("lingqitu.gate.lead")}</p>
         <p className="mt-2 text-center text-[13px] text-ink-secondary">{t("lingqitu.gate.paymentsClosed")}</p>
-        <div className="mt-4 flex gap-2">
-          <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("email")}>{t("lingqitu.gate.emailMode")}</button>
-          <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("phone")}>{t("lingqitu.gate.phoneMode")}</button>
-        </div>
+        {PHONE_ON_SIDECAR && (
+          <div className="mt-4 flex gap-2">
+            <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("email")}>{t("lingqitu.gate.emailMode")}</button>
+            <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("phone")}>{t("lingqitu.gate.phoneMode")}</button>
+          </div>
+        )}
         {mode === "email" ? (
           <>
             <Field label={t("lingqitu.gate.email")}>
@@ -161,35 +143,6 @@ export function LingqituAccountPanel() {
   );
 }
 
-async function readChat(response: Response, onDelta: (text: string) => void): Promise<string> {
-  const reader = response.body?.getReader();
-  if (!reader) {
-    const piece = takeLingqituDelta(await response.text());
-    if (piece) onDelta(piece);
-    return piece;
-  }
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let spoken = "";
-  for (;;) {
-    const step = await reader.read();
-    buffer += decoder.decode(step.value ?? new Uint8Array(), { stream: !step.done });
-    const parts = buffer.split(/\r?\n\r?\n/);
-    buffer = parts.pop() ?? "";
-    for (const part of parts) {
-      const piece = takeLingqituDelta(part);
-      spoken += piece;
-      if (piece) onDelta(spoken);
-    }
-    if (step.done) break;
-  }
-  if (buffer.trim()) {
-    spoken += takeLingqituDelta(buffer);
-    onDelta(spoken);
-  }
-  return spoken.trim();
-}
-
 export function LingqituModelNote() {
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<LingqituChatTurn[]>([]);
@@ -205,42 +158,12 @@ export function LingqituModelNote() {
     setBusy(true);
     setNote("");
     setDraft("");
-    const messages = [...turns, { role: "user" as const, content: text }].slice(-20);
+    const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
     setTurns(messages);
     setPending("");
-    const opened = await openLingqituTask(lingqituPayOrigin(), token, messages).catch(() => null);
-    if (!opened?.ok || !opened.taskId) {
-      setNote(opened?.message || t("lingqitu.gate.network"));
-      setBusy(false);
-      return;
-    }
-    const session = lingqituSessionToken(token);
-    let spoken = "";
-    try {
-      const response = await fetch(`${lingqituUsOrigin()}/api/chat`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "text/event-stream, application/json",
-          authorization: `Bearer ${session}`,
-        },
-        body: lingqituChatBody(session, messages, opened.taskId),
-      });
-      if (response.ok) spoken = await readChat(response, setPending);
-    } catch {
-      spoken = "";
-    }
-    await fetch(`${lingqituPayOrigin()}/api/cloud/tasks/${encodeURIComponent(opened.taskId)}/settle`, {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${session}` },
-      body: JSON.stringify(spoken ? { text: spoken } : { error: t("lingqitu.gate.network") }),
-    }).catch(() => undefined);
-    if (spoken) {
-      setTurns((current) => [...current, { role: "assistant", content: spoken }]);
-      setPending("");
-    } else {
-      setNote(t("lingqitu.gate.network"));
-    }
+    const spoken = await completeLingqituChat(messages);
+    if (spoken.ok) setTurns((current) => [...current, { role: "assistant", content: spoken.text }]);
+    else setNote(spoken.message || t("lingqitu.gate.network"));
     setBusy(false);
   };
 
