@@ -203,8 +203,8 @@ describe("outward links", () => {
     expect(DOCS_URL).toBe("https://github.com/yeyunzhou19-cloud/LQT/tree/main/docs");
   });
 
-  it("sends Send Feedback to the Discord community", () => {
-    expect(FEEDBACK_URL).toBe("https://github.com/yeyunzhou19-cloud/lingqitu/issues");
+  it("sends Send Feedback to this repository", () => {
+    expect(FEEDBACK_URL).toBe("https://github.com/yeyunzhou19-cloud/LQT/issues");
   });
 });
 
