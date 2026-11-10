@@ -9,8 +9,11 @@ import {
   lingqituEndpoints,
   lingqituSessionToken,
   lingqituTaskUrl,
+  lingqituChatBody,
   loginLingqitu,
+  openLingqituTask,
   purchaseLingqituPackage,
+  takeLingqituDelta,
 } from "./lingqitu-service.ts";
 
 describe("灵启途 hosts", () => {
@@ -45,5 +48,18 @@ describe("灵启途 hosts", () => {
     await expect(loginLingqitu("a@b.c", "secret", fetchImpl)).resolves.toEqual({ ok: true, token });
     expect(lingqituTaskUrl("task-1", "settle")).toBe("https://vgyryo.com/api/cloud/tasks/task-1/settle");
     expect(lingqituTaskUrl("task-1", "approve")).toBe("https://vgyryo.com/api/tasks/task-1/approve");
+  });
+
+  it("opens a Shenzhen task before posting the web app's chat body", async () => {
+    const token = "ab".repeat(32);
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, task: { id: "task-9" } })));
+    await expect(openLingqituTask("https://vgyryo.com", token, [{ role: "user", content: "hi" }], fetchImpl)).resolves.toEqual({
+      ok: true, taskId: "task-9",
+    });
+    expect(JSON.parse(lingqituChatBody(token, [{ role: "user", content: "hi" }], "task-9"))).toEqual({
+      messages: [{ role: "user", content: "hi" }], token, taskId: "task-9",
+    });
+    expect(takeLingqituDelta('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n')).toBe("你好");
+    expect(takeLingqituDelta("data: [DONE]")).toBe("");
   });
 });

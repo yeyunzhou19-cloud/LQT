@@ -291,6 +291,7 @@ export function systemProbe(): HostProbe {
     async clockOffset() {
       try {
         const before = Date.now();
+        if (!PRODUCTION_CLOUD_ORIGIN) return null;
         const response = await fetch(PRODUCTION_CLOUD_ORIGIN, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(5_000) });
         const after = Date.now();
         const date = Date.parse(response.headers.get("date") ?? "");

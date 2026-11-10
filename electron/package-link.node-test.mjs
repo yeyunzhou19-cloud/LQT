@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-link.mjs";
+import { packageUrlFromCommandLine, packageUrlFromDeepLink, paySuccessFromDeepLink } from "./package-link.mjs";
 
 describe("BotMRR package deep links", () => {
   it("accepts a public GitHub package URL", () => {
@@ -17,5 +17,7 @@ describe("BotMRR package deep links", () => {
     assert.equal(packageUrlFromDeepLink("lingqitu://install?url=https://user@example.com/bot.json"), null);
     assert.equal(packageUrlFromDeepLink("lingqitu://install?url=https://github.com/acme/bot/run.sh"), null);
     assert.equal(packageUrlFromDeepLink("lingqitu://install?url=https://x.ai/bot/d8OshqLZvtcKDcNluPuyo"), null);
+    assert.equal(paySuccessFromDeepLink("lingqitu://pay/success"), true);
+    assert.equal(packageUrlFromDeepLink("lingqitu://pay/success"), null);
   });
 });

@@ -128,17 +128,18 @@ const placement = (html: string, needle: string): "shown" | "folded" | "missing"
 const open = (section: AppSettingsSection) => { fixture.section = section; return render(); };
 
 describe("Settings in Simple mode", () => {
-  it("draws five pages on the desktop, General, AI, Computer, Usage & billing and Updates, and none of the Advanced-only ones", () => {
+  it("draws General, Computer, Usage & billing and Updates, and none of the Advanced-only ones", () => {
     const html = render();
-    expect(pages(html)).toEqual(["general", "ai", "computer", "billing", "updates"]);
+    expect(pages(html)).toEqual(["general", "computer", "billing", "updates"]);
     expect(SIMPLE_PAGES.map((page) => page.id)).toEqual(["general", "botAccess", "ai", "computer", "billing", "updates"]);
-    expect(html).toMatch(/General<\/span>[\s\S]*AI<\/span>[\s\S]*Computer<\/span>[\s\S]*Usage &amp; billing<\/span>[\s\S]*Updates<\/span>/);
+    expect(html).toMatch(/General<\/span>[\s\S]*Computer<\/span>[\s\S]*Usage &amp; billing<\/span>[\s\S]*Updates<\/span>/);
+    expect(html).not.toContain(">AI</span>");
     expect(html).not.toContain("data-settings-group=");
     expect(html).not.toContain("data-settings-section=");
     expect(html).not.toMatch(/class="(?:[^"]*\s)?uppercase(?:\s[^"]*)?"/);
     for (const hidden of ["backups", "experimental", "workspaces", "skills"]) expect(html).not.toContain(`value="${hidden}"`);
     const picker = html.match(/<select aria-label="Settings"[\s\S]*?<\/select>/)![0];
-    expect([...picker.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1])).toEqual(["general", "ai", "computer", "billing", "updates"]);
+    expect([...picker.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1])).toEqual(["general", "computer", "billing", "updates"]);
     expect(html).toContain('data-settings-look="simple"');
   });
 
@@ -225,24 +226,19 @@ describe("Settings in Simple mode", () => {
       "Keep prompt cache warm", "Repeat computer tasks without AI"]);
   });
 
-  it("holds the defaults for new bots on AI as one row: the effort they start with, sharing them as a preset, and Edit for the rest", () => {
+  it("opens the hosted account instead of the provider page", () => {
     const html = open("engines");
-    const row = html.slice(html.indexOf(">Defaults for new bots<"));
-    expect(row).toContain(">Effort for new bots<");
-    expect(row).toMatch(/<select[^>]*aria-label="Effort for new bots"/);
-    expect(row).toMatch(/data-new-bot-share="true"[^>]*>Share as preset…<\/button>/);
-    expect(row).toMatch(/data-new-bot-defaults="true"[^>]*>Edit<\/button>/);
-    expect(html.indexOf("MARKER:engines;")).toBeLessThan(html.indexOf(">Defaults for new bots<"));
-    expect(html.indexOf(">Defaults for new bots<")).toBeLessThan(html.indexOf(">API keys<"));
-    fixture.ownerOrAdmin = false;
-    expect(open("engines")).not.toContain("Defaults for new bots");
+    expect(html).toContain("灵启途 account");
+    expect(html).not.toContain("MARKER:engines;");
+    expect(html).not.toContain("MARKER:apiKey;");
+    expect(html).not.toContain(">API keys<");
   });
 
   it("names this app and its version on Updates, then product updates, the welcome tour and diagnostics", () => {
     vi.stubGlobal("window", { ogb: { ...desktop.ogb, updater: { check: vi.fn(), install: vi.fn(), onState: vi.fn() } } });
     fixture.updater = { status: "idle" };
     const html = open("updates");
-    expect(html).toMatch(/>lingqitu [^<]+<\/div>/);
+    expect(html).toMatch(/>灵启途 [^<]+<\/div>/);
     for (const shown of ["Check for updates", "MARKER:updatesConsent;", "Replay welcome tour", "Diagnostics"]) expect(placement(html, shown), shown).toBe("shown");
   });
 
@@ -251,27 +247,26 @@ describe("Settings in Simple mode", () => {
     const onSelect = vi.fn();
     fixture.serverUpdate = { phase: "up-to-date", pending: false, label: "Up to date", item: { key: "update", label: "Up to date", subtitle: "v1.2.3", icon: null, disabled: false, onSelect } };
     const html = open("updates");
-    expect(html).toMatch(/>lingqitu [^<]+<\/div>/);
+    expect(html).toMatch(/>灵启途 [^<]+<\/div>/);
     expect(html).toContain("Up to date v1.2.3");
     expect(placement(html, "Check for updates")).toBe("shown");
   });
 
   it("opens the fold that holds a linked setting: API keys, Servers or this app as a client", () => {
-    expect(placement(open("connections"), "MARKER:apiKey;")).toBe("shown");
-    expect(placement(open("engines"), "MARKER:apiKey;")).toBe("folded");
+    expect(open("connections")).toContain("灵启途 account");
+    expect(open("engines")).not.toContain("MARKER:apiKey;");
     expect(placement(open("desktopWorkspaces"), "MARKER:desktopWorkspaces;")).toBe("shown");
     expect(placement(open("remote"), "MARKER:companion;")).toBe("shown");
     expect(placement(open("companion"), "MARKER:companion;")).toBe("folded");
     expect(SIMPLE_FOLDED).toEqual({ connections: "ai-keys", remote: "computer-elsewhere", desktopWorkspaces: "computer-elsewhere" });
   });
 
-  it("shows the AI page as Your AI, then API keys", () => {
+  it("does not show the AI page", () => {
     fixture.section = "engines";
     const html = render();
-    expect(currentPage(html)).toBe("ai");
-    expect(blocks(html)).toEqual(["engines", "connections"]);
-    expect(markers(html).filter((name) => name === "engines" || name === "decisionModel")).toEqual(["engines"]);
-    expect(html).toMatch(/aria-expanded="false"[^>]*>[\s\S]*?>API keys</);
+    expect(pages(html)).not.toContain("ai");
+    expect(html).toContain("灵启途 account");
+    expect(markers(html)).not.toContain("engines");
     expect(html).not.toContain("API keys and connections");
   });
 
@@ -299,7 +294,7 @@ describe("Settings in Simple mode", () => {
     fixture.ownerOrAdmin = true;
     fixture.section = "people";
     const html = render();
-    expect(pages(html)).toEqual(["general", "ai", "computer", "billing", "updates"]);
+    expect(pages(html)).toEqual(["general", "computer", "billing", "updates"]);
     expect(currentPage(html)).toBe("general");
     expect(placement(html, "MARKER:people;")).toBe("shown");
     expect(placement(html, "MARKER:activity;")).toBe("shown");
@@ -327,8 +322,8 @@ describe("Settings in Simple mode", () => {
     ["appearance", "general"],
     ["import", "general"],
     ["organization", "general"],
-    ["engines", "ai"],
-    ["connections", "ai"],
+    ["engines", ""],
+    ["connections", ""],
     ["companion", "computer"],
     ["remote", "computer"],
     ["desktopWorkspaces", "computer"],
@@ -340,7 +335,7 @@ describe("Settings in Simple mode", () => {
   ])("lands a deep link to %s on %s", (section, page) => {
     fixture.section = section;
     const html = render();
-    expect(currentPage(html)).toBe(page);
+    expect(currentPage(html) ?? "").toBe(page);
     expect(blocks(html)).toContain(section === "remote" ? "remote" : section);
   });
 
@@ -352,7 +347,7 @@ describe("Settings in Simple mode", () => {
   ])("opens a hidden page (%s) for as long as it is the open one", (section, content) => {
     fixture.section = section;
     const html = render();
-    expect(pages(html)).toEqual(["general", "ai", "computer", "billing", "updates", section]);
+    expect(pages(html)).toEqual(["general", "computer", "billing", "updates", section]);
     expect(currentPage(html)).toBe(section);
     if (content === "skillAuthoring") expect(html).toContain("Bots may write their own skills");
     else expect(markers(html)).toContain(content);

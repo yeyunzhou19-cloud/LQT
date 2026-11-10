@@ -20,8 +20,8 @@ const renderBot = (bot: Partial<BotAvatarProps["bot"]>) =>
   );
 
 describe("LingqituAvatar body", () => {
-  it("wears the cursor when no body is given", () => {
-    expect(render({})).toContain(MASCOT_BODIES.cursor.fit);
+  it("wears the product mark when no body is given", () => {
+    expect(render({})).toContain('href="/app-icon-512.png"');
   });
 
   it("wears the body it is given", () => {
@@ -33,7 +33,7 @@ describe("LingqituAvatar body", () => {
     // SAFETY: "hexagram" is deliberately not a MascotBodyId, to exercise the runtime fallback for persisted or streamed
     // data.
     expect(render({ bodyId: "hexagram" as LingqituAvatarProps["bodyId"] })).toContain(
-      MASCOT_BODIES.cursor.fit,
+      'href="/app-icon-512.png"',
     );
   });
 
@@ -51,6 +51,10 @@ describe("mascot facial feature colors", () => {
     for (const mascotBody of ["cursor", "star", "pumpkin", "vampire"] as const) {
       for (const color of ["green", "chrome"] as const) {
         const markup = renderBot({ color, mascotBody, mascotFaceColor });
+        if (mascotBody === "cursor") {
+          expect(markup).toContain('href="/app-icon-512.png"');
+          continue;
+        }
         expect(markup).toContain(`fill="${ink}"`);
         expect(markup).toContain(`stroke="${ink}"`);
         expect(markup).not.toContain('visibility="hidden"');

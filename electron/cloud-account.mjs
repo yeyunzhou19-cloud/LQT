@@ -7,7 +7,8 @@ import nativeText from "./native-text.cjs";
 
 const { englishText } = nativeText;
 
-export const CLOUD_ORIGIN = "https://cloud.openmausbot.com";
+/** Empty: this product does not call the old Cloud admin. */
+export const CLOUD_ORIGIN = "";
 /** The staging Admin (Dodo test mode, real test Clouds): a fixed address, on only with LINGQITU_CLOUD_STAGING=1. */
 export const STAGING_CLOUD_ORIGIN = "https://lingqitu-cloud-staging.fly.dev";
 /** Which Admin this app signs in to, and the files that depend on it (the sign-in, saved servers with the Cloud's
@@ -71,6 +72,7 @@ export function checkoutDestination(value, { fixture = false, staging = false } 
 }
 // Never accept an address from the renderer.
 export function cloudOrigin(value = CLOUD_ORIGIN, fixture = false) {
+  if (value === "") return "";
   const url = new URL(value);
   if (value !== url.origin || (![CLOUD_ORIGIN, STAGING_CLOUD_ORIGIN].includes(value) && !(fixture && url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname)))) {
     throw new Error("Invalid lingqitu Cloud address.");
@@ -100,6 +102,14 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
   origin = CLOUD_ORIGIN, fixture = false, fetch: fetcher = globalThis.fetch, now = Date.now, onState = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, warn = message => console.warn(message), awaitingWake = () => false, t = englishText.t }) {
   origin = cloudOrigin(origin, fixture);
+  if (!origin) {
+    const idle = () => ({ status: "signed-out" });
+    return new Proxy({}, { get(_target, prop) {
+      if (prop === "state") return idle;
+      if (prop === "close" || prop === "quiesce") return () => {};
+      return async () => ({ outcome: "unsupported", state: idle() });
+    } });
+  }
   const staging = origin === STAGING_CLOUD_ORIGIN;
   let grant = null, issued = null, cleanup = null, pending = null, cleanupNeeded = false;
   let value = { status: "signed-out", message: "restoring" }, generation = 0, timer = null, closed = false, clearing = null, refreshing = null;

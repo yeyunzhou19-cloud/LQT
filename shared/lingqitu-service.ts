@@ -101,3 +101,63 @@ export async function loginLingqitu(email: string, password: string, fetchImpl: 
 export function purchaseLingqituPackage(_packageId: string): { ok: false; message: string } {
   return { ok: false, message: LINGQITU_PAYMENTS_CLOSED };
 }
+
+export interface LingqituChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface LingqituOpenedTask {
+  ok: boolean;
+  taskId?: string;
+  message?: string;
+}
+
+/** Shenzhen opens a task before the US gateway will answer. A refused task is the quota gate. */
+export async function openLingqituTask(
+  payOrigin: string,
+  token: string,
+  messages: readonly LingqituChatTurn[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<LingqituOpenedTask> {
+  const session = lingqituSessionToken(token);
+  if (!session) return { ok: false, message: "网络错误，稍后重试" };
+  const response = await fetchImpl(`${payOrigin}/api/cloud/tasks`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${session}`,
+    },
+    body: JSON.stringify({ messages }),
+  });
+  const body: unknown = await readJson(response);
+  if (!body || typeof body !== "object") return { ok: false, message: "网络错误，稍后重试" };
+  const record = body as { ok?: unknown; message?: unknown; task?: { id?: unknown } };
+  const taskId = typeof record.task?.id === "string" ? record.task.id : "";
+  if (record.ok === true && taskId) return { ok: true, taskId };
+  return { ok: false, message: typeof record.message === "string" ? record.message : "网络错误，稍后重试" };
+}
+
+/** The body the published web app posts to POST /api/chat. */
+export function lingqituChatBody(token: string, messages: readonly LingqituChatTurn[], taskId: string): string {
+  return JSON.stringify({ messages, token: lingqituSessionToken(token), taskId });
+}
+
+/** One SSE block from POST /api/chat, the same delta the web app reads. */
+export function takeLingqituDelta(block: string): string {
+  const data = block
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trim())
+    .join("\n");
+  if (!data || data === "[DONE]") return "";
+  try {
+    const row = JSON.parse(data) as { choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[] };
+    const choice = row.choices?.[0];
+    const source = choice?.delta ?? choice?.message;
+    return typeof source?.content === "string" ? source.content : "";
+  } catch {
+    return "";
+  }
+}

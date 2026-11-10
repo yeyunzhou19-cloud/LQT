@@ -454,7 +454,7 @@ try {
     "usr",
     "share",
     "applications",
-    "app.lingqitu.desktop",
+    "com.lingqitu.app.desktop",
   );
   const scalableIcon = path.join(
     extracted,
@@ -473,7 +473,7 @@ try {
     "Name=灵启途",
     "Exec=/opt/灵启途/lingqitu %U",
     "Icon=lingqitu",
-    "StartupWMClass=app.lingqitu.desktop",
+    "StartupWMClass=com.lingqitu.app",
     "Categories=Utility;",
   ]) {
     if (!desktop.includes(expected)) fail(`desktop entry is missing ${JSON.stringify(expected)}`);

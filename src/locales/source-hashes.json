@@ -3449,7 +3449,14 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "server.lendingLift.wholeBotTitle": "6c968d4c0f2611c1c99a05c8d001a0e97588e9e8cb54d04384889cd804144dc8",
+      "server.mcp.problem.signIn": "52e6bd0bcd327ff1b57efd053c44a8ffce6c70016757929b19ff45e68f30406f",
+      "server.mcp.problem.refused": "3c308a0a415cf088ed837cea9eb5ca4aa6c9f9f101786687ca42d2d6a2785496",
+      "server.mcp.problem.notFound": "c13c9b1627765e908c61becffdecf4dc78277e519d7439722ce0fb6336cd01ca",
+      "server.mcp.problem.timeout": "8229ad60ab199a10f9b970656c657c5df4096606b70a1fef3aef09837f832a88",
+      "server.mcp.problem.cantConnect": "def48e41b7746250c2af76b8426c8a40d37a27b06972e6537617df9ee691b875",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "es": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -9547,7 +9554,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "fr": {
       "pro.fromPrice": "c36f5190dfe6151bc3f4dafe120b6f87775b649f01eabb2a0cf333e107b50918",
@@ -12862,7 +12870,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "hi": {
       "pro.fromPrice": "c36f5190dfe6151bc3f4dafe120b6f87775b649f01eabb2a0cf333e107b50918",
@@ -16029,7 +16038,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "ja": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -23804,7 +23814,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "pt-br": {
       "voice.gemini.keyPlaceholder": "8c87ba2043a4a89d63c90cae8a6dafd5cbd193652e923b97988e381a74773e10",
@@ -33768,7 +33779,25 @@
       "vault.choices.secret": "674c8e779f1cf487aed7a0bac207212a9c6befdc477c36831bb03db9d0ea687c",
       "vault.choices.login": "b8882ff1b3da41df0ede863cc92e631ac828ab4f964f4e66ef751edf1ad18576",
       "vault.choices.note": "ac0cee8d6047623427bb117e12f74028b2297651c85cbc69bf018af03bb47a98",
-      "vault.choices.error": "fc55267ee3d6c9b47bf7f2e4e04bebfae80778636ee69db98ec55e699f90ea88"
+      "vault.choices.error": "fc55267ee3d6c9b47bf7f2e4e04bebfae80778636ee69db98ec55e699f90ea88",
+      "server.lendingLift.wholeBotTitle": "6c968d4c0f2611c1c99a05c8d001a0e97588e9e8cb54d04384889cd804144dc8",
+      "server.mcp.problem.signIn": "52e6bd0bcd327ff1b57efd053c44a8ffce6c70016757929b19ff45e68f30406f",
+      "server.mcp.problem.refused": "3c308a0a415cf088ed837cea9eb5ca4aa6c9f9f101786687ca42d2d6a2785496",
+      "server.mcp.problem.notFound": "c13c9b1627765e908c61becffdecf4dc78277e519d7439722ce0fb6336cd01ca",
+      "server.mcp.problem.timeout": "8229ad60ab199a10f9b970656c657c5df4096606b70a1fef3aef09837f832a88",
+      "server.mcp.problem.cantConnect": "def48e41b7746250c2af76b8426c8a40d37a27b06972e6537617df9ee691b875",
+      "model.local.noTools": "a77bd5462a4fec62f9db562f03042d112dd593819f32b66569f048960288d686",
+      "botPanel.memory.editText": "e9938c0a9a18c1996f3d6c806bc9b67a189eb30390b854df8fd4687c86e4a255",
+      "automations.run.waitingOnTeam": "9765029257ea4e83e5f94c3e6d2dd37e11b5aa9459e50eeb878aaba8fbecd833",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425",
+      "native.lendTray.problem": "d6e820f33be822f86612e62567b07319b42e9f0bd27f6a05b479f96c601ccd73",
+      "native.lendTray.problemNoticeTitle": "3a9088ebe2384f610b7664b6cfd08834a6bf8c3bcf74d6fdfeff4376c8c05d58",
+      "native.lendTray.myCloud": "9614e9048e064e27e2805c476cb49f65fac9834e5d634e79a514f2850ca266e1",
+      "native.lendTray.whySignIn": "7cda13e8576cff6954865ba8110affb35becd5e4b17b4f34ae8dd7d1e41f4ba2",
+      "native.lendTray.whyMoved": "d893b9a32ccbafdea3314f876d2693920ec8497c79f98e2393133be025003a89",
+      "native.lendTray.whyAccount": "9a84597b98de5fdf5af7c7d6d32a7d22c072190232b12b3cbae4e42fbe6e8cfd",
+      "native.lendTray.whyNoServer": "0a7a4b684cb709f71ce6eab53da1ec6cfec84276334841f274ba82f80e13efc8",
+      "native.lendTray.whyUnreachable": "39699faedbd292ee5cd99e02de8d8efff6ac1af39dc4ef0fd37e30caa50fd54d"
     },
     "zh": {
       "pro.fromPrice": "c36f5190dfe6151bc3f4dafe120b6f87775b649f01eabb2a0cf333e107b50918",
@@ -41430,7 +41459,31 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "automations.run.waitingOnTeam": "9765029257ea4e83e5f94c3e6d2dd37e11b5aa9459e50eeb878aaba8fbecd833",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425",
+      "lingqitu.gate.title": "6b1dcb197332a958cc11065c82082abf67cf03c724101d0ca037b7dd4b4bcd68",
+      "lingqitu.gate.lead": "aa72c88e2e1ee1f3e42fd6d854b5dda76fd2831b2fd64fba4a0558196e8473d5",
+      "lingqitu.gate.paymentsClosed": "9bf8d511b9c41d8ce6ef293487e3659bd1e90af46f8654fe01522f5095821b43",
+      "lingqitu.gate.emailMode": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
+      "lingqitu.gate.phoneMode": "63dceb8800b2dd4af9567a1f54f03b7c3dbdc27fac4799091ebfcc4928899ee5",
+      "lingqitu.gate.email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
+      "lingqitu.gate.password": "e7cf3ef4f17c3999a94f2c6f612e8a888e5b1026878e4e19398b23bd38ec221a",
+      "lingqitu.gate.phone": "dd7ccfe19ee0d69c7a2c5de6ddba186711185bae20cee949bd80f795879133d8",
+      "lingqitu.gate.code": "ec70a6e4d2a060d747c6e6bed4f1335a5d0fd230e13ebb0ca0943c76ae8fbab5",
+      "lingqitu.gate.register": "798ca2ce18bf2038bc13aaa33ebfe6db7020df5b4bba40f68e21462a9207db3d",
+      "lingqitu.gate.login": "bfd402b2f6f3812529b55596136d3a11c51616317e3b1cd999928e2d4eae7d3f",
+      "lingqitu.gate.phoneLogin": "d0b52515dd22034c38d0e798b91b8341da49c1ed96c17c09b8e3458696b826a6",
+      "lingqitu.gate.haveAccount": "869751325dc800ad7b32f03a255a619a1b206659a3ce427d154be877c38a09dd",
+      "lingqitu.gate.needAccount": "86033f75a4c0876adfabca55e558f0ae8f9fa098506123fae47b7601411cc3e2",
+      "lingqitu.gate.network": "052b478fa4eaeadd9aeb8beaf48eb0bf07faf80117a560b036a3c73360ba3000",
+      "lingqitu.account.title": "cbfffadeff4a662002a9a53936a188e28f817760e17cccca88180933d6d087a1",
+      "lingqitu.account.model": "d725d760897d903d34adde6d69fa0dfba763e7a6a29bb55647338211365b63cc",
+      "lingqitu.account.turns": "8eefd6fa3ccd7abc295418348f7c11b7be304d05f57ffd73c2f4baccd2085774",
+      "lingqitu.model.title": "6b1dcb197332a958cc11065c82082abf67cf03c724101d0ca037b7dd4b4bcd68",
+      "lingqitu.model.body": "6e371eb5696a404a2790ef97a212c2b102c6a0e19fec5f482c103a6a6437015a",
+      "lingqitu.model.placeholder": "8b801585ae14270c6d79d6a585278ab98127a3aa557b43565fa109c46b6a0dc0",
+      "lingqitu.model.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778"
     },
     "zh-tw": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -51265,7 +51318,9 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "automations.run.waitingOnTeam": "9765029257ea4e83e5f94c3e6d2dd37e11b5aa9459e50eeb878aaba8fbecd833",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "uk": {
       "pro.fromPrice": "c36f5190dfe6151bc3f4dafe120b6f87775b649f01eabb2a0cf333e107b50918",
@@ -54873,7 +54928,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "vi": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -60471,7 +60527,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "tr": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -66069,7 +66126,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "pl": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -72929,7 +72987,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "ru": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -79851,7 +79910,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "it": {
       "whop.description": "1a07cf04ef17029448d3781415cbac16d54e66b821907a40d94e0e6349710e70",
@@ -86573,7 +86633,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     },
     "ko": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -94017,7 +94078,8 @@
       "memory.journal.actor.teamSetup": "f36c1b27c9eb8da8e6f4df8b6b437eb805508fdb04b145ec229102dff39c96e9",
       "memory.journal.instructions": "57dca9eafc1de092ccb80dfa72f853edcdb3b3e00f9b103f65e83e12aa7cbbc3",
       "newLook.title": "3c4ded0b090c0a2b897e799d4be4cd0eeec602209ad0851c1ab630dfa6762c09",
-      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e"
+      "newLook.body": "c579dd8801158623c79d316c57b335e106281b19e30d3459892441b7bcd54b2e",
+      "native.connect.desktopApp": "e97aea6607ab59a87b2801e3d67a22f5e146e69c88dbdfd653e8d96823cbc425"
     }
   }
 }

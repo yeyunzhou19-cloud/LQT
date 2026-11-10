@@ -20,7 +20,7 @@ lingqitu under **＋ → Connect to a server**.
 | A domain name, and ports 80 and 443 open | `npx lingqitu serve --domain lingqitu.example.com` | `https://lingqitu.example.com/pair#code=…` |
 | Tailscale on the server and your devices | `npx lingqitu serve --tailscale` | `https://<machine>.<tailnet>.ts.net/pair#code=…` |
 | Only this network (home or office) | `npx lingqitu serve --lan` | `http://192.168.1.20:8799/pair#code=…` |
-| Nothing at all | `npx lingqitu login`, then `npx lingqitu serve --tunnel` | `https://c-….openmausbot.com/pair#code=…` |
+| Nothing at all | `npx lingqitu serve --tailscale`, `--lan`, or your own `--domain` | a link on your tailnet, LAN, or domain |
 
 `--lan` can be added to any of the others. Plain `http://` is only for a
 private network: the desktop app accepts it on LAN addresses, Tailscale

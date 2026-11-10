@@ -60,11 +60,11 @@ describe("sending a @devs report", () => {
 describe("where reports go", () => {
   it("is a fixture's loopback or https address, else a Cloud home's own origin, else the staging or production Cloud", () => {
     expect(bugReportEndpoint({ LINGQITU_BUG_REPORT_URL: "http://127.0.0.1:4400/api/bug-reports" })).toBe("http://127.0.0.1:4400/api/bug-reports");
-    expect(bugReportEndpoint({ LINGQITU_BUG_REPORT_URL: "http://192.0.2.1/api/bug-reports" })).toBe("https://cloud.openmausbot.com/api/bug-reports");
-    expect(bugReportEndpoint({ LINGQITU_BUG_REPORT_URL: "https://user:pw@evil.example/x" })).toBe("https://cloud.openmausbot.com/api/bug-reports");
+    expect(bugReportEndpoint({ LINGQITU_BUG_REPORT_URL: "http://192.0.2.1/api/bug-reports" })).toBe("");
+    expect(bugReportEndpoint({ LINGQITU_BUG_REPORT_URL: "https://user:pw@evil.example/x" })).toBe("");
     expect(bugReportEndpoint({}, "https://cloud.openmausbot.com")).toBe("https://cloud.openmausbot.com/api/bug-reports");
     expect(bugReportEndpoint({ LINGQITU_CLOUD_STAGING: "1" })).toBe("https://lingqitu-cloud-staging.fly.dev/api/bug-reports");
-    expect(bugReportEndpoint({})).toBe("https://cloud.openmausbot.com/api/bug-reports");
+    expect(bugReportEndpoint({})).toBe("");
   });
 });
 

@@ -1,4 +1,4 @@
-appId: app.lingqitu.desktop
+appId: com.lingqitu.app
 productName: 灵启途
 artifactName: lingqitu-${version}-${arch}.${ext}
 

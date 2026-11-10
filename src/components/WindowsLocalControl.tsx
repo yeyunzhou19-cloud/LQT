@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, Loader2, MonitorX } from "lucide-react";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { t } from "@/lib/i18n";
+import { productName } from "@/lib/brand";
 
 /** On a PC whose screen control isn't running: that bots, and the person's Cloud's bots, can't use its apps and screen,
  * why, and the one fix. */
@@ -32,7 +33,7 @@ export function WindowsLocalControl() {
           <div className="text-[14px] font-medium text-ink">{t("computer.windows.title")}</div>
           <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">
             {t("computer.windows.body")}
-            {local.reasonCode === "cua-driver-blocked" && <> {t("computer.windows.blocked")}</>}
+            {local.reasonCode === "cua-driver-blocked" && <> {t("computer.windows.blocked", { app: productName() })}</>}
           </p>
           {local.message && (
             <details className="mt-2 text-[12px] text-ink-secondary">

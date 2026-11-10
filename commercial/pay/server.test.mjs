@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { handlePay } from "./server.mjs";
+
+test("catalog stays the one-time packages and checkout stays closed", () => {
+  const catalog = handlePay("GET", "/api/packages", {}, "");
+  assert.deepEqual(catalog.body.packages.map((item) => item.id), ["p70", "p99", "p140", "p700"]);
+  assert.equal(catalog.body.payments, false);
+  assert.equal(handlePay("POST", "/api/alipay", {}, "").body.ok, false);
+});
+
+test("email register then login, and a China phone code, mint a session", () => {
+  const created = handlePay("POST", "/api/auth/register", { email: "a@b.c", password: "long-enough" }, "");
+  assert.equal(created.body.ok, true);
+  assert.equal(created.body.user.turns, 3);
+  const again = handlePay("POST", "/api/auth/login", { email: "a@b.c", password: "long-enough" }, "");
+  assert.equal(again.body.ok, true);
+  const phone = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
+  assert.equal(phone.body.ok, true);
+  assert.equal(handlePay("POST", "/api/auth/code", { phone: "12", code: "1" }, "").status, 400);
+});
+
+test("a signed-in user gets three turns, then the quota gate closes", () => {
+  const created = handlePay("POST", "/api/auth/register", { email: "quota@b.c", password: "long-enough" }, "");
+  const authorization = `Bearer ${created.body.token}`;
+  for (let i = 0; i < 3; i += 1) {
+    const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
+    assert.equal(opened.body.ok, true);
+    const settled = handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/settle`, { text: "ok" }, authorization);
+    assert.equal(settled.body.task.status, "done");
+  }
+  assert.equal(handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization).body.ok, false);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+});
