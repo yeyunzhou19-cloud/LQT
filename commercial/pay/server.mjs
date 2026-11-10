@@ -1,5 +1,6 @@
-/** Local Shenzhen account sidecar. Public beta does not open a live Alipay checkout.
- * Bind is 127.0.0.1:8787 unless LINGQITU_PAY_PORT is set. No secrets are read. */
+/** Local Shenzhen account sidecar. It does not serve the model and does not
+ * collect money: no Alipay credentials are read. Bind is 127.0.0.1:8787 unless
+ * LINGQITU_PAY_PORT is set. */
 
 import { createServer } from "node:http";
 
@@ -9,7 +10,7 @@ const PACKAGES = [
   { id: "p140", title: "灵启途套餐 140", amount: "140.00", currency: "CNY", quota: 140 },
   { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700 },
 ];
-const CLOSED = "公测期暂不开放真支付。";
+const UNPAID = "支付凭证未配置，不能收款。";
 const FREE_TURNS = 3;
 
 const users = new Map();
@@ -32,7 +33,7 @@ export function handlePay(method, path, body, authorization) {
     const password = String(body.password ?? "");
     if (!email.includes("@") || password.length < 8) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     if (users.has(email)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const user = { id: crypto.randomUUID(), email, phone: "", createdAt: new Date().toISOString(), turns: FREE_TURNS };
+    const user = { id: crypto.randomUUID(), email, phone: "", createdAt: new Date().toISOString(), turns: FREE_TURNS, total: 0 };
     users.set(email, { password, user });
     const session = token();
     sessions.set(session, user);
@@ -51,7 +52,7 @@ export function handlePay(method, path, body, authorization) {
     const phone = String(body.phone ?? "");
     const code = String(body.code ?? "");
     if (!/^1\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const user = { id: crypto.randomUUID(), email: "", phone, createdAt: new Date().toISOString(), turns: FREE_TURNS };
+    const user = { id: crypto.randomUUID(), email: "", phone, createdAt: new Date().toISOString(), turns: FREE_TURNS, total: 0 };
     const session = token();
     sessions.set(session, user);
     return { status: 200, body: { ok: true, token: session, user } };
@@ -61,17 +62,21 @@ export function handlePay(method, path, body, authorization) {
     sessions.delete(raw);
     return { status: 200, body: { ok: true } };
   }
-  if (path === "/api/pay" || path.startsWith("/api/alipay")) return { status: 200, body: { ok: false, message: CLOSED } };
+  if (method === "POST" && path === "/api/orders") {
+    if (!userFrom(authorization)) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: false, message: UNPAID } };
+  }
+  if (path === "/api/pay" || path.startsWith("/api/alipay")) return { status: 200, body: { ok: false, message: UNPAID } };
   if (method === "GET" && path === "/api/board") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     const mine = [...tasks.values()].filter((task) => task.userId === user.id);
-    return { status: 200, body: { ok: true, tasks: mine, turns: user.turns } };
+    return { status: 200, body: { ok: true, tasks: mine, turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/tasks") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    if (user.turns <= 0) return { status: 200, body: { ok: false, message: "免费额度已用完。公测期暂不开放真支付。" } };
+    if (user.turns <= 0) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
     const first = Array.isArray(body.messages) ? body.messages.find((row) => row && row.role === "user" && typeof row.content === "string") : null;
     user.turns -= 1;
     const task = {
@@ -82,7 +87,7 @@ export function handlePay(method, path, body, authorization) {
       status: "running",
     };
     tasks.set(task.id, task);
-    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status } } };
+    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, turns: user.turns, total: user.total } };
   }
   const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle))?$/);
   if (taskMatch) {

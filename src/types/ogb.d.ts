@@ -391,6 +391,8 @@ const __APP_VERSION__: string;
       };
       /** Receives a GitHub package URL opened through lingqitu://install. */
       onPackageInstall?(cb: (url: string) => void): () => void;
+      /** lingqitu://pay/success after an https payment return. Refreshes the account. */
+      onPaySuccess?(cb: () => void): () => void;
       /** Receives a chat link (lingqitu://thread/… or lingqitu://bot/…)
        * opened from outside the app. */
       onChatLink?(cb: (link: string) => void): () => void;

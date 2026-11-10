@@ -1,20 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  LINGQITU_ALIPAY_RETURN_URL,
   LINGQITU_CHAT_URL,
   LINGQITU_CLIENT_URL,
-  LINGQITU_PAYMENTS_LIVE,
+  LINGQITU_PAY_SUCCESS_LINK,
   LINGQITU_US_ORIGIN,
   fetchLingqituPackages,
+  lingqituCloudRunUrl,
+  lingqituDirectChatUrl,
   lingqituEndpoints,
   lingqituSessionToken,
   lingqituTaskUrl,
   lingqituChatBody,
   loginLingqitu,
   openLingqituTask,
-  purchaseLingqituPackage,
+  packageTurns,
+  readLingqituQuota,
+  startLingqituCheckout,
   takeLingqituDelta,
 } from "./lingqitu-service.ts";
+import { publicHostError } from "./chat-completion-text.ts";
 
 describe("灵启途 hosts", () => {
   it("splits Shenzhen account traffic from the US gateway, including the published local ports", () => {
@@ -24,9 +30,21 @@ describe("灵启途 hosts", () => {
     expect(LINGQITU_CLIENT_URL).toBe("https://vgyryo.com/#client");
   });
 
-  it("keeps checkout closed", () => {
-    expect(LINGQITU_PAYMENTS_LIVE).toBe(false);
-    expect(purchaseLingqituPackage("p70")).toEqual({ ok: false, message: "公测期暂不开放真支付。" });
+  it("sends the model stream only to the US host and does not invent a charge", () => {
+    expect(lingqituDirectChatUrl(LINGQITU_US_ORIGIN)).toBe(LINGQITU_CHAT_URL);
+    expect(lingqituDirectChatUrl("http://127.0.0.1:8788")).toBe("http://127.0.0.1:8788/api/chat");
+    expect(lingqituCloudRunUrl(LINGQITU_US_ORIGIN)).toBe("https://us.vgyryo.com/api/cloud/run");
+    expect(() => lingqituDirectChatUrl("https://vgyryo.com")).toThrow(/美区/);
+    expect(() => lingqituDirectChatUrl("https://us.vgyryo.com/chat/completions")).toThrow(/美区/);
+    expect(LINGQITU_ALIPAY_RETURN_URL).toBe("https://vgyryo.com/app/");
+    expect(LINGQITU_PAY_SUCCESS_LINK.startsWith("lingqitu://")).toBe(true);
+    expect(startLingqituCheckout("p70")).toEqual({ ok: false, incomplete: true, packageId: "p70" });
+    expect(packageTurns("70.00")).toBe(70);
+    expect(packageTurns("700.00")).toBe(700);
+    expect(readLingqituQuota({ turns: 3, total: 0 })).toEqual({ turns: 3, total: 0 });
+    expect(readLingqituQuota({ quota: { turns: 2, total: 70 } })).toEqual({ turns: 2, total: 70 });
+    expect(readLingqituQuota({})).toEqual({});
+    expect(publicHostError("insufficient_quota on openai gpt-4")).toBe("网络错误，稍后重试");
   });
 
   it("reads the public package catalog", async () => {

@@ -12,6 +12,13 @@ ipcRenderer.on("package:install", (_event, url) => {
   for (const listener of packageInstallListeners) listener(url);
 });
 
+let pendingPaySuccess = false;
+const paySuccessListeners = new Set();
+ipcRenderer.on("pay:success", () => {
+  pendingPaySuccess = true;
+  for (const listener of paySuccessListeners) listener();
+});
+
 let pendingChatLink = null;
 const chatLinkListeners = new Set();
 ipcRenderer.on("chat:open", (_event, link) => {
@@ -375,6 +382,11 @@ const bridge = {
     packageInstallListeners.add(cb);
     if (pendingPackageInstallUrl) cb(pendingPackageInstallUrl);
     return () => packageInstallListeners.delete(cb);
+  },
+  onPaySuccess: (cb) => {
+    paySuccessListeners.add(cb);
+    if (pendingPaySuccess) cb();
+    return () => paySuccessListeners.delete(cb);
   },
   onChatLink: (cb) => {
     chatLinkListeners.add(cb);

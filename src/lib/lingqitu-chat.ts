@@ -1,19 +1,20 @@
 import {
-  LINGQITU_LOCAL_US_ORIGIN,
-  LINGQITU_US_ORIGIN,
   lingqituChatBody,
+  lingqituCloudRunUrl,
+  lingqituDirectChatUrl,
   lingqituSessionToken,
+  lingqituTaskUrl,
   openLingqituTask,
-  takeLingqituDelta,
   type LingqituChatTurn,
 } from "../../shared/lingqitu-service";
+import { messageFromBody, publicHostError, readChatCompletion } from "../../shared/chat-completion-text";
 
 export function lingqituPayOrigin(): string {
   return import.meta.env.DEV ? "http://127.0.0.1:8787" : "https://vgyryo.com";
 }
 
 export function lingqituUsOrigin(): string {
-  return import.meta.env.DEV ? LINGQITU_LOCAL_US_ORIGIN : LINGQITU_US_ORIGIN;
+  return import.meta.env.DEV ? "http://127.0.0.1:8788" : "https://us.vgyryo.com";
 }
 
 const SESSION_KEY = "lingqitu.session";
@@ -32,36 +33,29 @@ export function rememberLingqituSession(token: string): void {
   localStorage.setItem(SESSION_KEY, token.toLowerCase());
 }
 
-async function readChat(response: Response): Promise<string> {
-  const reader = response.body?.getReader();
-  if (!reader) return takeLingqituDelta(await response.text());
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let spoken = "";
-  for (;;) {
-    const step = await reader.read();
-    buffer += decoder.decode(step.value ?? new Uint8Array(), { stream: !step.done });
-    const parts = buffer.split(/\r?\n\r?\n/);
-    buffer = parts.pop() ?? "";
-    for (const part of parts) spoken += takeLingqituDelta(part);
-    if (step.done) break;
-  }
-  if (buffer.trim()) spoken += takeLingqituDelta(buffer);
-  return spoken.trim();
+async function settle(payOrigin: string, session: string, taskId: string, spoken: string): Promise<void> {
+  await fetch(lingqituTaskUrl(taskId, "settle", payOrigin), {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${session}` },
+    body: JSON.stringify(spoken ? { text: spoken } : { error: "网络错误，稍后重试" }),
+  }).catch(() => undefined);
 }
 
-/** Shenzhen opens the task. The US gateway is called only after that task exists. */
+/** Shenzhen opens the quota task. The completion itself is posted only to the US host. */
 export async function completeLingqituChat(
   turns: readonly LingqituChatTurn[],
 ): Promise<{ ok: true; text: string } | { ok: false; message: string }> {
-  const token = readLingqituSession();
-  const session = lingqituSessionToken(token);
+  const session = lingqituSessionToken(readLingqituSession());
   if (!session) return { ok: false, message: "网络错误，稍后重试" };
-  const opened = await openLingqituTask(lingqituPayOrigin(), session, turns).catch(() => null);
+  const pay = lingqituPayOrigin();
+  let chatUrl: string;
+  try { chatUrl = lingqituDirectChatUrl(lingqituUsOrigin()); } catch { return { ok: false, message: "网络错误，稍后重试" }; }
+  const opened = await openLingqituTask(pay, session, turns).catch(() => null);
   if (!opened?.ok || !opened.taskId) return { ok: false, message: opened?.message || "网络错误，稍后重试" };
   let spoken = "";
+  let failure = "网络错误，稍后重试";
   try {
-    const response = await fetch(`${lingqituUsOrigin()}/api/chat`, {
+    const response = await fetch(chatUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -70,14 +64,45 @@ export async function completeLingqituChat(
       },
       body: lingqituChatBody(session, turns, opened.taskId),
     });
-    if (response.ok) spoken = await readChat(response);
+    const read = await readChatCompletion(response);
+    spoken = read.text;
+    if (!spoken) failure = read.error || failure;
   } catch {
     spoken = "";
   }
-  await fetch(`${lingqituPayOrigin()}/api/cloud/tasks/${encodeURIComponent(opened.taskId)}/settle`, {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${session}` },
-    body: JSON.stringify(spoken ? { text: spoken } : { error: "网络错误，稍后重试" }),
-  }).catch(() => undefined);
-  return spoken ? { ok: true, text: spoken } : { ok: false, message: "网络错误，稍后重试" };
+  await settle(pay, session, opened.taskId, spoken);
+  return spoken ? { ok: true, text: spoken } : { ok: false, message: failure };
+}
+
+/** A long task stays on the US run route. The client does not stream it through Shenzhen. */
+export async function handOffLingqituCloud(
+  turns: readonly LingqituChatTurn[],
+): Promise<{ ok: true; taskId: string } | { ok: false; message: string }> {
+  const session = lingqituSessionToken(readLingqituSession());
+  if (!session) return { ok: false, message: "网络错误，稍后重试" };
+  const pay = lingqituPayOrigin();
+  let runUrl: string;
+  try { runUrl = lingqituCloudRunUrl(lingqituUsOrigin()); } catch { return { ok: false, message: "网络错误，稍后重试" }; }
+  const opened = await openLingqituTask(pay, session, turns).catch(() => null);
+  if (!opened?.ok || !opened.taskId) return { ok: false, message: opened?.message || "网络错误，稍后重试" };
+  let body: unknown = null;
+  try {
+    const response = await fetch(runUrl, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        authorization: `Bearer ${session}`,
+      },
+      body: JSON.stringify({ payOrigin: pay, token: session, taskId: opened.taskId, messages: turns }),
+    });
+    try { body = await response.json(); } catch { body = null; }
+    if (response.ok && body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {
+      return { ok: true, taskId: opened.taskId };
+    }
+  } catch {
+    body = null;
+  }
+  await settle(pay, session, opened.taskId, "");
+  return { ok: false, message: publicHostError(messageFromBody(body)) };
 }

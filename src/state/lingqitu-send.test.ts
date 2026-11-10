@@ -50,5 +50,26 @@ it("sends a signed-in chat through the hosted model, including when a local engi
   dispatch({ type: "send", botId: "lingqitu", threadId: "t", text: "Hello", sendId: "s1" });
   await vi.waitFor(() => expect(paths.some((path) => path.endsWith("/api/chat"))).toBe(true));
   expect(paths.some((path) => path.endsWith("/messages"))).toBe(false);
-  expect(paths.some((path) => path.includes("127.0.0.1:8788") || path.includes("us.vgyryo.com"))).toBe(true);
+  const chat = paths.find((path) => path.endsWith("/api/chat"));
+  expect(chat?.includes("://vgyryo.com/")).toBe(false);
+  expect(chat?.includes("127.0.0.1:8788") || chat?.includes("us.vgyryo.com")).toBe(true);
+});
+
+it("does not fall back to the local runtime when the US host refuses the turn", async () => {
+  memory.set("lingqitu.session", "ab".repeat(32));
+  const paths: string[] = [];
+  vi.stubGlobal("fetch", async (path: unknown, init?: RequestInit) => {
+    const url = String(path);
+    paths.push(url);
+    if (url.endsWith("/api/cloud/tasks") && init?.method === "POST") {
+      return new Response(JSON.stringify({ ok: false, message: "额度已用完。" }));
+    }
+    if (url.endsWith("/messages")) return new Response(JSON.stringify({ ok: true }));
+    return new Response(JSON.stringify({ bots: [], groups: [], instances: [] }));
+  });
+  const dispatch = mount();
+  dispatch({ type: "send", botId: "lingqitu", threadId: "t", text: "Hello", sendId: "s1" });
+  await vi.waitFor(() => expect(paths.some((path) => path.endsWith("/api/cloud/tasks"))).toBe(true));
+  expect(paths.some((path) => path.endsWith("/api/chat"))).toBe(false);
+  expect(paths.some((path) => path.endsWith("/messages"))).toBe(false);
 });

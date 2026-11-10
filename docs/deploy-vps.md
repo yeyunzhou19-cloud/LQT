@@ -78,7 +78,7 @@ npx lingqitu serve --domain lingqitu.example.com
 ```
 
 Or, with Tailscale on the server and your devices, `npx lingqitu serve --tailscale`.
-Chat uses the hosted model at https://us.vgyryo.com. Quota stays on https://vgyryo.com.
+Chat streams directly to https://us.vgyryo.com. Account, quota, and payment stay on https://vgyryo.com.
 
 ## Path B: your own domain, with Docker
 

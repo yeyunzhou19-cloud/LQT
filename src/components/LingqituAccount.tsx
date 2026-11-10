@@ -1,12 +1,16 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
-  LINGQITU_PACKAGES_URL,
-  LINGQITU_PAYMENTS_CLOSED,
+  fetchLingqituBoard,
+  packageTurns,
+  reviewLingqituTask,
+  startLingqituCheckout,
+  type LingqituBoardTask,
   type LingqituChatTurn,
   type LingqituPackage,
+  type LingqituQuota,
 } from "../../shared/lingqitu-service";
 import { t } from "@/lib/i18n";
-import { completeLingqituChat, lingqituPayOrigin, readLingqituSession, rememberLingqituSession } from "@/lib/lingqitu-chat";
+import { completeLingqituChat, handOffLingqituCloud, lingqituPayOrigin, readLingqituSession, rememberLingqituSession } from "@/lib/lingqitu-chat";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
 
@@ -111,34 +115,89 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   );
 }
 
+function quotaLine(quota: LingqituQuota): string {
+  if (quota.total === 0 && typeof quota.turns === "number") return t("lingqitu.account.gift", { count: String(quota.turns) });
+  if (typeof quota.total === "number" && quota.total > 0) return t("lingqitu.account.purchased", { total: String(quota.total), count: String(quota.turns ?? 0) });
+  if (typeof quota.turns === "number") return t("lingqitu.account.turns", { count: String(quota.turns) });
+  return "";
+}
+
 export function LingqituAccountPanel() {
   const [packages, setPackages] = useState<LingqituPackage[]>([]);
-  const [turns, setTurns] = useState<number | null>(null);
+  const [quota, setQuota] = useState<LingqituQuota>({});
+  const [tasks, setTasks] = useState<LingqituBoardTask[]>([]);
+  const [note, setNote] = useState("");
   const token = readLingqituSession();
-  useEffect(() => {
-    void fetch(LINGQITU_PACKAGES_URL, { headers: { accept: "application/json" } })
+  const load = useCallback(() => {
+    void fetch(`${lingqituPayOrigin()}/api/packages`, { headers: { accept: "application/json" } })
       .then((response) => response.json())
       .then((body: { packages?: LingqituPackage[] }) => setPackages(Array.isArray(body.packages) ? body.packages : []))
       .catch(() => setPackages([]));
     if (!token) return;
-    void fetch(`${lingqituPayOrigin()}/api/board`, { headers: { accept: "application/json", authorization: `Bearer ${token}` } })
-      .then((response) => response.json())
-      .then((body: { turns?: unknown }) => { if (typeof body.turns === "number") setTurns(body.turns); })
-      .catch(() => setTurns(null));
+    void fetchLingqituBoard(lingqituPayOrigin(), token)
+      .then((board) => {
+        setTasks(board?.tasks ?? []);
+        setQuota(board?.quota ?? {});
+      })
+      .catch(() => { setTasks([]); setQuota({}); });
   }, [token]);
+  useEffect(() => {
+    load();
+    return window.ogb?.onPaySuccess?.(() => { load(); });
+  }, [load]);
+  const line = quotaLine(quota);
+  const lanes = [
+    ["running", t("lingqitu.board.running")],
+    ["review", t("lingqitu.board.review")],
+    ["done", t("lingqitu.board.done")],
+  ] as const;
   return (
     <section className="space-y-3">
       <h2 className="text-[16px] font-semibold text-ink">{t("lingqitu.account.title")}</h2>
       <p className="text-[13px] leading-relaxed text-ink-secondary">{t("lingqitu.account.model")}</p>
-      <p className="text-[13px] text-ink-secondary">{LINGQITU_PAYMENTS_CLOSED}</p>
-      {turns !== null && <p className="text-[13px] text-ink-secondary">{t("lingqitu.account.turns", { count: String(turns) })}</p>}
+      {line && <p className="text-[13px] text-ink-secondary">{line}</p>}
       <ul className="space-y-2">
-        {packages.map((item) => (
-          <li key={item.id} className="rounded-xl border border-hairline px-3 py-2 text-[14px] text-ink">
-            {item.title} · {item.currency} {item.amount}
-          </li>
-        ))}
+        {packages.map((item) => {
+          const turns = packageTurns(item.amount);
+          return (
+            <li key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-hairline px-3 py-2 text-[14px] text-ink">
+              <span>{item.title} · {item.currency} {item.amount}{turns !== null ? ` · ${t("lingqitu.account.packageTurns", { count: String(turns) })}` : ""}</span>
+              <button
+                type="button"
+                className="rounded-full bg-ink px-3 py-1 text-[13px] text-app"
+                onClick={() => { startLingqituCheckout(item.id); setNote(t("lingqitu.pay.unavailable")); }}
+              >
+                {t("lingqitu.pay.buy")}
+              </button>
+            </li>
+          );
+        })}
       </ul>
+      {note && <p role="status" className="text-[13px] text-ink-secondary">{note}</p>}
+      {token && (
+        <div className="space-y-2">
+          <h3 className="text-[14px] font-medium text-ink">{t("lingqitu.board.title")}</h3>
+          {lanes.map(([status, label]) => {
+            const rows = tasks.filter((task) => task.status === status);
+            return (
+              <div key={status}>
+                <p className="text-[12px] text-ink-secondary">{label}</p>
+                {rows.length === 0 ? <p className="text-[13px] text-ink-secondary">{t("lingqitu.board.empty")}</p> : rows.map((task) => (
+                  <div key={task.id} className="mt-1 rounded-xl bg-inset px-3 py-2 text-[14px]">
+                    <p>{task.title || task.body}</p>
+                    {status === "review" && (
+                      <div className="mt-2 flex gap-2">
+                        <button type="button" className="text-[13px]" onClick={() => { void reviewLingqituTask(lingqituPayOrigin(), token, task.id, "approve").then(load); }}>{t("lingqitu.board.approve")}</button>
+                        <button type="button" className="text-[13px]" onClick={() => { void reviewLingqituTask(lingqituPayOrigin(), token, task.id, "deny").then(load); }}>{t("lingqitu.board.deny")}</button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
@@ -167,6 +226,20 @@ export function LingqituModelNote() {
     setBusy(false);
   };
 
+  const handOff = async () => {
+    const text = draft.trim();
+    if (!text || !readLingqituSession() || busy) return;
+    setBusy(true);
+    setNote("");
+    setDraft("");
+    const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
+    setTurns(messages);
+    const handed = await handOffLingqituCloud(messages);
+    if (handed.ok) setTurns((current) => [...current, { role: "assistant", content: t("lingqitu.model.cloudSent") }]);
+    else setNote(handed.message || t("lingqitu.gate.network"));
+    setBusy(false);
+  };
+
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-app text-ink">
       <header className="border-b border-hairline px-6 py-4">
@@ -191,6 +264,9 @@ export function LingqituModelNote() {
         />
         <button type="submit" disabled={busy || !draft.trim()} className="rounded-full bg-ink px-4 py-2 text-[14px] font-medium text-app disabled:opacity-50">
           {t("lingqitu.model.send")}
+        </button>
+        <button type="button" disabled={busy || !draft.trim()} className="rounded-full border border-hairline px-4 py-2 text-[14px] disabled:opacity-50" onClick={() => void handOff()}>
+          {t("lingqitu.model.cloud")}
         </button>
       </form>
     </main>

@@ -29,6 +29,10 @@ test("a signed-in user gets three turns, then the quota gate closes", () => {
     const settled = handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/settle`, { text: "ok" }, authorization);
     assert.equal(settled.body.task.status, "done");
   }
-  assert.equal(handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization).body.ok, false);
+  const refused = handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization);
+  assert.equal(refused.body.ok, false);
+  assert.equal(refused.body.total, 0);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+  assert.equal(handlePay("POST", "/api/orders", { packageId: "p70" }, authorization).body.ok, false);
+  assert.equal(handlePay("POST", "/api/chat", { messages: [] }, authorization).status, 404);
 });

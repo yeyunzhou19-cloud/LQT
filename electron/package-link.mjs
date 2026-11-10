@@ -35,7 +35,7 @@ export function paySuccessFromDeepLink(rawValue) {
   } catch {
     return false;
   }
-  return link.protocol === "lingqitu:" && link.hostname === "pay" && link.pathname === "/success";
+  return link.protocol === "lingqitu:" && link.hostname === "pay" && link.pathname === "/success" && !link.search && !link.hash && !link.username && !link.password;
 }
 
 export function packageUrlFromCommandLine(argv) {
@@ -44,4 +44,8 @@ export function packageUrlFromCommandLine(argv) {
     if (parsed) return parsed;
   }
   return null;
+}
+
+export function paySuccessFromCommandLine(argv) {
+  return argv.some((value) => paySuccessFromDeepLink(value));
 }
