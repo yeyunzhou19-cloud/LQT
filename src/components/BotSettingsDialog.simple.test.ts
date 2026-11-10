@@ -610,11 +610,11 @@ describe("the avatar editor", () => {
 
 
 describe("the Details tab", () => {
-  it("holds the model, the conversations, this conversation's rows and routines, in that order, with no switch or Thinking row", () => {
+  it("holds the conversations, this conversation's rows and routines, in that order, with no model chooser", () => {
     const rendered = botTab(makeBot());
-    expect(rendered.html).toContain("us.vgyryo.com");
+    expect(rendered.html).not.toContain('data-panel-row="model"');
     expect(ofType(rendered, BotConversations)!.props.bot).toMatchObject({ id: "scout" });
-    const order = ['data-panel-row="model"', 'data-panel-card="conversations"', 'data-panel-item="find"', 'data-panel-item="activity"', 'data-panel-empty="routines"']
+    const order = ['data-panel-card="conversations"', 'data-panel-item="find"', 'data-panel-item="activity"', 'data-panel-empty="routines"']
       .map((marker) => rendered.html.indexOf(marker));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -1333,36 +1333,37 @@ describe("the bot settings dialog", () => {
     expect(ofType(rendered, BotPanel)).toBeUndefined();
     expect(rendered.html).not.toContain('id="bot-panel"');
     expect(rendered.html).toContain("Search settings");
-    for (const label of ["Overview", "Identity", "Soul", "Skills", "Memory", "Routines", "Access", "Model", "Permissions", "Voice &amp; alerts", "History", "Usage"]) {
+    for (const label of ["Overview", "Identity", "Soul", "Skills", "Memory", "Routines", "Access", "Permissions", "Voice &amp; alerts", "History", "Usage"]) {
       expect(rendered.html).toContain(`>${label}</span>`);
     }
-    // The accordion keeps the Memory and Access sections, where the memory, upkeep, browser and record-steps switches live.
-    for (const section of ["memory", "access", "model", "permissions"]) expect(rendered.html).toContain(`data-bot-settings-section="${section}"`);
+    expect(rendered.html).not.toContain(">Model</span>");
+    for (const section of ["memory", "access", "permissions"]) expect(rendered.html).toContain(`data-bot-settings-section="${section}"`);
+    expect(rendered.html).not.toContain('data-bot-settings-section="model"');
   });
 
   it("a stored section opens expanded in the full view", () => {
     fixture.advanced = true;
     fixture.storeState = {
-      settingsOpen: true, botSettingsSection: "model", botSettingsExpandAccordion: true,
+      settingsOpen: true, botSettingsSection: "identity", botSettingsExpandAccordion: true,
       botSettingsSectionStored: true, botSettingsExpandRemembered: true,
     };
     const rowOpen = (rendered: Rendered, id: string) =>
       (Children.toArray(find(rendered, "data-bot-settings-section", id).props.children)[0] as Node).props["aria-expanded"] === true;
-    expect(rowOpen(dialog(makeBot()), "model")).toBe(true);
+    expect(rowOpen(dialog(makeBot()), "identity")).toBe(true);
     const search = find(dialog(makeBot()), "aria-label", "Search settings");
-    change(search, "model");
+    change(search, "name");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
     fixture.storeState = { ...fixture.storeState, botSettingsExpandAccordion: false, botSettingsExpandRemembered: false };
-    expect(rowOpen(dialog(makeBot()), "model")).toBe(false);
+    expect(rowOpen(dialog(makeBot()), "identity")).toBe(false);
   });
 
   it("one click on a remembered-expanded row collapses it", () => {
     fixture.advanced = true;
     fixture.storeState = {
-      settingsOpen: true, botSettingsSection: "model", botSettingsExpandAccordion: true,
+      settingsOpen: true, botSettingsSection: "identity", botSettingsExpandAccordion: true,
       botSettingsSectionStored: true, botSettingsExpandRemembered: true,
     };
-    const row = find(dialog(makeBot()), "data-bot-settings-section", "model");
+    const row = find(dialog(makeBot()), "data-bot-settings-section", "identity");
     click(Children.toArray(row.props.children)[0] as Node);
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
   });
@@ -1376,7 +1377,7 @@ describe("the bot settings dialog", () => {
       ...[0, 1, 2].map((index) => ({ threadId: `own-${index}`, title: `Own ${index}`, createdAt: 1, modelSelection: { instanceId: "codex", model: "gpt-5.6" }, followsBotModel: false })),
     ];
     const rendered = dialog(makeBot({ tasks }));
-    expect(rendered.html).toContain("us.vgyryo.com");
+    expect(rendered.html).not.toContain('data-bot-settings-section="model"');
     expect(rendered.html).not.toContain("Switch them too");
   });
 });

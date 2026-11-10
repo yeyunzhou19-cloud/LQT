@@ -9,7 +9,7 @@ import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerive
 import { BotConversations } from "./Conversations";
 import type { SimplePageId } from "./page-registry";
 import { TryAsking } from "./TryAsking";
-import { Card, CardLabel, LabelAction, panelActionCls, NavRow, rowCls, RowText } from "./rows";
+import { Card, CardLabel, LabelAction, panelActionCls, NavRow, rowCls } from "./rows";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
@@ -51,15 +51,6 @@ export function DetailsTab({ bot, derived, onOpen }: {
   return (
     <div data-panel-tabpanel="details">
       {/* One row style down the whole tab: flat rows under quiet labels, no cards. */}
-      <section data-panel-card="model" className="pt-2">
-        <div data-panel-row="model" className={cn(rowCls, "rounded-[8px]")}>
-          <span className="flex min-w-0 flex-col">
-            <RowText title={t("lingqitu.model.title")} />
-            <span className="text-[13px] text-ink-secondary">{t("lingqitu.account.model")}</span>
-          </span>
-        </div>
-      </section>
-
       <BotConversations bot={bot} />
 
       <TryAsking bot={bot} />

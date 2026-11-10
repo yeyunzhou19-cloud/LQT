@@ -36,11 +36,9 @@ let host: HTMLDivElement;
 let root: Root;
 let dispatch: ReturnType<typeof vi.fn>;
 const opened = { header: vi.fn(), panel: vi.fn() };
-let headerBot: Bot | null = null;
-
 /** The pickers this chat could draw; Switch AI must reach exactly one of them. */
 function Pickers() {
-  headerBot = useAiSwitch({ bot: bot(true), threadId: "thread-1", contained: false, dispatch: vi.fn(), setOpen: opened.header }).bot;
+  useAiSwitch({ bot: bot(true), threadId: "thread-1", contained: false, dispatch: vi.fn(), setOpen: opened.header });
   useAiSwitch({ bot: bot(true), threadId: "thread-1", contained: true, dispatch: vi.fn(), setOpen: opened.panel });
   return null;
 }
@@ -74,7 +72,7 @@ describe("first-reply rescue row", () => {
     expect(host.textContent).toContain("lingqitu hasn't heard back from OpenCode yet.");
     expect(host.querySelector('[role="status"]')).not.toBeNull();
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(button("Switch AI")).toBeDefined();
+    expect(button("Switch AI")).toBeUndefined();
     expect(button("Connect your subscription")).toBeDefined();
   });
 
@@ -105,31 +103,15 @@ describe("first-reply rescue row", () => {
     expect(dispatch.mock.calls).toEqual([[{ type: "toggleAppSettings", open: true, section: "engines" }]]);
   });
 
-  it("in Simple mode, opens the bot panel's picker for this turn, and leaves the turn running", () => {
+  it("does not offer Switch AI", () => {
     setAdvancedMode(false);
     render(row());
-    act(() => button("Switch AI")!.click());
-    expect(dispatch.mock.calls).toEqual([[expect.objectContaining({ type: "toggleSettings", open: true, section: "model", botId: "bot-1" })]]);
-    expect(opened.panel).toHaveBeenCalledWith(true);
-    expect(opened.header).not.toHaveBeenCalled();
-  });
-
-  it("in Advanced mode, opens the header's model chip for this turn, and leaves the turn running", () => {
-    setAdvancedMode(true);
-    render(row());
-    act(() => button("Switch AI")!.click());
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(opened.header).toHaveBeenCalledWith(true);
+    expect(button("Switch AI")).toBeUndefined();
     expect(opened.panel).not.toHaveBeenCalled();
-  });
-
-  it("hands the picker back to the running turn once the row's own turn is over", () => {
+    expect(opened.header).not.toHaveBeenCalled();
     setAdvancedMode(true);
     render(row());
-    act(() => button("Switch AI")!.click());
-    expect(headerBot!.busy).toBe(false);
-    render(row({ ...rescue, over: true }));
-    expect(headerBot!.busy).toBe(true);
+    expect(button("Switch AI")).toBeUndefined();
   });
 
   it.each([

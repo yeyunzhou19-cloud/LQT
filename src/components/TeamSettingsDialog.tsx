@@ -11,8 +11,6 @@ import {
   planTeamChange,
   TEAM_APPROVAL_MODES,
   teamBots,
-  teamEffortChoices,
-  teamModelChoices,
   teamResultCounts,
   type TeamApprovalMode,
   type TeamChange,
@@ -21,17 +19,14 @@ import {
 } from "@/lib/team-bulk-settings";
 import { api, desktopApprovalBridge, persistBotUpdate, useStore } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
-import { EFFORT_LEVELS, type EffortLevel } from "../../shared/wire";
 import { saveAccess } from "./bot-access/access";
 import { useTeamName } from "./bot-access/ShareBotButton";
 import { approvalModeOptions } from "./ApprovalModeSelector";
 import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
-import { effortLabel } from "./ModelPicker";
 import { Select } from "./Select";
 
-type Tab = "approval" | "model" | "access";
+type Tab = "approval" | "access";
 const KEEP = "";
-const ENGINE_DEFAULT = "default";
 const ADD = "chat";
 const REMOVE = "remove";
 
@@ -58,8 +53,6 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
   const { state, dispatch } = useStore();
   const [tab, setTab] = useState<Tab>("approval");
   const [mode, setMode] = useState<TeamApprovalMode | null>(null);
-  const [model, setModel] = useState<string>(KEEP);
-  const [effort, setEffort] = useState<string>(KEEP);
   const [everyone, setEveryone] = useState<string>(KEEP);
   const [person, setPerson] = useState<string>(KEEP);
   const [personAction, setPersonAction] = useState<string>(ADD);
@@ -76,21 +69,13 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
   const bots = useMemo(() => teamBots(state.bots, team), [state.bots, team]);
   const latestBots = useRef(state.bots);
   latestBots.current = state.bots;
-  const models = useMemo(() => teamModelChoices(bots, state.instances), [bots, state.instances]);
-  const efforts = useMemo(() => teamEffortChoices(bots, state.instances, EFFORT_LEVELS), [bots, state.instances]);
   const change: TeamChange | null = tab === "approval"
     ? mode ? { kind: "approval", mode } : null
-    : tab === "access" ? everyone === KEEP && person === KEEP ? null
+    : everyone === KEEP && person === KEEP ? null
       : {
         kind: "access",
         ...(everyone === KEEP ? {} : { everyone: everyone === ADD ? "chat" : "none" }),
         ...(person === KEEP ? {} : { person: { email: person, level: personAction === REMOVE ? null : "chat" } }),
-      }
-    : model === KEEP && effort === KEEP ? null
-      : {
-        kind: "model",
-        ...(model === KEEP ? {} : { model }),
-        ...(effort === KEEP ? {} : { effort: effort === ENGINE_DEFAULT ? null : effort as EffortLevel }),
       };
   const plan = change ? planTeamChange(bots, state.instances, change) : [];
   const applying = plan.filter((row) => row.status === "apply").length;
@@ -156,7 +141,6 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
             <p className="mb-3 text-[13px] leading-relaxed text-ink-secondary">{t("teamSettings.intro", { count: bots.length })}</p>
             <div className="mb-3 flex gap-1 rounded-lg bg-inset p-0.5" role="tablist">
               <button type="button" role="tab" aria-selected={tab === "approval"} disabled={running} className={tabClass(tab === "approval")} onClick={() => setTab("approval")}>{t("teamSettings.tab.approval")}</button>
-              <button type="button" role="tab" aria-selected={tab === "model"} disabled={running} className={tabClass(tab === "model")} onClick={() => setTab("model")}>{t("teamSettings.tab.model")}</button>
               {teamName && <button type="button" role="tab" aria-selected={tab === "access"} disabled={running} className={tabClass(tab === "access")} onClick={() => setTab("access")}>{t("teamSettings.tab.access")}</button>}
             </div>
             {tab === "approval" ? (
@@ -199,24 +183,7 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
                 </div>
                 <p className="text-[12px] text-ink-secondary">{t("teamSettings.accessHint")}</p>
               </fieldset>
-            ) : (
-              <fieldset disabled={running} className="flex flex-col gap-3">
-                <label className="text-[13px] text-ink-secondary">{t("teamSettings.model")}
-                  <Select className="mt-1 w-full" aria-label={t("teamSettings.model")} value={model} onChange={(event) => setModel(event.target.value)}>
-                    <option value={KEEP}>{t("teamSettings.keepModel")}</option>
-                    {models.map((choice) => <option key={choice.id} value={choice.id}>{`${choice.label} · ${choice.engines.join(", ")}`}</option>)}
-                  </Select>
-                </label>
-                <label className="text-[13px] text-ink-secondary">{t("teamSettings.effort")}
-                  <Select className="mt-1 w-full" aria-label={t("teamSettings.effort")} value={effort} onChange={(event) => setEffort(event.target.value)}>
-                    <option value={KEEP}>{t("teamSettings.keepEffort")}</option>
-                    <option value={ENGINE_DEFAULT}>{t("teamSettings.engineDefaultEffort")}</option>
-                    {efforts.map((level) => <option key={level} value={level}>{effortLabel(level)}</option>)}
-                  </Select>
-                </label>
-                <p className="text-[12px] text-ink-secondary">{t("teamSettings.threadModels")}</p>
-              </fieldset>
-            )}
+            ) : null}
             {change && (
               <div className="mt-4">
                 <div className="mb-1 text-[12px] font-medium text-ink-secondary">{t("teamSettings.preview")}</div>

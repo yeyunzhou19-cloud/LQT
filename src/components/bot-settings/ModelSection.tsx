@@ -5,14 +5,8 @@ import { t } from "@/lib/i18n";
 import { Select } from "../Select";
 
 export function ModelSection({ bot }: { bot: Bot }) {
-  return (
-    <div className="flex flex-col gap-4" data-bot-model={bot.id}>
-      <div className="rounded-xl bg-card p-4">
-        <div className="text-[15px] font-medium text-ink">{t("lingqitu.model.title")}</div>
-        <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t("lingqitu.account.model")}</p>
-      </div>
-    </div>
-  );
+  void bot;
+  return null;
 }
 
 export function FallbackChain({ bot, onChange }: { bot: Bot; onChange: (fallback: Bot["fallback"]) => void }) {

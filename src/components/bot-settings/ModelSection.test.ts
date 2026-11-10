@@ -126,9 +126,8 @@ describe("the bot's model in Bot settings", () => {
   const render = (draft: boolean) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
     createElement(ModelSection, { bot: bot(undefined) })));
 
-  it("names the hosted model and does not offer another engine", () => {
-    expect(render(false)).toContain("灵启途");
-    expect(render(false)).not.toContain("Add a backup AI");
-    expect(render(true)).toContain("us.vgyryo.com");
+  it("does not offer a model chooser", () => {
+    expect(render(false)).toBe("");
+    expect(render(true)).toBe("");
   });
 });
