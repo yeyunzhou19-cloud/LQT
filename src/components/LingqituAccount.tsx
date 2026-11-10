@@ -150,7 +150,9 @@ export function LingqituAccountPanel() {
     const session = readLingqituSession();
     if (!orderId || !session) return;
     void fetchLingqituOrder(lingqituPayOrigin(), orderId, session).then((view) => {
-      setNote(view.ok && view.order.status === "pending" ? t("lingqitu.pay.pending") : t("lingqitu.pay.unconfirmed"));
+      const status = view.ok ? view.order.status : "";
+      const key = status === "paid" ? "lingqitu.pay.paid" : status === "pending" ? "lingqitu.pay.pending" : "lingqitu.pay.unconfirmed";
+      setNote(t(key));
     });
   }, []);
   useEffect(() => {

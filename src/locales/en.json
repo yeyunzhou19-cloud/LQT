@@ -10003,6 +10003,7 @@
   "lingqitu.pay.buy": "Buy",
   "lingqitu.pay.opening": "Opening Alipay.",
   "lingqitu.pay.pending": "Alipay has the order. It is not paid yet.",
+  "lingqitu.pay.paid": "Payment is confirmed. Remaining turns come from the account.",
   "lingqitu.pay.unconfirmed": "The account service has not confirmed this payment.",
   "lingqitu.pay.unavailable": "The account service did not return an Alipay payment link.",
   "lingqitu.board.title": "Cloud board",

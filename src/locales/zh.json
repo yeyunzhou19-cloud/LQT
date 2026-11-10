@@ -7685,6 +7685,7 @@
   "lingqitu.pay.buy": "购买",
   "lingqitu.pay.opening": "正在打开支付宝。",
   "lingqitu.pay.pending": "订单已交给支付宝，尚未支付。",
+  "lingqitu.pay.paid": "付款已确认。剩余次数以账户额度为准。",
   "lingqitu.pay.unconfirmed": "账户服务还没有确认这笔付款。",
   "lingqitu.pay.unavailable": "账户服务没有返回支付宝付款链接。",
   "lingqitu.board.title": "云端看板",
