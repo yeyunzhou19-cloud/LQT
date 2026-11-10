@@ -45,7 +45,7 @@ import { DesktopCapabilitiesProvider, useCaptionChrome, useDesktopCapabilities, 
 import { WindowCaptionButtons } from "@/components/WindowCaptionButtons";
 import { WindowFrameBar } from "@/components/WindowFrameBar";
 import { cn } from "@/lib/cn";
-import { NoEngines } from "@/components/NoEngines";
+import { LingqituModelNote, LingqituSessionGate } from "@/components/LingqituAccount";
 import { CloudEngineSignIn } from "@/components/CloudEngineSignIn";
 import { CloudIntent } from "@/components/CloudIntent";
 import { cloudIntentDue, cloudIntentShown, useCloudIntent } from "@/lib/cloud-intent";
@@ -388,7 +388,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       ) : bot ? (
         <ChatView bot={bot} />
       ) : noEngines ? (
-        <NoEngines />
+        <LingqituModelNote />
       ) : (
         <main data-app-loading={loading.text} className="relative flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-app text-ink-secondary">
           <WindowDragStrip />
@@ -484,5 +484,5 @@ function Application() {
 export default function App() {
   const ended = useSessionEnded();
   if (ended) return <PairPage initialCode={null} reason={t("pair.sessionEnded")} />;
-  return <WorkspaceBackupRecovery><Application /></WorkspaceBackupRecovery>;
+  return <LingqituSessionGate><WorkspaceBackupRecovery><Application /></WorkspaceBackupRecovery></LingqituSessionGate>;
 }

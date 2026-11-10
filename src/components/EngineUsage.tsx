@@ -11,7 +11,6 @@ import type { Routine } from "@/lib/routines";
 import { api, useStore, type Message } from "@/state/store";
 import { failedTurnNotice } from "@/lib/failed-turn";
 import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
-import { openBotSettings } from "./bot-panel/panel-link";
 import { threadUpdatedLabel } from "./SidebarThreadRow";
 
 /** The stopped turn's "Continue at 3:40 PM when your limit resets": one click sets up a one-time automation in this
@@ -204,14 +203,13 @@ export function UsageMenuRows({ engine }: { engine: string | undefined }) {
 
 /** A phone's header has no model button: near or at the limit, the bars stand alone and open the bot's model. */
 export function UsageAlert({ engine }: { engine: string | undefined }) {
-  const { dispatch } = useStore();
   const limit = useEngineUsage(engine);
   if (!limit || usageTone(limit) === "fine") return null;
   const line = limitLine(limit, Date.now(), ", ");
   return (
-    <button type="button" data-usage-alert aria-label={line} title={line} onClick={() => openBotSettings(dispatch, "model")}
+    <span data-usage-alert aria-label={line} title={line}
       className="flex size-9 shrink-0 items-center justify-center rounded-full border border-hairline bg-card">
       <UsageGlyph limit={limit} />
-    </button>
+    </span>
   );
 }

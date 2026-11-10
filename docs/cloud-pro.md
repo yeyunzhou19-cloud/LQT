@@ -1,5 +1,11 @@
 # LINGQITU Cloud: the home machine
 
+> Historical. The hosts in this note are the retired cloud, not current 灵启途
+> product URLs. 灵启途 uses https://vgyryo.com, https://us.vgyryo.com, and
+> https://github.com/yeyunzhou19-cloud/LQT.
+
+
+
 LINGQITU Cloud (the Starter, Pro and Max plans) gives one person an always-on
 lingqitu server of their own (a plan may instead sleep when idle: see
 [Sleeping homes](#sleeping-homes-the-power-read-and-the-sleep-handshake)). The plans differ in machine size, disk and

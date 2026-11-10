@@ -8,8 +8,8 @@ import { z } from "zod";
 import { DEVS_REPORT_LIMITS, withoutContact, type DevsReportPayload } from "./devs-report.ts";
 
 export const BUG_REPORT_PATH = "/api/bug-reports";
-export const PRODUCTION_CLOUD_ORIGIN = "https://cloud.openmausbot.com";
-export const STAGING_CLOUD_ORIGIN = "https://lingqitu-cloud-staging.fly.dev";
+export const PRODUCTION_CLOUD_ORIGIN = "";
+export const STAGING_CLOUD_ORIGIN = "";
 const SEND_TIMEOUT_MS = 20_000;
 const ANSWER_MAX_BYTES = 16 * 1024;
 
@@ -32,6 +32,7 @@ export function bugReportEndpoint(env: NodeJS.ProcessEnv, cloudOrigin?: string |
     } catch { /* not an address: the default below */ }
   }
   const origin = cloudOrigin ?? (env.LINGQITU_CLOUD_STAGING === "1" ? STAGING_CLOUD_ORIGIN : PRODUCTION_CLOUD_ORIGIN);
+  if (!origin) return "";
   return `${origin.replace(/\/+$/, "")}${BUG_REPORT_PATH}`;
 }
 
@@ -75,6 +76,7 @@ async function post(endpoint: string, payload: DevsReportPayload, fetcher: typeo
 export const devsReportSender = (endpoint: string, fetcher: typeof fetch = fetch) => (payload: DevsReportPayload) => sendDevsReport(endpoint, payload, fetcher);
 
 export async function sendDevsReport(endpoint: string, payload: DevsReportPayload, fetcher: typeof fetch = fetch): Promise<SendOutcome> {
+  if (!endpoint) return { ok: false, retry: false, why: "refused", detail: "No report endpoint is configured." };
   let answer = await post(endpoint, payload, fetcher);
   // An address the endpoint will not take must not cost the person their report.
   if (answer?.status === 400 && /contact/i.test(sentence(answer.body.error)) && (payload.contactEmail || payload.contact)) {

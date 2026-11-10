@@ -20,7 +20,7 @@ lingqitu under **＋ → Connect to a server**.
 | A domain name, and ports 80 and 443 open | `npx lingqitu serve --domain lingqitu.example.com` | `https://lingqitu.example.com/pair#code=…` |
 | Tailscale on the server and your devices | `npx lingqitu serve --tailscale` | `https://<machine>.<tailnet>.ts.net/pair#code=…` |
 | Only this network (home or office) | `npx lingqitu serve --lan` | `http://192.168.1.20:8799/pair#code=…` |
-| Nothing at all | `npx lingqitu login`, then `npx lingqitu serve --tunnel` | `https://c-….openmausbot.com/pair#code=…` |
+| Nothing at all | `npx lingqitu serve --tailscale`, `--lan`, or your own `--domain` | a link on your tailnet, LAN, or domain |
 
 `--lan` can be added to any of the others. Plain `http://` is only for a
 private network: the desktop app accepts it on LAN addresses, Tailscale
@@ -228,22 +228,8 @@ too.
   networks and VPN tunnels are skipped. A machine with no private address
   says so and stays on loopback. Plain http travels in clear, so use it only
   on a network you trust.
-- **`--tunnel`**: `npx lingqitu login` reserves an address like
-  `https://c-….openmausbot.com` for this machine (an emailed code signs it
-  in). `serve --tunnel` connects it through a Cloudflare tunnel, the same one
-  the desktop app uses for its companion. The first run downloads
-  `cloudflared` (pinned version and digest) into the data dir. Only traffic
-  through the tunnel reaches the server, and it still has to pair: the tunnel
-  lands on a separate listener that the server treats as "through a proxy",
-  never as the owner. That listener gzips JSON replies of 1 KB or more when
-  the client accepts gzip; the loopback port never compresses.
-  `npx lingqitu logout` releases the address. The account credentials
-  live in `~/.lingqitu/tunnel-account.json` (mode 0600). Started from a
-  fleet or a container, where nobody can type an emailed code? Set
-  `LINGQITU_INSTALLATION_CREDENTIAL` to the installation credential the fleet
-  issued and skip `login`. The address and connector token are fetched at
-  every start, and nothing is written to disk. A rejected credential stops
-  the start with a clear message rather than serving locally.
+- **`--tunnel`**: 灵启途 does not reserve a third-party tunnel name. Reach the
+  server with `--domain`, `--public-url`, `--tailscale`, or `--lan`.
 
 Later: `npx lingqitu pair --label "Kitchen iPad"` for another device
 (`--phone` for one that may chat but not change settings), and
@@ -798,13 +784,13 @@ in `config.json` under `signIn.admins` and `signIn.members` and can be changed
 through the settings API without a restart; the environment variables win
 when set, which is how a container or a service unit is bootstrapped.
 
-The code itself comes from `accounts.openmausbot.com`, the lingqitu
-account service, so your server needs no email credentials. Your server asks
-it to send the code, checks the answer, and then issues its own session
-cookie: the browser only ever talks to your server, and who is welcome is
-decided only by your allow-list. Wrong codes count against a lockout of
-their own: ten in a minute from one address pause sign-in there for a minute. Sessions from a sign-in show the email in
-`lingqitu devices` and can be revoked the same way.
+灵启途 does not send those codes through a third-party account host. To send
+them through your own mail server, give the server an SMTP address below.
+Your server checks the answer and then issues its own session cookie: the
+browser only ever talks to your server, and who is welcome is decided only
+by your allow-list. Wrong codes count against a lockout of their own: ten in
+a minute from one address pause sign-in there for a minute. Sessions from a
+sign-in show the email in `lingqitu devices` and can be revoked the same way.
 
 To send the codes through your own mail server instead, so nobody signs in
 through the account service and no lingqitu account is made, give the server

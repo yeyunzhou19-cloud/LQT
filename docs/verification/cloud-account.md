@@ -7,10 +7,13 @@ Cloud authentication is optional; its failure never blocks free local use.
 
 ## Contract and boundaries
 
-The installed desktop uses only `https://cloud.openmausbot.com`. The renderer
-cannot supply an origin, callback URL, account credential, checkout URL or Pro
-flag. Explicitly injected HTTP loopback is available only to isolated fixtures.
-These endpoints belong to the remote Cloud service, not the local app server.
+The installed desktop has no Cloud origin. It does not call a third-party host,
+and it does not retarget those routes onto vgyryo.com. The renderer cannot
+supply an origin, callback URL, account credential, checkout URL or Pro flag.
+Explicitly injected HTTP loopback is available only to isolated fixtures. With
+no origin configured, the client stays idle and sends nothing.
+
+The routes below are the retired contract. This app does not call them.
 
 - `POST https://cloud.openmausbot.com/api/cloud/desktop/authorize` accepts
   `deviceName`, `platform` and optional `appVersion`. It returns `cloudContractVersion: 1`, a private

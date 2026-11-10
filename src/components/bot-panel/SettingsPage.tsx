@@ -25,7 +25,6 @@ import { useBotApps } from "../bot-settings/useBotApps";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { useThreadApproval } from "../thread-approval";
-import { BackupAis } from "./BackupAis";
 import { HeavyBotRow } from "./HeavyBotRow";
 import { SoulChanges } from "./SoulChanges";
 import type { SimplePageId } from "./page-registry";
@@ -190,8 +189,6 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
           )}
         </ColRow>
       </Card>
-
-      <BackupAis bot={bot} onChange={(fallback) => patch({ fallback })} />
 
       <Card anchor="call">
         <ColRow data-panel-row="call-mode">

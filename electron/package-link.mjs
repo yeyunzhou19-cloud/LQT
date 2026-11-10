@@ -27,6 +27,17 @@ export function packageUrlFromDeepLink(rawValue) {
   return packageUrl.toString();
 }
 
+/** In-app return after a browser checkout. Alipay itself must return to an http(s) URL. */
+export function paySuccessFromDeepLink(rawValue) {
+  let link;
+  try {
+    link = new URL(String(rawValue));
+  } catch {
+    return false;
+  }
+  return link.protocol === "lingqitu:" && link.hostname === "pay" && link.pathname === "/success";
+}
+
 export function packageUrlFromCommandLine(argv) {
   for (const value of argv) {
     const parsed = packageUrlFromDeepLink(value);

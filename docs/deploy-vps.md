@@ -70,23 +70,15 @@ root, sign in again as `lingqitu`; those accounts have different homes and crede
 
 ## Path A: a public address with one command
 
-No domain, no proxy, no open port. The server gets an address like `https://c-7f3a9c.openmausbot.com` through a Cloudflare tunnel; only traffic through the tunnel reaches it, and that traffic still has to pair.
+Use your own domain, Tailscale, or the LAN. 灵启途 does not assign a third-party tunnel name.
 
 ```sh
-npx lingqitu setup          # once: choose AI access, connect, and choose a model
-npx lingqitu login          # once: an emailed code signs this machine in and reserves its address
-npx lingqitu serve --tunnel # runs the server there and prints the pairing link with a QR code
+npx lingqitu setup
+npx lingqitu serve --domain lingqitu.example.com
 ```
 
-`setup` connects an AI provider; it is separate from the lingqitu account.
-Use Codex's device-code option over SSH, or enter a hidden API key for a
-chat-only connection. More engines can be added later. See [CLI setup](cli-onboarding.md).
-
-`login` asks for your email, sends an 8-digit code, and prints the address it reserved for this machine. `serve --tunnel` downloads `cloudflared` on the first run (a pinned version with a verified digest, into `~/.lingqitu`), starts the server, connects the tunnel, and after a few seconds prints `tunnel: live at https://…`. Leave it running; see "Keep it running" for a service.
-
-The account credentials live in `~/.lingqitu/tunnel-account.json`, readable only by your user. `npx lingqitu logout` releases the address.
-
-Skip to "Install and sign the engines in".
+Or, with Tailscale on the server and your devices, `npx lingqitu serve --tailscale`.
+Chat uses the hosted model at https://us.vgyryo.com. Quota stays on https://vgyryo.com.
 
 ## Path B: your own domain, with Docker
 
@@ -191,7 +183,7 @@ npx lingqitu pair --label "Kitchen iPad"
 
 ```
 Pairing code   RR8Y-BLR6-H939   works once, until 10:59 · everything
-Link           https://c-7f3a9c.openmausbot.com/pair#code=RR8Y-BLR6-H939
+Link           https://lingqitu.example.com/pair#code=RR8Y-BLR6-H939
 
   Desktop app   ＋ → Connect to a server, paste the link
   Phone         scan with your camera or the lingqitu app

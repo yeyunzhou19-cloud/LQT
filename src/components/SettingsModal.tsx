@@ -5,7 +5,7 @@ import { skillsLibraryEnabled } from "@/lib/feature-flags";
 import { type LocaleKey } from "@/locales";
 import { t } from "@/lib/i18n";
 import { AdminOnly } from "./AdminOnly";
-import { KeysPage } from "./keys/KeysPage";
+import { LingqituAccountPanel } from "./LingqituAccount";
 import { KEY_CATALOG, keyMatches, keySection, type KeyEntry } from "./keys/key-catalog";
 import { openKeySettings, useKeyFocus } from "./keys/key-focus";
 import { AnalyticsRow } from "./AnalyticsRow";
@@ -17,7 +17,6 @@ import { AttachmentStorageSettings } from "./AttachmentStorageSettings";
 import { DiagnosticsRow } from "./DiagnosticsRow";
 import { DecisionModelSettings } from "./DecisionModelSettings";
 import { ImageGenerationSettings } from "./ImageGenerationSettings";
-import { EnginesSettings } from "./EnginesSettings";
 import { LocalComputerSection } from "./LocalComputerSection";
 import { PhoneDevicesSection } from "./PhoneDevicesSection";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
@@ -140,9 +139,11 @@ export const SIMPLE_FOLDED: Partial<Record<AppSettingsSection, SimpleDisclosureI
   desktopWorkspaces: "computer-elsewhere",
 };
 
+const PROVIDER_SETUP: ReadonlySet<AppSettingsSection> = new Set(["engines", "connections"]);
+
 export function simpleSettingsPages(available: ReadonlySet<AppSettingsSection>, open: AppSettingsSection): SimpleSettingsPage[] {
   const pages = SIMPLE_PAGES
-    .map((page) => ({ ...page, sections: page.sections.filter((id) => available.has(id)) }))
+    .map((page) => ({ ...page, sections: page.sections.filter((id) => available.has(id) && !PROVIDER_SETUP.has(id)) }))
     .filter((page) => page.sections.length > 0);
   const hidden = SIMPLE_HIDDEN_SECTIONS.includes(open) && available.has(open) ? SECTIONS.find((entry) => entry.id === open) : undefined;
   if (hidden) pages.push({ id: hidden.id, labelKey: hidden.labelKey, icon: hidden.icon, sections: [hidden.id] });
@@ -211,7 +212,9 @@ export function SettingsModal() {
     .filter((entry) => entry.id !== "people" || (!window.ogb && state.config?.cloudHome !== true))
     .filter((entry) => entry.id !== "activity" || (!window.ogb && ownerOrAdmin === true))
     .filter((entry) => entry.id !== "botAccess" || (Boolean(state.config?.team) && ownerOrAdmin === true));
-  const availableSections = baseSections.filter((entry) => entry.id !== "skills" || skillsLibraryEnabled(state.config));
+  const availableSections = baseSections
+    .filter((entry) => entry.id !== "engines" && entry.id !== "connections")
+    .filter((entry) => entry.id !== "skills" || skillsLibraryEnabled(state.config));
   const visibleSections = availableSections.filter((entry) => sectionMatches(entry, q));
 
   const simpleAvailable = new Set<AppSettingsSection>([...availableSections.map((entry) => entry.id), ...(remoteActive ? [] : ["updates" as const])]);
@@ -348,6 +351,7 @@ export function SettingsModal() {
       case "general":
         return (
           <>
+            <LingqituAccountPanel />
             <AdvancedModeRow />
             <DefaultBotSidebarRow />
             <TalkShortcutRow />
@@ -414,10 +418,10 @@ export function SettingsModal() {
       case "experimental":
         return <ExperimentalFeaturesRow />;
       case "connections":
-        return <AdminOnly><KeysPage /></AdminOnly>;
+        return <LingqituAccountPanel />;
       case "decisionModel": return <AdminOnly><DecisionModelSettings /></AdminOnly>;
       case "imageGeneration": return <AdminOnly><ImageGenerationSettings /></AdminOnly>;
-      case "engines": return <AdminOnly><EnginesSettings /></AdminOnly>;
+      case "engines": return <LingqituAccountPanel />;
       case "backups": return <AdminOnly><WorkspaceBackupSettings /><CompanyBackupSettings /></AdminOnly>;
       case "import": return <AdminOnly><ImportSettings /></AdminOnly>;
       case "companion":
@@ -607,7 +611,7 @@ export function SettingsModal() {
               )}
             >
               <LicenseExpiryBanner config={state.config} />
-              {currentPage ? renderSimplePage(currentPage) : null}
+              {currentPage ? renderSimplePage(currentPage) : PROVIDER_SETUP.has(section) ? <section data-settings-block={section}><LingqituAccountPanel /></section> : null}
             </div>
           </div>
         </div>

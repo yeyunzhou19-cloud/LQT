@@ -15,7 +15,6 @@ import { SkillsSection } from "./bot-settings/SkillsSection";
 import { MemorySection } from "./bot-settings/MemorySection";
 import { RoutinesSection } from "./bot-settings/RoutinesSection";
 import { AccessSection } from "./bot-settings/AccessSection";
-import { ModelSection } from "./bot-settings/ModelSection";
 import { PermissionsSection } from "./bot-settings/PermissionsSection";
 import { VoiceSection } from "./bot-settings/VoiceSection";
 import { HistorySection } from "./bot-settings/HistorySection";
@@ -60,6 +59,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const ownerOrAdmin = useOwnerOrAdmin();
   const teamName = useTeamName();
   const sections = BOT_SECTIONS
+    .filter((entry) => entry.id !== "model")
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName));
   const visibleSections = sections.filter((entry) => sectionMatches(entry, q));
@@ -143,7 +143,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
       case "access":
         return <AccessSection bot={bot} derived={derived} />;
       case "model":
-        return <ModelSection bot={bot} />;
+        return null;
       case "permissions":
         return <PermissionsSection bot={bot} derived={derived} />;
       case "voice":
