@@ -1,27 +1,40 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { LogOut } from "lucide-react";
 import {
   fetchLingqituBoard,
   fetchLingqituMe,
   fetchLingqituOrder,
+  LINGQITU_SITE_ORIGIN,
   lingqituUserId,
   packageTurns,
-  reviewLingqituTask,
   startLingqituCheckout,
-  type LingqituBoardTask,
   type LingqituChatTurn,
   type LingqituPackage,
   type LingqituQuota,
 } from "../../shared/lingqitu-service";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { completeLingqituChat, handLingqituSessionToServer, handOffLingqituCloud, lingqituPayOrigin, readLingqituClientId, readLingqituOrder, readLingqituSession, readLingqituUserId, rememberLingqituOrder, rememberLingqituSession, rememberLingqituUserId } from "@/lib/lingqitu-chat";
+import {
+  completeLingqituChat,
+  handLingqituSessionToServer,
+  lingqituPayOrigin,
+  readLingqituClientId,
+  readLingqituEmail,
+  readLingqituOrder,
+  readLingqituSession,
+  readLingqituUserId,
+  rememberLingqituEmail,
+  rememberLingqituOrder,
+  rememberLingqituSession,
+  rememberLingqituUserId,
+  signOutOfLingqitu,
+} from "@/lib/lingqitu-chat";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
+export const LINGQITU_TERMS_URL = `${LINGQITU_SITE_ORIGIN}/terms/`;
+export const LINGQITU_PRIVACY_URL = `${LINGQITU_SITE_ORIGIN}/privacy/`;
 
-function remember(token: string): void {
-  rememberLingqituSession(token);
-}
-
-async function post(path: string, body: Record<string, string>): Promise<{ ok?: boolean; token?: string; message?: string; user?: { id?: string } }> {
+async function post(path: string, body: Record<string, string | boolean>): Promise<{ ok?: boolean; token?: string; message?: string; user?: { id?: string } }> {
   const response = await fetch(`${lingqituPayOrigin()}${path}`, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
@@ -34,20 +47,21 @@ export function LingqituSessionGate({ children }: { children: ReactNode }) {
   const [token, setToken] = useState(readLingqituSession);
   useEffect(() => handLingqituSessionToServer(), []);
   if (token) return children;
-  return <LingqituGate onSession={(next) => { remember(next); setToken(next); }} />;
+  return <LingqituGate onSession={(next) => { rememberLingqituSession(next); setToken(next); }} />;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="mt-3 block text-[13px] text-ink-secondary">
+    <label className="mt-4 block text-[13px] font-medium text-ink">
       {label}
       {children}
     </label>
   );
 }
 
-const boxClass = "rounded-xl border border-hairline bg-inset px-3 py-2 text-[14px] text-ink";
-const inputClass = `mt-1 w-full ${boxClass}`;
+const boxClass = "rounded-xl border border-hairline bg-inset px-3 py-2.5 text-[15px] text-ink outline-none focus:border-focus";
+const inputClass = `mt-1.5 w-full ${boxClass}`;
+const linkClass = "text-accent-text underline-offset-2 hover:underline";
 
 /** https://vgyryo.com/app/ signs in with email and password only. Phone + code is the local sidecar, not a production contract. */
 const PHONE_ON_SIDECAR = import.meta.env.DEV;
@@ -69,15 +83,40 @@ function useCountdown(): [number, () => void] {
   return [left, () => setLeft(RESEND_SECONDS)];
 }
 
+function StageTabs({ stage, onPick }: { stage: EmailStage; onPick: (next: EmailStage) => void }) {
+  return (
+    <div role="tablist" aria-label={t("lingqitu.gate.tabs")} className="mt-6 grid grid-cols-2 gap-1 rounded-full bg-inset p-1">
+      {(["login", "register"] as const).map((id) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={stage === id}
+          onClick={() => onPick(id)}
+          className={cn(
+            "rounded-full py-1.5 text-[14px] transition-colors",
+            stage === id ? "bg-accent font-medium text-accent-ink" : "text-ink-secondary hover:text-ink",
+          )}
+        >
+          {t(id === "login" ? "lingqitu.gate.login" : "lingqitu.gate.register")}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function LingqituGate({ onSession }: { onSession: (token: string) => void }) {
+  const remembered = readLingqituEmail();
   const [mode, setMode] = useState<"email" | "phone">("email");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(remembered);
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
-  const [stage, setStage] = useState<EmailStage>("register");
+  const [agreed, setAgreed] = useState(false);
+  const [stage, setStage] = useState<EmailStage>(remembered ? "login" : "register");
   const [note, setNote] = useState("");
   const [sent, setSent] = useState("");
+  const [busy, setBusy] = useState(false);
   const [resendIn, startCountdown] = useCountdown();
 
   const goTo = (next: EmailStage) => {
@@ -103,50 +142,72 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setNote("");
+    if (mode === "email" && stage === "register" && !agreed) {
+      setNote(t("lingqitu.gate.agreeFirst"));
+      return;
+    }
+    setBusy(true);
+    const body: Record<string, string | boolean> = stage === "login" ? { email, password } : stage === "register" ? { email, password, code, agreed: true } : { email, password, code };
     const result = mode === "phone"
       ? await post("/api/auth/code", { phone, code }).catch(() => null)
-      : await post(SUBMIT_PATH[stage], stage === "login" ? { email, password } : { email, password, code }).catch(() => null);
+      : await post(SUBMIT_PATH[stage], body).catch(() => null);
+    setBusy(false);
     if (result?.ok && result.token && TOKEN.test(result.token)) {
       const accountId = lingqituUserId(result);
       if (accountId) rememberLingqituUserId(accountId);
+      if (mode === "email") rememberLingqituEmail(email);
       onSession(result.token);
       return;
     }
-    setNote(result?.message || t("lingqitu.gate.network"));
+    setNote(mode === "email" && stage === "login" && result?.ok === false ? t("lingqitu.gate.wrongLogin") : result?.message || t("lingqitu.gate.network"));
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-app px-4 text-ink">
-      <form onSubmit={(event) => void submit(event)} className="w-full max-w-[420px] rounded-3xl border border-hairline bg-card p-6 shadow-sm">
+    <main className="flex min-h-screen items-center justify-center bg-app px-4 py-10 text-ink">
+      <form onSubmit={(event) => void submit(event)} className="w-full max-w-[400px] rounded-3xl border border-hairline/60 bg-card p-7">
         <img src="/app-icon-512.png" alt="" width={64} height={64} className="mx-auto size-16 rounded-full" />
-        <h1 className="mt-3 text-center text-[28px] font-semibold">{t("lingqitu.gate.title")}</h1>
-        <p className="mt-2 text-center text-[14px] leading-relaxed text-ink-secondary">{t("lingqitu.gate.lead")}</p>
-        <p className="mt-2 text-center text-[13px] text-ink-secondary">{t("lingqitu.gate.paymentsClosed")}</p>
+        <h1 className="mt-3 text-center text-[24px] font-semibold">{t("lingqitu.gate.title")}</h1>
+        <p className="mt-1.5 text-center text-[14px] leading-relaxed text-ink-secondary">{t("lingqitu.gate.lead")}</p>
         {PHONE_ON_SIDECAR && (
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4 flex justify-center gap-2">
             <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("email")}>{t("lingqitu.gate.emailMode")}</button>
             <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("phone")}>{t("lingqitu.gate.phoneMode")}</button>
           </div>
         )}
         {mode === "email" ? (
           <>
+            {stage === "reset"
+              ? <h2 className="mt-6 text-[16px] font-semibold">{t("lingqitu.gate.resetTitle")}</h2>
+              : <StageTabs stage={stage} onPick={goTo} />}
             <Field label={t("lingqitu.gate.email")}>
               <input className={inputClass} type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
             </Field>
             {stage !== "login" && (
               <Field label={t("lingqitu.gate.emailCode")}>
-                <span className="mt-1 flex gap-2">
-                  <input className={`${boxClass} min-w-0 flex-1`} inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" required value={code} onChange={(event) => setCode(event.target.value)} />
-                  <button type="button" disabled={resendIn > 0 || !email.includes("@")} className="shrink-0 rounded-xl border border-hairline px-3 text-[13px] text-ink disabled:opacity-50" onClick={() => void sendCode()}>
+                <span className="mt-1.5 flex gap-2">
+                  <input className={`${boxClass} min-w-0 flex-1`} inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value)} />
+                  <button type="button" disabled={resendIn > 0 || !email.includes("@")} className="ui-button ui-button-md shrink-0 rounded-xl px-3 disabled:opacity-50" onClick={() => void sendCode()}>
                     {resendIn > 0 ? t("lingqitu.gate.resendIn", { seconds: String(resendIn) }) : t("lingqitu.gate.sendCode")}
                   </button>
                 </span>
               </Field>
             )}
-            <Field label={stage === "reset" ? t("lingqitu.gate.newPassword") : t("lingqitu.gate.password")}>
+            <Field label={stage === "login" ? t("lingqitu.gate.password") : t("lingqitu.gate.newPassword")}>
               <input className={inputClass} type="password" autoComplete={stage === "login" ? "current-password" : "new-password"} minLength={stage === "login" ? undefined : 8} required value={password} onChange={(event) => setPassword(event.target.value)} />
             </Field>
             {sent && <p role="status" className="mt-2 text-[13px] text-ink-secondary">{sent}</p>}
+            {stage === "register" && (
+              <label className="mt-4 flex items-start gap-2.5 text-[13px] leading-relaxed text-ink-secondary">
+                <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
+                <span>
+                  {t("lingqitu.gate.agreeBefore")}
+                  <a className={linkClass} href={LINGQITU_TERMS_URL} target="_blank" rel="noreferrer">{t("lingqitu.gate.terms")}</a>
+                  {t("lingqitu.gate.agreeAnd")}
+                  <a className={linkClass} href={LINGQITU_PRIVACY_URL} target="_blank" rel="noreferrer">{t("lingqitu.gate.privacy")}</a>
+                  {t("lingqitu.gate.agreeAfter")}
+                </span>
+              </label>
+            )}
           </>
         ) : (
           <>
@@ -158,36 +219,62 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
             </Field>
           </>
         )}
-        <button type="submit" className="mt-4 w-full rounded-full bg-ink px-4 py-2 text-[14px] font-medium text-app">
+        <button type="submit" disabled={busy} className="ui-button ui-button-lg ui-button-primary mt-5 w-full rounded-full text-[15px] disabled:opacity-60">
           {mode === "phone" ? t("lingqitu.gate.phoneLogin") : t(SUBMIT_LABEL[stage])}
         </button>
+        {note && <p role="alert" className="mt-3 text-center text-[13px] text-danger">{note}</p>}
         {mode === "email" && (
-          <div className="mt-3 flex justify-center gap-4 text-[13px] text-ink-secondary">
-            {stage === "register" && <button type="button" onClick={() => goTo("login")}>{t("lingqitu.gate.haveAccount")}</button>}
-            {stage === "login" && <button type="button" onClick={() => goTo("register")}>{t("lingqitu.gate.needAccount")}</button>}
-            {stage === "login" && <button type="button" onClick={() => goTo("reset")}>{t("lingqitu.gate.forgot")}</button>}
-            {stage === "reset" && <button type="button" onClick={() => goTo("login")}>{t("lingqitu.gate.backToLogin")}</button>}
+          <div className="mt-4 flex justify-center text-[13px]">
+            {stage === "login" && <button type="button" className={linkClass} onClick={() => goTo("reset")}>{t("lingqitu.gate.forgot")}</button>}
+            {stage === "reset" && <button type="button" className={linkClass} onClick={() => goTo("login")}>{t("lingqitu.gate.backToLogin")}</button>}
+            {stage === "register" && <span className="text-ink-tertiary">{t("lingqitu.gate.free")}</span>}
           </div>
         )}
-        {note && <p role="status" className="mt-3 text-[13px] text-danger">{note}</p>}
       </form>
     </main>
   );
 }
 
 function quotaLine(quota: LingqituQuota): string {
-  if (quota.total === 0 && typeof quota.turns === "number") return t("lingqitu.account.gift", { count: String(quota.turns) });
-  if (typeof quota.total === "number" && quota.total > 0) return t("lingqitu.account.purchased", { total: String(quota.total), count: String(quota.turns ?? 0) });
-  if (typeof quota.turns === "number") return t("lingqitu.account.turns", { count: String(quota.turns) });
+  if (typeof quota.total === "number" && quota.total > 0) return t("lingqitu.account.purchased", { total: String(quota.total) });
+  if (quota.turns === 0) return t("lingqitu.account.gift");
   return "";
+}
+
+const PAY_WATCH_MS = 10 * 60 * 1000;
+const PAY_WATCH_EVERY_MS = 5000;
+
+/** Asks Shenzhen about one order until it is paid, while the window is in front; stops by itself after ten minutes. */
+function usePaymentWatch(onPaid: () => void): (orderId: string) => void {
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
+  return useCallback((orderId: string) => {
+    if (timer.current) clearInterval(timer.current);
+    const until = Date.now() + PAY_WATCH_MS;
+    timer.current = setInterval(() => {
+      const session = readLingqituSession();
+      if (Date.now() > until || !session) {
+        if (timer.current) clearInterval(timer.current);
+        return;
+      }
+      if (document.hidden) return;
+      void fetchLingqituOrder(lingqituPayOrigin(), orderId, session).then((view) => {
+        if (!view.ok || view.order.status !== "paid") return;
+        if (timer.current) clearInterval(timer.current);
+        onPaid();
+      }).catch(() => undefined);
+    }, PAY_WATCH_EVERY_MS);
+  }, [onPaid]);
 }
 
 export function LingqituAccountPanel() {
   const [packages, setPackages] = useState<LingqituPackage[]>([]);
   const [quota, setQuota] = useState<LingqituQuota>({});
-  const [tasks, setTasks] = useState<LingqituBoardTask[]>([]);
   const [note, setNote] = useState("");
+  const [paid, setPaid] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const token = readLingqituSession();
+  const email = readLingqituEmail();
   const load = useCallback(() => {
     void fetch(`${lingqituPayOrigin()}/api/packages`, { headers: { accept: "application/json" } })
       .then((response) => response.json())
@@ -195,29 +282,29 @@ export function LingqituAccountPanel() {
       .catch(() => setPackages([]));
     if (!token) return;
     void fetchLingqituBoard(lingqituPayOrigin(), token)
-      .then((board) => {
-        setTasks(board?.tasks ?? []);
-        setQuota(board?.quota ?? {});
-      })
-      .catch(() => { setTasks([]); setQuota({}); });
+      .then((board) => setQuota(board?.quota ?? {}))
+      .catch(() => setQuota({}));
   }, [token]);
+  const arrived = useCallback(() => {
+    setPaid(true);
+    setNote("");
+    load();
+  }, [load]);
+  const watchPayment = usePaymentWatch(arrived);
   const refreshOrder = useCallback((orderId: string) => {
     const session = readLingqituSession();
     if (!orderId || !session) return;
     void fetchLingqituOrder(lingqituPayOrigin(), orderId, session).then((view) => {
-      const status = view.ok ? view.order.status : "";
-      const key = status === "paid" ? "lingqitu.pay.paid" : status === "pending" ? "lingqitu.pay.pending" : "lingqitu.pay.unconfirmed";
-      setNote(t(key));
+      if (view.ok && view.order.status === "paid") arrived();
+      else setNote(t(view.ok && view.order.status === "pending" ? "lingqitu.pay.pending" : "lingqitu.pay.unconfirmed"));
     });
-  }, []);
+  }, [arrived]);
   useEffect(() => {
     load();
-    return window.ogb?.onPaySuccess?.((orderId) => {
-      refreshOrder(orderId || readLingqituOrder());
-      load();
-    });
+    return window.ogb?.onPaySuccess?.((orderId) => refreshOrder(orderId || readLingqituOrder()));
   }, [load, refreshOrder]);
   const buy = async (packageId: string) => {
+    setPaid(false);
     setNote(t("lingqitu.pay.opening"));
     const origin = lingqituPayOrigin();
     const session = readLingqituSession();
@@ -243,60 +330,64 @@ export function LingqituAccountPanel() {
     setNote(t("lingqitu.pay.pending"));
     if (window.ogb?.openExternal) await window.ogb.openExternal(result.payUrl);
     else window.open(result.payUrl, "_blank", "noopener,noreferrer");
+    watchPayment(result.orderId);
   };
+  const signOut = async () => {
+    setLeaving(true);
+    await signOutOfLingqitu();
+    window.location.reload();
+  };
+  const turns = typeof quota.turns === "number" ? quota.turns : null;
   const line = quotaLine(quota);
-  const lanes = [
-    ["running", t("lingqitu.board.running")],
-    ["review", t("lingqitu.board.review")],
-    ["done", t("lingqitu.board.done")],
-  ] as const;
   return (
-    <section className="space-y-3">
-      <h2 className="text-[16px] font-semibold text-ink">{t("lingqitu.account.title")}</h2>
-      <p className="text-[13px] leading-relaxed text-ink-secondary">{t("lingqitu.account.model")}</p>
-      {line && <p className="text-[13px] text-ink-secondary">{line}</p>}
-      <ul className="space-y-2">
-        {packages.map((item) => {
-          const turns = packageTurns(item.amount);
-          return (
-            <li key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-hairline px-3 py-2 text-[14px] text-ink">
-              <span>{item.title} · {item.currency} {item.amount}{turns !== null ? ` · ${t("lingqitu.account.packageTurns", { count: String(turns) })}` : ""}</span>
-              <button
-                type="button"
-                className="rounded-full bg-ink px-3 py-1 text-[13px] text-app"
-                onClick={() => { void buy(item.id); }}
-              >
-                {t("lingqitu.pay.buy")}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {note && <p role="status" className="text-[13px] text-ink-secondary">{note}</p>}
-      {token && (
-        <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">{t("lingqitu.board.title")}</h3>
-          {lanes.map(([status, label]) => {
-            const rows = tasks.filter((task) => task.status === status);
-            return (
-              <div key={status}>
-                <p className="text-[12px] text-ink-secondary">{label}</p>
-                {rows.length === 0 ? <p className="text-[13px] text-ink-secondary">{t("lingqitu.board.empty")}</p> : rows.map((task) => (
-                  <div key={task.id} className="mt-1 rounded-xl bg-inset px-3 py-2 text-[14px]">
-                    <p>{task.title || task.body}</p>
-                    {status === "review" && (
-                      <div className="mt-2 flex gap-2">
-                        <button type="button" className="text-[13px]" onClick={() => { void reviewLingqituTask(lingqituPayOrigin(), token, task.id, "approve").then(load); }}>{t("lingqitu.board.approve")}</button>
-                        <button type="button" className="text-[13px]" onClick={() => { void reviewLingqituTask(lingqituPayOrigin(), token, task.id, "deny").then(load); }}>{t("lingqitu.board.deny")}</button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            );
-          })}
+    <section data-lingqitu-account className="space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-[16px] font-semibold text-ink">{t("lingqitu.account.title")}</h2>
+          {email && <p className="mt-0.5 truncate text-[13px] text-ink-secondary">{email}</p>}
+        </div>
+        {token && (
+          <button type="button" disabled={leaving} className="ui-button ui-button-md shrink-0 rounded-full" onClick={() => void signOut()}>
+            <LogOut size={14} aria-hidden="true" /> {t("lingqitu.account.signOut")}
+          </button>
+        )}
+      </div>
+      <div className="rounded-2xl border border-hairline/60 bg-card p-4">
+        <p className="text-[13px] text-ink-secondary">{t("lingqitu.account.left")}</p>
+        <p className="mt-1 text-[32px] font-semibold leading-none text-ink" data-lingqitu-turns>
+          {turns ?? "–"}
+          <span className="ml-1.5 text-[14px] font-normal text-ink-secondary">{t("lingqitu.account.unit")}</span>
+        </p>
+        {line && <p className="mt-2 text-[13px] text-ink-secondary">{line}</p>}
+        {paid && <p role="status" className="mt-3 rounded-xl bg-success/10 px-3 py-2 text-[13px] text-success">{t("lingqitu.pay.paid")}</p>}
+        {turns === 0 && !paid && <p className="mt-3 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t("lingqitu.account.empty")}</p>}
+      </div>
+      {packages.length > 0 && (
+        <div>
+          <h3 className="text-[14px] font-medium text-ink">{t("lingqitu.account.packages")}</h3>
+          <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {packages.map((item) => {
+              const count = packageTurns(item.amount);
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    data-lingqitu-package={item.id}
+                    className="flex w-full flex-col items-start rounded-2xl border border-hairline/60 bg-card px-3.5 py-3 text-left transition-colors hover:border-accent-border hover:bg-accent/5"
+                    onClick={() => { void buy(item.id); }}
+                  >
+                    <span className="text-[18px] font-semibold text-ink">{Number(item.amount) || item.amount}<span className="ml-0.5 text-[13px] font-normal">{t("lingqitu.account.yuan")}</span></span>
+                    {count !== null && <span className="mt-0.5 text-[12px] text-ink-secondary">{t("lingqitu.account.packageTurns", { count: String(count) })}</span>}
+                    <span className="mt-2 text-[13px] font-medium text-accent-text">{t("lingqitu.pay.buy")}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
+      {note && <p role="status" className="text-[13px] text-ink-secondary">{note}</p>}
+      <p className="text-[12px] leading-relaxed text-ink-tertiary">{t("lingqitu.account.model")}</p>
     </section>
   );
 }
@@ -304,7 +395,6 @@ export function LingqituAccountPanel() {
 export function LingqituModelNote() {
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<LingqituChatTurn[]>([]);
-  const [pending, setPending] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -318,24 +408,9 @@ export function LingqituModelNote() {
     setDraft("");
     const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
     setTurns(messages);
-    setPending("");
     const spoken = await completeLingqituChat(messages);
     if (spoken.ok) setTurns((current) => [...current, { role: "assistant", content: spoken.text }]);
     else setNote(spoken.message || t("lingqitu.gate.network"));
-    setBusy(false);
-  };
-
-  const handOff = async () => {
-    const text = draft.trim();
-    if (!text || !readLingqituSession() || busy) return;
-    setBusy(true);
-    setNote("");
-    setDraft("");
-    const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
-    setTurns(messages);
-    const handed = await handOffLingqituCloud(messages);
-    if (handed.ok) setTurns((current) => [...current, { role: "assistant", content: t("lingqitu.model.cloudSent") }]);
-    else setNote(handed.message || t("lingqitu.gate.network"));
     setBusy(false);
   };
 
@@ -351,7 +426,6 @@ export function LingqituModelNote() {
             {turn.content}
           </p>
         ))}
-        {pending && <p className="text-[14px] text-ink-secondary">{pending}</p>}
         {note && <p role="status" className="text-[13px] text-danger">{note}</p>}
       </div>
       <form onSubmit={(event) => void send(event)} className="flex gap-2 border-t border-hairline px-6 py-4">
@@ -361,11 +435,8 @@ export function LingqituModelNote() {
           placeholder={t("lingqitu.model.placeholder")}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <button type="submit" disabled={busy || !draft.trim()} className="rounded-full bg-ink px-4 py-2 text-[14px] font-medium text-app disabled:opacity-50">
+        <button type="submit" disabled={busy || !draft.trim()} className="ui-button ui-button-primary rounded-full px-4 py-2 text-[14px] font-medium disabled:opacity-50">
           {t("lingqitu.model.send")}
-        </button>
-        <button type="button" disabled={busy || !draft.trim()} className="rounded-full border border-hairline px-4 py-2 text-[14px] disabled:opacity-50" onClick={() => void handOff()}>
-          {t("lingqitu.model.cloud")}
         </button>
       </form>
     </main>
