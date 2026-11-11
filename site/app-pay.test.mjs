@@ -61,6 +61,7 @@ test("every site page links help, feedback and the ICP filing, and nothing upstr
     assert.equal(/成熟|宿主|BZ-2025/.test(page), false, name);
   }
   for (const anchor of ["install", "account", "pricing", "approvals", "passkeys", "web", "faq"]) assert.match(help, new RegExp(`id="${anchor}"`));
+  assert.match(home, /<section[^>]* id="client"/, "the app's download links land on /#client");
   assert.match(feedbackPage, /payOrigin \+ "\/api\/feedback"/);
 });
 
