@@ -11,7 +11,7 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 # The native modules the bundle cannot hold (DuckDB, resvg, 1Password), staged for the runtime stage.
 RUN node scripts/prepare-duckdb.mjs
-RUN pnpm build:server && pnpm exec vite build
+RUN export NODE_OPTIONS=--max-old-space-size=6144 && pnpm build:server && pnpm exec vite build
 
 FROM node:24.15.0-bookworm-slim
 RUN test "$(uname -m)" = x86_64 \
