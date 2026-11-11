@@ -1,14 +1,12 @@
 ---
 name: windows-release
-description: Build and verify the Windows desktop build (NSIS installer + latest.yml) for the canonical lingqitu release and its legacy updater mirror. Use when cutting a release, shipping a new version to Windows users, or when a Windows user reports they are stuck on an old version. Windows only — does not cover the macOS dmg/notarization flow.
+description: Build and verify the Windows desktop build (NSIS installer + latest.yml) for the canonical lingqitu release. Use when cutting a release, shipping a new version to Windows users, or when a Windows user reports they are stuck on an old version. Windows only — does not cover the macOS dmg/notarization flow.
 ---
 
 # Windows release
 
 Ships `lingqitu-<version>-setup.exe` and its update feed to
 [yeyunzhou19-cloud/LQT](https://github.com/yeyunzhou19-cloud/LQT/releases).
-The unified release workflow mirrors the same bytes to the legacy releases
-repository for apps installed before the updater migration.
 
 **Scope: Windows only.** The macOS build is a separate flow (dmg + notarytool +
 staple) that must run on a Mac. This skill never touches mac artifacts — but see
@@ -90,10 +88,7 @@ gh release upload v<version> --repo yeyunzhou19-cloud/LQT `
 ```
 
 Prefer the repository's **Release** workflow, which builds all platforms from
-one pinned commit and mirrors the complete, byte-identical asset set safely.
-If this emergency manual path is used, the same four files must also be attached
-to the matching draft in `milind-soni/openmausbot-releases`; never replace the
-bytes of an already-published asset.
+one pinned commit. Never replace the bytes of an already-published asset.
 
 Both names are required, for different consumers:
 
