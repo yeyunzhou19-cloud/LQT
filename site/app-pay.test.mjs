@@ -33,16 +33,23 @@ function payFetch(input, init) {
   }));
 }
 
-test("the homepage keeps the published Windows packages and paid-beta copy", () => {
-  assert.match(home, /lingqitu-0\.1\.0-setup\.exe/);
-  assert.match(home, /75974824 字节。SHA256 a20af3322c5cc40d29ea0bb524aa5b7da84c155fcf45e8168b072b04177bfdc5/);
-  assert.match(home, /lingqitu-0\.1\.0-portable\.exe/);
-  assert.match(home, /75693909 字节。SHA256 17a20cab8c15e6e9993ae8ba5e52c1b5ca8cff331b1bbc416e53751ce49bba50/);
+test("the homepage publishes one Windows x64 installer", () => {
+  assert.match(home, /href="\/packages\/lingqitu-0\.1\.151-setup\.exe"/);
+  assert.match(home, /安装包 lingqitu-0\.1\.151-setup\.exe/);
+  assert.match(home, /268536186 字节。SHA256 36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436/);
+  assert.equal(home.includes("portable"), false);
+  assert.equal(home.includes("lingqitu-0.1.0"), false);
+  assert.equal(home.includes("92a27ecb"), false);
+  assert.match(home, /cad2b8c5ffae2c60075b14fd1c0f6281b8d74068/);
+  assert.match(home, /只认这一份 Windows x64 安装包。源码 <code>cad2b8c5ffae2c60075b14fd1c0f6281b8d74068<\/code>。由宿主 BZ-20250825URGL 从这一份 main 打出。/);
+  assert.match(home, /未做 Authenticode 签名。Windows 可能提示未知发布者。打开前请核对上面的 SHA256。/);
+  assert.equal(home.includes("两份都未做"), false);
+  assert.equal(home.includes("付费公测"), false);
+  assert.equal(home.includes("公测"), false);
   assert.match(home, /https:\/\/github.com\/yeyunzhou19-cloud\/LQT\/issues/);
   assert.equal(home.includes("lingqitu/issues"), false);
   assert.equal(home.includes("真支付暂不开放"), false);
   assert.equal(home.includes("公测期暂不开放真支付"), false);
-  assert.match(home, /付费公测/);
   assert.match(home, /\.\/styles\.css/);
   assert.match(readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8"), /appId: com\.lingqitu\.app/);
 });
@@ -56,7 +63,9 @@ test("the web app chats on the US host and buys with the signed-in order call", 
   assert.equal(app.includes("8787/api/chat"), false);
   assert.equal(app.includes("真支付暂不开放"), false);
   assert.equal(app.includes("公测期暂不开放真支付"), false);
-  assert.match(app, /付费公测/);
+  assert.equal(app.includes("付费公测"), false);
+  assert.equal(app.includes("公测"), false);
+  assert.match(app, /套餐 70、99、140、700 元，对话次数与金额相同。未购买时有 3 次对话，额度 total 是 0。/);
   assert.ok(app.indexOf("window.open(result.payUrl") > app.indexOf("if (!result.ok)"));
   assert.match(app, /JSON\.stringify\(\{ messages, token, taskId \}\)/);
   assert.equal(/gpt-|claude|模型选择/.test(app), false);
