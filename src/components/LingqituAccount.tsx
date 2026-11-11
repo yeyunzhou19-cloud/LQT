@@ -46,10 +46,28 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const inputClass = "mt-1 w-full rounded-xl border border-hairline bg-inset px-3 py-2 text-[14px] text-ink";
+const boxClass = "rounded-xl border border-hairline bg-inset px-3 py-2 text-[14px] text-ink";
+const inputClass = `mt-1 w-full ${boxClass}`;
 
 /** https://vgyryo.com/app/ signs in with email and password only. Phone + code is the local sidecar, not a production contract. */
 const PHONE_ON_SIDECAR = import.meta.env.DEV;
+
+const RESEND_SECONDS = 60;
+
+type EmailStage = "register" | "login" | "reset";
+
+const SUBMIT_PATH: Record<EmailStage, string> = { register: "/api/auth/register", login: "/api/auth/login", reset: "/api/auth/reset" };
+const SUBMIT_LABEL: Record<EmailStage, Parameters<typeof t>[0]> = { register: "lingqitu.gate.register", login: "lingqitu.gate.login", reset: "lingqitu.gate.resetSubmit" };
+
+function useCountdown(): [number, () => void] {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    if (left <= 0) return;
+    const timer = setTimeout(() => setLeft((value) => value - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [left]);
+  return [left, () => setLeft(RESEND_SECONDS)];
+}
 
 export function LingqituGate({ onSession }: { onSession: (token: string) => void }) {
   const [mode, setMode] = useState<"email" | "phone">("email");
@@ -57,15 +75,37 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
-  const [registering, setRegistering] = useState(true);
+  const [stage, setStage] = useState<EmailStage>("register");
   const [note, setNote] = useState("");
+  const [sent, setSent] = useState("");
+  const [resendIn, startCountdown] = useCountdown();
+
+  const goTo = (next: EmailStage) => {
+    setStage(next);
+    setCode("");
+    setNote("");
+    setSent("");
+  };
+
+  const sendCode = async () => {
+    setNote("");
+    setSent("");
+    if (stage === "login") return;
+    const result = await post("/api/auth/email-code", { email, purpose: stage }).catch(() => null);
+    if (result?.ok) {
+      setSent(t("lingqitu.gate.codeSent"));
+      startCountdown();
+      return;
+    }
+    setNote(result?.message || t("lingqitu.gate.network"));
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setNote("");
     const result = mode === "phone"
       ? await post("/api/auth/code", { phone, code }).catch(() => null)
-      : await post(registering ? "/api/auth/register" : "/api/auth/login", { email, password }).catch(() => null);
+      : await post(SUBMIT_PATH[stage], stage === "login" ? { email, password } : { email, password, code }).catch(() => null);
     if (result?.ok && result.token && TOKEN.test(result.token)) {
       const accountId = lingqituUserId(result);
       if (accountId) rememberLingqituUserId(accountId);
@@ -93,9 +133,20 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
             <Field label={t("lingqitu.gate.email")}>
               <input className={inputClass} type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
             </Field>
-            <Field label={t("lingqitu.gate.password")}>
-              <input className={inputClass} type="password" autoComplete={registering ? "new-password" : "current-password"} required value={password} onChange={(event) => setPassword(event.target.value)} />
+            {stage !== "login" && (
+              <Field label={t("lingqitu.gate.emailCode")}>
+                <span className="mt-1 flex gap-2">
+                  <input className={`${boxClass} min-w-0 flex-1`} inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" required value={code} onChange={(event) => setCode(event.target.value)} />
+                  <button type="button" disabled={resendIn > 0 || !email.includes("@")} className="shrink-0 rounded-xl border border-hairline px-3 text-[13px] text-ink disabled:opacity-50" onClick={() => void sendCode()}>
+                    {resendIn > 0 ? t("lingqitu.gate.resendIn", { seconds: String(resendIn) }) : t("lingqitu.gate.sendCode")}
+                  </button>
+                </span>
+              </Field>
+            )}
+            <Field label={stage === "reset" ? t("lingqitu.gate.newPassword") : t("lingqitu.gate.password")}>
+              <input className={inputClass} type="password" autoComplete={stage === "login" ? "current-password" : "new-password"} minLength={stage === "login" ? undefined : 8} required value={password} onChange={(event) => setPassword(event.target.value)} />
             </Field>
+            {sent && <p role="status" className="mt-2 text-[13px] text-ink-secondary">{sent}</p>}
           </>
         ) : (
           <>
@@ -108,12 +159,15 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
           </>
         )}
         <button type="submit" className="mt-4 w-full rounded-full bg-ink px-4 py-2 text-[14px] font-medium text-app">
-          {mode === "phone" ? t("lingqitu.gate.phoneLogin") : registering ? t("lingqitu.gate.register") : t("lingqitu.gate.login")}
+          {mode === "phone" ? t("lingqitu.gate.phoneLogin") : t(SUBMIT_LABEL[stage])}
         </button>
         {mode === "email" && (
-          <button type="button" className="mt-3 w-full text-[13px] text-ink-secondary" onClick={() => setRegistering((value) => !value)}>
-            {registering ? t("lingqitu.gate.haveAccount") : t("lingqitu.gate.needAccount")}
-          </button>
+          <div className="mt-3 flex justify-center gap-4 text-[13px] text-ink-secondary">
+            {stage === "register" && <button type="button" onClick={() => goTo("login")}>{t("lingqitu.gate.haveAccount")}</button>}
+            {stage === "login" && <button type="button" onClick={() => goTo("register")}>{t("lingqitu.gate.needAccount")}</button>}
+            {stage === "login" && <button type="button" onClick={() => goTo("reset")}>{t("lingqitu.gate.forgot")}</button>}
+            {stage === "reset" && <button type="button" onClick={() => goTo("login")}>{t("lingqitu.gate.backToLogin")}</button>}
+          </div>
         )}
         {note && <p role="status" className="mt-3 text-[13px] text-danger">{note}</p>}
       </form>
