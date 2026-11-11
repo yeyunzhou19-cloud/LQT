@@ -303,6 +303,8 @@ export interface LingqituChatTurn {
 export interface LingqituOpenedTask {
   ok: boolean;
   taskId?: string;
+  /** Shenzhen's short-lived proof for this one task; the US host accepts nothing else. */
+  pass?: string;
   message?: string;
   quota?: LingqituQuota;
 }
@@ -327,11 +329,13 @@ export async function openLingqituTask(
   });
   const body: unknown = await readJson(response);
   if (!body || typeof body !== "object") return { ok: false, message: "网络错误，稍后重试" };
-  const record = body as { ok?: unknown; message?: unknown; task?: { id?: unknown } };
+  const record = body as { ok?: unknown; message?: unknown; pass?: unknown; task?: { id?: unknown } };
   const taskId = typeof record.task?.id === "string" ? record.task.id : "";
+  const pass = typeof record.pass === "string" ? record.pass : "";
   const quota = readLingqituQuota(body);
   const withQuota = Object.keys(quota).length ? { quota } : {};
-  if (record.ok === true && taskId) return { ok: true, taskId, ...withQuota };
+  if (record.ok === true && taskId && pass) return { ok: true, taskId, pass, ...withQuota };
+  if (record.ok === true) return { ok: false, message: "网络错误，稍后重试", ...withQuota };
   return { ok: false, message: publicHostError(typeof record.message === "string" ? record.message : ""), ...withQuota };
 }
 
@@ -389,8 +393,8 @@ export async function reviewLingqituTask(
 }
 
 /** The body the published web app posts to POST /api/chat. */
-export function lingqituChatBody(token: string, messages: readonly LingqituChatTurn[], taskId: string): string {
-  return JSON.stringify({ messages, token: lingqituSessionToken(token), taskId });
+export function lingqituChatBody(pass: string, messages: readonly LingqituChatTurn[], taskId: string): string {
+  return JSON.stringify({ messages, pass, taskId });
 }
 
 export { takeChatCompletionDelta as takeLingqituDelta } from "./chat-completion-text.ts";

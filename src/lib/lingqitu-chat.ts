@@ -93,7 +93,7 @@ export async function completeLingqituChat(
   let chatUrl: string;
   try { chatUrl = lingqituDirectChatUrl(lingqituUsOrigin()); } catch { return { ok: false, message: "网络错误，稍后重试" }; }
   const opened = await openLingqituTask(pay, session, turns).catch(() => null);
-  if (!opened?.ok || !opened.taskId) return { ok: false, message: opened?.message || "网络错误，稍后重试" };
+  if (!opened?.ok || !opened.taskId || !opened.pass) return { ok: false, message: opened?.message || "网络错误，稍后重试" };
   let spoken = "";
   let failure = "网络错误，稍后重试";
   try {
@@ -102,9 +102,8 @@ export async function completeLingqituChat(
       headers: {
         "content-type": "application/json",
         accept: "text/event-stream, application/json",
-        authorization: `Bearer ${session}`,
       },
-      body: lingqituChatBody(session, turns, opened.taskId),
+      body: lingqituChatBody(opened.pass, turns, opened.taskId),
     });
     const read = await readChatCompletion(response);
     spoken = read.text;
@@ -126,7 +125,7 @@ export async function handOffLingqituCloud(
   let runUrl: string;
   try { runUrl = lingqituCloudRunUrl(lingqituUsOrigin()); } catch { return { ok: false, message: "网络错误，稍后重试" }; }
   const opened = await openLingqituTask(pay, session, turns).catch(() => null);
-  if (!opened?.ok || !opened.taskId) return { ok: false, message: opened?.message || "网络错误，稍后重试" };
+  if (!opened?.ok || !opened.taskId || !opened.pass) return { ok: false, message: opened?.message || "网络错误，稍后重试" };
   let body: unknown = null;
   try {
     const response = await fetch(runUrl, {
@@ -134,9 +133,8 @@ export async function handOffLingqituCloud(
       headers: {
         accept: "application/json",
         "content-type": "application/json",
-        authorization: `Bearer ${session}`,
       },
-      body: JSON.stringify({ payOrigin: pay, token: session, taskId: opened.taskId, messages: turns }),
+      body: JSON.stringify({ pass: opened.pass, taskId: opened.taskId, messages: turns }),
     });
     try { body = await response.json(); } catch { body = null; }
     if (response.ok && body && typeof body === "object" && (body as { ok?: unknown }).ok === true) {

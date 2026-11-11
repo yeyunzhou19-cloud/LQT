@@ -32,7 +32,7 @@ it("sends a signed-in chat through the hosted model, including when a local engi
     const url = String(path);
     paths.push(url);
     if (url.endsWith("/api/cloud/tasks") && init?.method === "POST") {
-      return new Response(JSON.stringify({ ok: true, task: { id: "task-1" } }));
+      return new Response(JSON.stringify({ ok: true, task: { id: "task-1" }, pass: "pass-1" }));
     }
     if (url.endsWith("/api/chat")) return new Response('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n');
     if (url.endsWith("/settle")) return new Response(JSON.stringify({ ok: true }));
