@@ -3,7 +3,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 
 import type { EngineAccess, ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
-import { hostedLingqituSelection, readyToRun, selectDefaultModelSelection, selectionForEmptyDefaultBot, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts";
+import { fillEmptyDefaultBots, hostedLingqituSelection, readyToRun, selectDefaultModelSelection, selectionForEmptyDefaultBot, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts";
 import { ManagedDesktopPolicy } from "./managed-policy.ts";
 
 const codex = {
@@ -372,6 +372,11 @@ describe("灵启途's own model when no engine is ready", () => {
     expect(selectionForEmptyDefaultBot({ modelSelection: empty }, empty)).toBeNull();
     expect(selectionForEmptyDefaultBot({ defaultBot: {}, modelSelection: { instanceId: "claude", model: "claude" } }, empty)).toBeNull();
     expect(selectionForEmptyDefaultBot({ defaultBot: {}, modelSelection: empty }, { instanceId: "claude", model: "claude" })).toBeNull();
+    const applied: Array<[string, unknown]> = [];
+    const bots = [{ id: "d", defaultBot: {}, modelSelection: empty }, { id: "o", modelSelection: empty }];
+    expect(fillEmptyDefaultBots(bots, empty, (id, selection) => applied.push([id, selection]))).toBe(true);
+    expect(applied).toEqual([["d", hostedLingqituSelection()]]);
+    expect(fillEmptyDefaultBots(bots, { instanceId: "claude", model: "claude" }, () => { throw new Error("not called"); })).toBe(false);
   });
 
   it("does not throw when a catalog has no options list", () => {

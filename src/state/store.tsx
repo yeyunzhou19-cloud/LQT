@@ -1,4 +1,3 @@
-import { completeLingqituChat, readLingqituSession } from "@/lib/lingqitu-chat";
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api";
 import {
@@ -23,7 +22,9 @@ import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./t
 import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask } from "./thread-edits";
 import type { EngineInstall } from "./engine-install";
-import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
+import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send"; import { isLingqituTurn, sendLingqituTurn } from "./lingqitu-turn";
+import { loadSnapshotBoundary, normalizeSnapshotFailure } from "./snapshot-boundary";
+export { loadSnapshotBoundary, type PeripheralSnapshotLoad } from "./snapshot-boundary";
 import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
 import { keepBotNavigation, keepGroupNavigation, navigatedSince, visibleMessages } from "./snapshot-navigation";
@@ -2057,32 +2058,6 @@ export async function requestConfirmedBotDeletion<Answer>(
   }
 }
 
-export interface PeripheralSnapshotLoad<Key extends string = string> {
-  key: Key;
-  load: () => Promise<void>;
-}
-
-function normalizeSnapshotFailure(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause));
-}
-
-export async function loadSnapshotBoundary<Key extends string>(
-  loadChat: () => Promise<void>,
-  peripherals: readonly PeripheralSnapshotLoad<Key>[],
-  onPeripheralFailure: (part: PeripheralSnapshotLoad<Key>, error: Error) => void,
-): Promise<boolean> {
-  const [chat, ...settledPeripherals] = await Promise.allSettled([
-    loadChat(),
-    ...peripherals.map((part) => part.load()),
-  ]);
-  settledPeripherals.forEach((result, index) => {
-    if (result.status === "rejected") {
-      onPeripheralFailure(peripherals[index]!, normalizeSnapshotFailure(result.reason));
-    }
-  });
-  return chat.status === "fulfilled";
-}
-
 export function runtimeFrameAction(event: RuntimeEvent): Action | null {
   noteRuntimeTurn(event);
   return event.type === "turn.started" || event.type === "session.model-variants" || event.type === "turn.completed"
@@ -2445,30 +2420,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             action.threadId ?? stateRef.current.bots.find((bot) => bot.id === action.botId)?.threadId;
           const sendId = action.sendId ?? randomUuid();
           const arrived = () => sendArrived(stateRef.current.bots.find((bot) => bot.id === action.botId && bot.threadId === threadId)?.messages, sendId);
-          const hosted = Boolean(readLingqituSession()) && action.mode !== "goal" && !action.pointed?.length && !action.openPage && !action.followUp && !action.mentions?.length;
-          if (hosted && threadId) {
-            const prior = (stateRef.current.bots.find((bot) => bot.id === action.botId)?.messages ?? [])
-              .flatMap((message) => (message.role === "user" || message.role === "bot") && message.kind === "text" && message.text && message.id !== optimisticMessageId(sendId)
-                ? [{ role: message.role === "user" ? "user" as const : "assistant" as const, content: message.text }]
-                : [])
-              .slice(-19);
-            void completeLingqituChat([...prior, { role: "user", content: action.text }])
-              .then((spoken) => {
-                if (!spoken.ok) throw new Error(spoken.message);
-                return api(`/api/bots/${action.botId}/lingqitu`, {
-                  method: "POST",
-                  body: JSON.stringify({ threadId, sendId, text: action.text, reply: spoken.text }),
-                });
-              })
-              .then((body) => {
-                if (body?.message && typeof body.threadId === "string") rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.message });
-                if (body?.reply && typeof body.threadId === "string") rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.reply });
-              })
-              .catch((error) => {
-                rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId });
-                showError(error);
-                action.onError?.();
-              });
+          if (threadId && isLingqituTurn(action)) {
+            sendLingqituTurn({ action, threadId, sendId, messages: stateRef.current.bots.find((bot) => bot.id === action.botId)?.messages ?? [],
+              added: (at, message) => rawDispatch({ type: "messageAdded", threadId: at, message }),
+              failed: (error) => { rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId }); showError(error); action.onError?.(); } });
             break;
           }
           void waitForExecutionSettings(botBeforeSend ? [botBeforeSend] : [], threadId)
