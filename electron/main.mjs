@@ -29,7 +29,7 @@ import { bootFailureMessage, listeningSignal, pollServerIdentity, SERVER_BOOT_TI
 import { createServerSupervisor } from "./server-supervisor.mjs";
 import { serverChildLaunch } from "./server-child-launch.mjs";
 import { packageUrlFromCommandLine, packageUrlFromDeepLink, paySuccessFromCommandLine, paySuccessFromDeepLink } from "./package-link.mjs";
-import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs";
+import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs"; import { createPageLinks } from "./page-links.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs";
 import { createOrganizationEntry, isOrganizationDeepLink, takeOrganizationDeepLink, organizationRestartIntent, withOrganizationRestartIntent, withoutOrganizationRestartIntent } from "./organization-entry.mjs";
 import { windowBackground, windowChromeOptions } from "./window-chrome.mjs";
 import { createAllWindowsClosedQuit } from "./window-all-closed.mjs";
@@ -153,9 +153,13 @@ const cloudEntry = createCloudEntry({
   },
 });
 cloudEntry.fromLaunch(process.argv);
-let pendingPackageInstallUrl = pendingOrganizationEntry ? null : packageUrlFromCommandLine(process.argv);
-let pendingPayOrderId = pendingOrganizationEntry ? null : paySuccessFromCommandLine(process.argv);
-let pendingChatLink = pendingOrganizationEntry ? null : chatLinkFromCommandLine(process.argv);
+const pageLinks = createPageLinks({ send: sendToPage, reveal: revealForLink, window: () => mainWindow, links: [
+  { channel: "package:install", fromArgs: packageUrlFromCommandLine, fromUrl: packageUrlFromDeepLink },
+  { channel: "pay:success", fromArgs: paySuccessFromCommandLine, fromUrl: (raw) => paySuccessFromDeepLink(raw)?.orderId ?? null },
+  { channel: "chat:open", fromArgs: chatLinkFromCommandLine, fromUrl: chatLinkFrom },
+] });
+if (!pendingOrganizationEntry) pageLinks.fromArgs(process.argv);
+const queueChatLink = (rawLink) => pageLinks.fromUrl(rawLink, "chat:open");
 let organizationEntryReady = false;
 let mainWindow = null;
 const serverUnavailableWindows = new WeakSet();
@@ -207,18 +211,6 @@ function sendToPage(win, channel, value) {
   return true;
 }
 
-function deliverPackageInstall(win = mainWindow) {
-  if (pendingPackageInstallUrl && sendToPage(win, "package:install", pendingPackageInstallUrl)) pendingPackageInstallUrl = null;
-}
-
-function deliverPaySuccess(win = mainWindow) {
-  if (pendingPayOrderId !== null && sendToPage(win, "pay:success", pendingPayOrderId)) pendingPayOrderId = null;
-}
-
-function deliverChatLink(win = mainWindow) {
-  if (pendingChatLink && sendToPage(win, "chat:open", pendingChatLink)) pendingChatLink = null;
-}
-
 let openWindowForLink = null;
 
 /** macOS open-url does not fire activate, so a link that finds no window opens one. */
@@ -229,35 +221,8 @@ function revealForLink() {
   openWindowForLink?.();
 }
 
-function queuePackageInstall(rawLink) {
-  const packageUrl = packageUrlFromDeepLink(rawLink);
-  if (!packageUrl) return false;
-  pendingPackageInstallUrl = packageUrl;
-  revealForLink();
-  deliverPackageInstall();
-  return true;
-}
-
-function queuePaySuccess(rawLink) {
-  const parsed = paySuccessFromDeepLink(rawLink);
-  if (!parsed) return false;
-  pendingPayOrderId = parsed.orderId;
-  revealForLink();
-  deliverPaySuccess();
-  return true;
-}
-
-function queueChatLink(rawLink) {
-  const link = chatLinkFrom(rawLink);
-  if (!link) return false;
-  pendingChatLink = link;
-  revealForLink();
-  deliverChatLink();
-  return true;
-}
-
 app.on("open-url", (event, url) => {
-  if (!queueOrganizationEntry(url) && !cloudEntry.fromUrl(url) && !queuePackageInstall(url) && !queuePaySuccess(url) && !queueChatLink(url)) return;
+  if (!queueOrganizationEntry(url) && !cloudEntry.fromUrl(url) && !pageLinks.fromUrl(url)) return;
   event.preventDefault();
 });
 
@@ -267,16 +232,9 @@ app.on("second-instance", (_event, commandLine) => {
     return;
   }
   if (cloudEntry.fromArgs(commandLine)) return;
-  const packageUrl = packageUrlFromCommandLine(commandLine);
-  if (packageUrl) pendingPackageInstallUrl = packageUrl;
-  const payOrderId = paySuccessFromCommandLine(commandLine);
-  if (payOrderId !== null) pendingPayOrderId = payOrderId;
-  const chatLink = chatLinkFromCommandLine(commandLine);
-  if (chatLink) pendingChatLink = chatLink;
+  pageLinks.fromArgs(commandLine);
   revealForLink();
-  deliverPackageInstall();
-  deliverPaySuccess();
-  deliverChatLink();
+  pageLinks.deliver();
 });
 
 let serverProc = null;
@@ -2090,9 +2048,7 @@ function createWindow({ deferNavigation = false } = {}) {
   win.webContents.on("did-navigate", (_event, url) => homeWindow.navigated(url));
   // Not did-finish-load: Electron still reports the main frame as loading then.
   win.webContents.on("did-stop-loading", () => {
-    deliverPackageInstall(win);
-    deliverPaySuccess(win);
-    deliverChatLink(win); desktopNotifications.arrived();
+    pageLinks.deliver(win); desktopNotifications.arrived();
   });
   win.webContents.on("did-finish-load", () => void serverLending.offer(win));
 

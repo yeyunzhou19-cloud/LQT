@@ -66,6 +66,20 @@ export function selectionForEmptyDefaultBot(
   return hostedLingqituSelection();
 }
 
+/** True when there was no boot selection, after giving each empty default bot the hosted one. */
+export function fillEmptyDefaultBots<Bot extends { id: string; defaultBot?: unknown; modelSelection: ModelSelection }>(
+  bots: readonly Bot[],
+  boot: ModelSelection,
+  apply: (id: string, selection: ModelSelection) => unknown,
+): boolean {
+  if (boot.instanceId && boot.model) return false;
+  for (const bot of bots) {
+    const next = selectionForEmptyDefaultBot(bot, boot);
+    if (next) apply(bot.id, next);
+  }
+  return true;
+}
+
 /** A saved choice is intentional: an unavailable provider sends new bots to setup, never silently to another provider. On
  * an enrolled desktop a working personal engine beats a Company one, so billing stays the person's choice. */
 export function selectDefaultModelSelection(
