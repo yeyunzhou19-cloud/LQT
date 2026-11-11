@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { handlePay } from "./server.mjs";
+import { readPass } from "../pass.mjs";
 
 test("catalog stays the one-time packages and checkout stays closed", () => {
   const catalog = handlePay("GET", "/api/packages", {}, "");
@@ -83,4 +84,16 @@ test("a signed-in user gets three turns, then the quota gate closes", () => {
   assert.equal(order.body.order.accountId, created.body.user.id);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.total, 0);
   assert.equal(handlePay("POST", "/api/chat", { messages: [] }, authorization).status, 404);
+});
+
+test("an opened task can carry a pass that does not include the phone", () => {
+  process.env.LINGQITU_PASS_SECRET = "test-pass-secret";
+  const created = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
+  const authorization = `Bearer ${created.body.token}`;
+  const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
+  assert.equal(opened.body.task.title, "hi");
+  const pass = readPass("test-pass-secret", opened.body.pass);
+  assert.equal(pass.uid, created.body.user.id);
+  assert.equal(pass.tid, opened.body.task.id);
+  assert.equal(opened.body.pass.includes("13800138000"), false);
 });

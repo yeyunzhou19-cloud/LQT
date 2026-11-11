@@ -3,6 +3,7 @@
  * LINGQITU_PAY_PORT is set. */
 
 import { createServer } from "node:http";
+import { signPass, passSecret } from "../pass.mjs";
 
 const PACKAGES = [
   { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70 },
@@ -135,7 +136,8 @@ export function handlePay(method, path, body, authorization) {
       status: "running",
     };
     tasks.set(task.id, task);
-    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, turns: user.turns, total: user.total } };
+    const pass = signPass(passSecret(), { uid: user.id, tid: task.id });
+    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, ...(pass ? { pass } : {}), turns: user.turns, total: user.total } };
   }
   const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle))?$/);
   if (taskMatch) {
