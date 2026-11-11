@@ -3,10 +3,25 @@ import test from "node:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { credit, handlePay, loadPayState, payConfigProblems, savePayState } from "./server.mjs";
+import { credit, handlePay, loadPayState, payConfigProblems, payMail, savePayState } from "./server.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
 
 const TEST_CODES = { testPhoneCodes: true };
+const MAIL = { mail: true };
+let clock = Date.now();
+
+/** Each call gets a fresh minute so the resend limit never trips across tests. */
+function mailedCode(email, purpose) {
+  clock += 2 * 60 * 60 * 1000;
+  const asked = handlePay("POST", "/api/auth/email-code", { email, purpose }, "", clock, MAIL);
+  assert.equal(asked.status, 200);
+  return asked.mail?.text.match(/验证码：(\d{6})/)?.[1];
+}
+
+function signUp(email, password = "long-enough") {
+  const code = mailedCode(email, "register");
+  return handlePay("POST", "/api/auth/register", { email, password, code }, "", clock);
+}
 
 const shenzhen = newKeyPair();
 const us = newKeyPair();
@@ -38,7 +53,7 @@ test("a local order stays pending and an Alipay notify does not pay it", () => {
 });
 
 test("a signed-in order uses the session user and is hidden without that bearer", () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "buyer@b.c", password: "long-enough" }, "");
+  const created = signUp("buyer@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const placed = handlePay("POST", "/api/orders", { packageId: "p140" }, authorization);
   assert.equal(placed.body.order.accountId, created.body.user.id);
@@ -52,7 +67,7 @@ test("a signed-in order uses the session user and is hidden without that bearer"
 });
 
 test("an Alipay notify that does not verify is failure and does not add turns", () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "notify@b.c", password: "long-enough" }, "");
+  const created = signUp("notify@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const before = handlePay("GET", "/api/board", {}, authorization).body;
   const notify = handlePay("POST", "/api/alipay/notify", {
@@ -68,7 +83,7 @@ test("an Alipay notify that does not verify is failure and does not add turns", 
 });
 
 test("email register then login, and a China phone code, mint a session", () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "a@b.c", password: "long-enough" }, "");
+  const created = signUp("a@b.c");
   assert.equal(created.body.ok, true);
   assert.equal(created.body.user.turns, 0);
   assert.equal(created.body.user.total, 0);
@@ -83,11 +98,70 @@ test("without the local test switch, any phone code is refused and nobody is sig
   const refused = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
   assert.equal(refused.status, 404);
   assert.equal(refused.body.token, undefined);
-  assert.deepEqual(handlePay("GET", "/api/health", {}, ""), { status: 200, body: { ok: true } });
+  assert.deepEqual(handlePay("GET", "/api/health", {}, ""), { status: 200, body: { ok: true, mail: false } });
+});
+
+test("registering needs the code mailed to that address, and the code works once", () => {
+  assert.equal(handlePay("POST", "/api/auth/email-code", { email: "code@b.c", purpose: "register" }, "").status, 503);
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "nocode@b.c", password: "long-enough" }, "").body.message, "验证码不对或已过期");
+  const code = mailedCode("Code@B.c", "register");
+  assert.match(code, /^\d{6}$/);
+  const wrong = code === "000000" ? "111111" : "000000";
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: wrong }, "", clock).status, 400);
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "short", code }, "", clock).body.message, "密码至少 8 位");
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code }, "", clock + 10 * 60 * 1000).status, 400);
+  const fresh = mailedCode("code@b.c", "register");
+  const created = handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: fresh }, "", clock);
+  assert.equal(created.body.ok, true);
+  assert.equal(created.body.user.email, "code@b.c");
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: fresh }, "", clock).status, 400);
+});
+
+test("five wrong codes void the code, and sending is rate limited per address", () => {
+  const code = mailedCode("tries@b.c", "register");
+  const wrong = code === "000000" ? "111111" : "000000";
+  for (let i = 0; i < 5; i += 1) handlePay("POST", "/api/auth/register", { email: "tries@b.c", password: "long-enough", code: wrong }, "", clock);
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "tries@b.c", password: "long-enough", code }, "", clock).status, 400);
+
+  clock += 2 * 60 * 60 * 1000;
+  const ask = (at) => handlePay("POST", "/api/auth/email-code", { email: "flood@b.c", purpose: "register" }, "", at, MAIL);
+  assert.equal(ask(clock).status, 200);
+  assert.equal(ask(clock + 30_000).status, 429);
+  for (let i = 1; i < 5; i += 1) assert.equal(ask(clock + i * 61_000).status, 200);
+  assert.equal(ask(clock + 5 * 61_000).status, 429);
+  assert.equal(handlePay("POST", "/api/auth/email-code", { email: "not-an-address", purpose: "register" }, "", clock, MAIL).status, 400);
+  assert.equal(handlePay("POST", "/api/auth/email-code", { email: "x@b.c", purpose: "login" }, "", clock, MAIL).status, 400);
+});
+
+test("the code reply never tells whether an address is registered", () => {
+  signUp("taken@b.c");
+  clock += 2 * 60 * 60 * 1000;
+  const again = handlePay("POST", "/api/auth/email-code", { email: "taken@b.c", purpose: "register" }, "", clock, MAIL);
+  assert.deepEqual(again.body, { ok: true });
+  assert.equal(again.mail.to, "taken@b.c");
+  assert.doesNotMatch(again.mail.text, /\d{6}/);
+  const unknown = handlePay("POST", "/api/auth/email-code", { email: "nobody@b.c", purpose: "reset" }, "", clock, MAIL);
+  assert.deepEqual(unknown.body, { ok: true });
+  assert.equal(unknown.mail, undefined);
+});
+
+test("a reset code sets a new password and signs out every old session", () => {
+  const created = signUp("reset@b.c");
+  const old = `Bearer ${created.body.token}`;
+  const code = mailedCode("reset@b.c", "reset");
+  assert.equal(handlePay("POST", "/api/auth/reset", { email: "reset@b.c", password: "another-one", code: "12345" }, "", clock).status, 400);
+  const reset = handlePay("POST", "/api/auth/reset", { email: "reset@b.c", password: "another-one", code }, "", clock);
+  assert.equal(reset.body.ok, true);
+  assert.equal(reset.body.user.id, created.body.user.id);
+  assert.equal(handlePay("GET", "/api/auth/me", {}, old).status, 401);
+  assert.equal(handlePay("GET", "/api/auth/me", {}, `Bearer ${reset.body.token}`).status, 200);
+  assert.equal(handlePay("POST", "/api/auth/login", { email: "reset@b.c", password: "long-enough" }, "").body.ok, false);
+  assert.equal(handlePay("POST", "/api/auth/login", { email: "reset@b.c", password: "another-one" }, "").body.ok, true);
+  assert.equal(handlePay("POST", "/api/auth/reset", { email: "reset@b.c", password: "third-one!", code }, "", clock).status, 400);
 });
 
 test("a new account gets no quota and cannot open a task", () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "quota@b.c", password: "long-enough" }, "");
+  const created = signUp("quota@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const refused = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
   assert.equal(refused.body.ok, false);
@@ -134,7 +208,7 @@ test("opening a task freezes quota, and only a signed US report charges or refun
 });
 
 test("one turn's tool rounds each get their own pass, and the turn is charged once", () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "rounds@b.c", password: "long-enough" }, "");
+  const created = signUp("rounds@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const uid = created.body.user.id;
   credit(uid, 3);
@@ -157,7 +231,7 @@ test("one turn's tool rounds each get their own pass, and the turn is charged on
 });
 
 test("helper calls need a balance, cost nothing, stay off the board, and get one pass each", () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "helper@b.c", password: "long-enough" }, "");
+  const created = signUp("helper@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const uid = created.body.user.id;
   const helper = (now = Date.now()) => handlePay("POST", "/api/cloud/tasks", { kind: "helper", messages: [{ role: "user", content: "title this" }] }, authorization, now);
@@ -178,7 +252,7 @@ test("helper calls need a balance, cost nothing, stay off the board, and get one
 });
 
 test("a stale hold is released, and a late report still charges what the balance allows", () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "stale@b.c", password: "long-enough" }, "");
+  const created = signUp("stale@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const uid = created.body.user.id;
   credit(uid, 1);
@@ -196,7 +270,7 @@ test("a stale hold is released, and a late report still charges what the balance
 
 test("accounts, sessions and holds survive a restart, without plain passwords or session tokens on disk", () => {
   const file = join(mkdtempSync(join(tmpdir(), "pay-state-")), "state.json");
-  const created = handlePay("POST", "/api/auth/register", { email: "restart@b.c", password: "long-enough" }, "");
+  const created = signUp("restart@b.c");
   const authorization = `Bearer ${created.body.token}`;
   credit(created.body.user.id, 2);
   const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
@@ -222,5 +296,11 @@ test("the server names every missing or unusable setting", () => {
     LINGQITU_PASS_SIGNING_KEY: shenzhen.publicKey,
     LINGQITU_USAGE_VERIFY_KEY: us.publicKey,
   }), ["LINGQITU_PASS_SIGNING_KEY"]);
-  assert.deepEqual(payConfigProblems({ LINGQITU_PAY_STATE: "/tmp/x.json", LINGQITU_PASS_SIGNING_KEY: shenzhen.privateKey, LINGQITU_USAGE_VERIFY_KEY: us.publicKey }), []);
+  const ready = { LINGQITU_PAY_STATE: "/tmp/x.json", LINGQITU_PASS_SIGNING_KEY: shenzhen.privateKey, LINGQITU_USAGE_VERIFY_KEY: us.publicKey };
+  assert.deepEqual(payConfigProblems(ready), []);
+  assert.equal(payMail(ready), null);
+  assert.deepEqual(payConfigProblems({ ...ready, LINGQITU_PAY_SMTP_URL: "smtp://u:p@smtpdm.aliyun.com:25" }), ["LINGQITU_PAY_SMTP_URL", "LINGQITU_PAY_MAIL_FROM"]);
+  const mail = { ...ready, LINGQITU_PAY_SMTP_URL: "smtps://noreply%40mail.vgyryo.com:p%40ss@smtpdm.aliyun.com:465", LINGQITU_PAY_MAIL_FROM: "noreply@mail.vgyryo.com" };
+  assert.deepEqual(payConfigProblems(mail), []);
+  assert.deepEqual(payMail(mail), { settings: { host: "smtpdm.aliyun.com", port: 465, secure: true, user: "noreply@mail.vgyryo.com", pass: "p@ss" }, from: "noreply@mail.vgyryo.com" });
 });

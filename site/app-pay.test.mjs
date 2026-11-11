@@ -101,7 +101,9 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
 });
 
 test("a local order and an unsigned notify stay unpaid", async () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough" }, "");
+  const asked = handlePay("POST", "/api/auth/email-code", { email: "site-buyer@b.c", purpose: "register" }, "", Date.now(), { mail: true });
+  const code = asked.mail.text.match(/验证码：(\d{6})/)[1];
+  const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough", code }, "");
   assert.equal(created.body.user.turns, 0);
   assert.equal(created.body.user.total, 0);
   const authorization = `Bearer ${created.body.token}`;

@@ -5,10 +5,15 @@
  * Required settings:
  * - LINGQITU_PAY_STATE: path of the state file; accounts, sessions, orders, tasks and holds survive a restart.
  * - LINGQITU_PASS_SIGNING_KEY: Shenzhen's Ed25519 private key (`node commercial/keys.mjs`) that signs passes.
- * - LINGQITU_USAGE_VERIFY_KEY: the US runtime's Ed25519 public key that its usage reports must verify against. */
+ * - LINGQITU_USAGE_VERIFY_KEY: the US runtime's Ed25519 public key that its usage reports must verify against.
+ *
+ * Settings for sign-up and password reset codes; without them the server runs but sends no email:
+ * - LINGQITU_PAY_SMTP_URL: `smtps://user:password@host:465`, user and password URL-encoded.
+ * - LINGQITU_PAY_MAIL_FROM: the sender address the mail server allows for that user. */
 
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 
@@ -25,6 +30,15 @@ const MAX_TURN_CALLS = 64;
 /** Background helper calls (titles, memory upkeep, routing) are free but need a balance and are capped per day. */
 const HELPER_DAILY = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
+const EMAIL_CODE_RESEND_MS = 60 * 1000;
+const EMAIL_CODE_TRIES = 5;
+const EMAILS_PER_ADDRESS_HOURLY = 5;
+/** Keeps a scripted sign-up flood inside the mail service's daily allowance. */
+const EMAILS_HOURLY = 200;
+const PURPOSES = new Set(["register", "reset"]);
+const MAIL_SUBJECT = { register: "灵启途注册验证码", reset: "灵启途重设密码验证码", taken: "这个邮箱已经注册过灵启途" };
 
 const users = new Map();
 const usersById = new Map();
@@ -33,6 +47,9 @@ const tasks = new Map();
 const accounts = new Map();
 const orders = new Map();
 const TABLES = { users, usersById, sessions, tasks, accounts, orders };
+/** Codes live only in memory and only as hashes: a restart voids the ones in flight. */
+const emailCodes = new Map();
+const emailsSent = [];
 
 export function loadPayState(file) {
   const saved = readState(file);
@@ -50,13 +67,84 @@ export function payKeys(env = process.env) {
   return { pass: privateKey(env.LINGQITU_PASS_SIGNING_KEY), usage: publicKey(env.LINGQITU_USAGE_VERIFY_KEY) };
 }
 
+/** Null when no mail server is set, so codes cannot be sent. */
+export function payMail(env = process.env) {
+  const settings = smtpSettings(env.LINGQITU_PAY_SMTP_URL);
+  const from = String(env.LINGQITU_PAY_MAIL_FROM ?? "").trim();
+  return settings && isMailAddress(from) ? { settings, from } : null;
+}
+
 export function payConfigProblems(env = process.env) {
   const keys = payKeys(env);
+  const mailSet = Boolean(env.LINGQITU_PAY_SMTP_URL || env.LINGQITU_PAY_MAIL_FROM);
   return missingSettings({
     LINGQITU_PAY_STATE: Boolean(env.LINGQITU_PAY_STATE),
     LINGQITU_PASS_SIGNING_KEY: Boolean(keys.pass),
     LINGQITU_USAGE_VERIFY_KEY: Boolean(keys.usage),
+    LINGQITU_PAY_SMTP_URL: !mailSet || Boolean(smtpSettings(env.LINGQITU_PAY_SMTP_URL)),
+    LINGQITU_PAY_MAIL_FROM: !mailSet || isMailAddress(String(env.LINGQITU_PAY_MAIL_FROM ?? "").trim()),
   });
+}
+
+const codeDigest = (key, code) => createHash("sha256").update(`${key}\n${code}`).digest("hex");
+
+function codeMail(purpose, email, code) {
+  const action = purpose === "register" ? "注册灵启途" : "重设灵启途的密码";
+  return {
+    to: email,
+    subject: MAIL_SUBJECT[purpose],
+    text: `你正在${action}。验证码：${code}\n\n10 分钟内有效，只能用一次。不是你本人操作的话，忽略这封邮件即可。\n\n灵启途 https://vgyryo.com/`,
+  };
+}
+
+function takenMail(email) {
+  return {
+    to: email,
+    subject: MAIL_SUBJECT.taken,
+    text: "有人用这个邮箱申请注册灵启途，但它已经有账户了。请直接登录；忘了密码可以在登录页点“忘记密码”。\n\n不是你本人操作的话，忽略这封邮件即可。\n\n灵启途 https://vgyryo.com/",
+  };
+}
+
+/** A code for an address that has no account (register) or has one (reset); the other case mails a notice or nothing,
+ * and answers the same, so the reply never tells whether an address is registered. */
+function issueEmailCode(body, now) {
+  const email = String(body.email ?? "").trim().toLowerCase();
+  const purpose = String(body.purpose ?? "");
+  if (!isMailAddress(email) || !PURPOSES.has(purpose)) return { status: 400, body: { ok: false, message: "邮箱格式不对" } };
+  const key = `${purpose}:${email}`;
+  const open = emailCodes.get(key);
+  if (open && now - open.sentAt < EMAIL_CODE_RESEND_MS) return { status: 429, body: { ok: false, message: "验证码刚发过，1 分钟后再试" } };
+  while (emailsSent.length && now - emailsSent[0].at >= HOUR_MS) emailsSent.shift();
+  if (emailsSent.length >= EMAILS_HOURLY || emailsSent.filter((sent) => sent.email === email).length >= EMAILS_PER_ADDRESS_HOURLY) {
+    return { status: 429, body: { ok: false, message: "发送太频繁，过一会儿再试" } };
+  }
+  emailsSent.push({ email, at: now });
+  const exists = users.has(email);
+  if (purpose === "register" && exists) return { status: 200, body: { ok: true }, mail: takenMail(email) };
+  if (purpose === "reset" && !exists) return { status: 200, body: { ok: true } };
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  emailCodes.set(key, { hash: codeDigest(key, code), sentAt: now, tries: 0 });
+  return { status: 200, body: { ok: true }, mail: { ...codeMail(purpose, email, code), codeKey: key } };
+}
+
+/** The server could not send the mail, so the code it held for it must not linger. */
+export function forgetEmailCode(key) {
+  emailCodes.delete(key);
+}
+
+function takeEmailCode(purpose, email, code, now) {
+  const key = `${purpose}:${email}`;
+  const open = emailCodes.get(key);
+  if (!open || now - open.sentAt >= EMAIL_CODE_TTL_MS || !/^\d{6}$/.test(code)) return false;
+  const left = Buffer.from(open.hash, "hex");
+  const right = Buffer.from(codeDigest(key, code), "hex");
+  if (timingSafeEqual(left, right)) {
+    emailCodes.delete(key);
+    return true;
+  }
+  open.tries += 1;
+  if (open.tries >= EMAIL_CODE_TRIES) emailCodes.delete(key);
+  return false;
 }
 
 function sessionKey(raw) {
@@ -150,17 +238,35 @@ function helpersToday(userId, now) {
   return count;
 }
 
-/** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet. */
-export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false } = {}) {
-  if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true } };
+/** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet.
+ * `mail` says a mail server is set; a reply carrying `mail` is answered only once that email has gone out. */
+export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false } = {}) {
+  if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: false } };
-  if (method === "POST" && path === "/api/auth/register") {
+  if (method === "POST" && path === "/api/auth/email-code") {
+    if (!mail) return { status: 503, body: { ok: false, message: "邮件验证暂时不可用，稍后再试" } };
+    return issueEmailCode(body, now);
+  }
+  if (method === "POST" && (path === "/api/auth/register" || path === "/api/auth/reset")) {
+    const registering = path === "/api/auth/register";
     const email = String(body.email ?? "").trim().toLowerCase();
     const password = String(body.password ?? "");
-    if (!email.includes("@") || password.length < 8) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    if (users.has(email)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const user = newUser(email, "");
-    users.set(email, { password: hashPassword(password), userId: user.id });
+    if (!isMailAddress(email)) return { status: 400, body: { ok: false, message: "邮箱格式不对" } };
+    if (password.length < 8) return { status: 400, body: { ok: false, message: "密码至少 8 位" } };
+    if (!takeEmailCode(registering ? "register" : "reset", email, String(body.code ?? "").trim(), now)) {
+      return { status: 400, body: { ok: false, message: "验证码不对或已过期" } };
+    }
+    const row = users.get(email);
+    if (registering) {
+      if (row) return { status: 400, body: { ok: false, message: "这个邮箱已经注册，请直接登录" } };
+      const user = newUser(email, "");
+      users.set(email, { password: hashPassword(password), userId: user.id });
+      return { status: 200, body: { ok: true, token: openSession(user), user } };
+    }
+    const user = row ? usersById.get(row.userId) : null;
+    if (!user) return { status: 400, body: { ok: false, message: "验证码不对或已过期" } };
+    row.password = hashPassword(password);
+    for (const [key, userId] of sessions) if (userId === user.id) sessions.delete(key);
     return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
   if (method === "POST" && path === "/api/auth/login") {
@@ -311,6 +417,7 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
   if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
   const file = process.env.LINGQITU_PAY_STATE;
   const testPhoneCodes = process.env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
+  const mailer = payMail();
   loadPayState(file);
   const server = createServer(async (request, response) => {
     const chunks = [];
@@ -318,8 +425,19 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
     let body = {};
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    const result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), { testPhoneCodes });
+    let result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), { testPhoneCodes, mail: Boolean(mailer) });
     savePayState(file);
+    if (result.mail && mailer) {
+      const { codeKey, ...message } = result.mail;
+      const sent = await sendMail(mailer.settings, { ...message, from: mailer.from, fromName: "灵启途" }).then(() => true, (error) => {
+        console.error(`lingqitu-pay: mail not sent: ${error instanceof Error ? error.message : "unknown error"}`);
+        return false;
+      });
+      if (!sent) {
+        if (codeKey) forgetEmailCode(codeKey);
+        result = { status: 503, body: { ok: false, message: "验证邮件暂时发不出去，稍后再试" } };
+      }
+    }
     const text = result.type === "text";
     response.writeHead(result.status, { "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
     response.end(text ? String(result.body) : JSON.stringify(result.body));
