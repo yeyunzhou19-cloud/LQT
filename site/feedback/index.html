@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>反馈 — 灵启途</title>
+    <meta name="description" content="用得不顺或有想法，直接告诉灵启途。" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="canonical" href="https://vgyryo.com/feedback/" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">跳到正文</a>
+    <header class="site-header">
+      <div class="container bar">
+        <a class="logo" href="/"><img src="/brand-64.png" alt="" width="28" height="28" />灵启途</a>
+        <nav class="nav" aria-label="主导航">
+          <a href="/#features">能做什么</a>
+          <a href="/#pricing">套餐</a>
+          <a href="/help/">帮助</a>
+          <a href="/app/">网页端</a>
+          <a class="btn btn-primary btn-sm" href="/#download">下载</a>
+        </nav>
+        <details class="menu">
+          <summary class="btn btn-secondary btn-sm">菜单</summary>
+          <nav class="menu-list" aria-label="主导航">
+            <a href="/">首页</a>
+            <a href="/#pricing">套餐</a>
+            <a href="/#download">下载</a>
+            <a href="/app/">网页端</a>
+            <a href="/help/">帮助</a>
+          </nav>
+        </details>
+      </div>
+    </header>
+
+    <main id="main" class="page">
+      <div class="container">
+        <div class="page-head">
+          <p class="eyebrow">反馈</p>
+          <h1>告诉我们哪里不顺</h1>
+          <p class="lead">遇到问题、有想法，都可以写在这里。很多问题在<a href="/help/">帮助中心</a>里已经有答案。</p>
+        </div>
+
+        <form class="form" id="feedback" novalidate>
+          <fieldset class="field">
+            <legend>类型</legend>
+            <div class="kinds">
+              <label><input type="radio" name="kind" value="bug" checked />遇到问题</label>
+              <label><input type="radio" name="kind" value="idea" />建议</label>
+              <label><input type="radio" name="kind" value="other" />其他</label>
+            </div>
+          </fieldset>
+          <label class="field" for="text">
+            说说发生了什么
+            <span class="hint">在做什么、看到了什么提示、希望它怎样。请不要写密码或验证码。</span>
+            <textarea class="input" id="text" name="text" maxlength="2000" required></textarea>
+          </label>
+          <label class="field" for="contact">
+            联系邮箱（选填）
+            <span class="hint">需要我们回复时再填。</span>
+            <input class="input" id="contact" name="contact" type="email" autocomplete="email" maxlength="120" />
+          </label>
+          <p class="fine" id="signed-in" hidden>你已在网页端登录，会附上你的账号，方便我们查订单和额度。</p>
+          <button class="btn btn-primary" type="submit">提交反馈</button>
+          <p class="status" id="status" role="status"></p>
+        </form>
+
+        <div class="done" id="done" hidden tabindex="-1">
+          <h2>收到了，谢谢你</h2>
+          <p class="section-sub">我们会认真看每一条反馈。留了邮箱的话，需要时会给你回信。</p>
+          <div class="cta">
+            <a class="btn btn-secondary" href="/">回到首页</a>
+            <button class="btn btn-secondary" id="again" type="button">再写一条</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <p>© 2026 灵启途 · <a href="https://beian.miit.gov.cn/" rel="noreferrer">滇ICP备2026015337号-1</a></p>
+        <nav aria-label="页脚">
+          <a href="/help/">帮助</a>
+          <a href="/feedback/">反馈</a>
+          <a href="/app/">网页端</a>
+          <a href="/#download">下载</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script type="module">
+      const local = location.hostname === "localhost" || location.hostname === "127.0.0.1"
+      const payOrigin = local ? "http://127.0.0.1:8787" : ""
+      const stored = localStorage.getItem("lingqitu.session") || ""
+      const session = /^[a-f0-9]{64}$/i.test(stored) ? stored.toLowerCase() : ""
+      const form = document.querySelector("#feedback")
+      const status = document.querySelector("#status")
+      const done = document.querySelector("#done")
+      const submit = form.querySelector('button[type="submit"]')
+      document.querySelector("#signed-in").hidden = !session
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault()
+        const text = form.text.value.trim()
+        const contact = form.contact.value.trim()
+        if (text.length < 4) return say("多写几个字，说说遇到了什么", true, form.text)
+        if (contact && !form.contact.checkValidity()) return say("邮箱格式不对", true, form.contact)
+        say("正在提交…", false)
+        submit.disabled = true
+        const headers = { accept: "application/json", "content-type": "application/json" }
+        if (session) headers.authorization = "Bearer " + session
+        let result = null
+        try {
+          const response = await fetch(payOrigin + "/api/feedback", { method: "POST", headers, body: JSON.stringify({ kind: form.kind.value, text, contact }) })
+          result = await response.json()
+        } catch {
+          result = null
+        }
+        submit.disabled = false
+        if (!result || result.ok !== true) return say(result && typeof result.message === "string" && result.message ? result.message : "网络错误，稍后重试", true)
+        say("", false)
+        form.reset()
+        form.hidden = true
+        done.hidden = false
+        done.focus()
+      })
+
+      document.querySelector("#again").addEventListener("click", () => {
+        done.hidden = true
+        form.hidden = false
+        form.text.focus()
+      })
+
+      function say(text, failed, field) {
+        status.textContent = text
+        status.classList.toggle("error", failed)
+        if (field) field.focus()
+      }
+    </script>
+  </body>
+</html>
