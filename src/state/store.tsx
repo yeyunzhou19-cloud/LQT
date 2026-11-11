@@ -22,7 +22,7 @@ import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./t
 import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask } from "./thread-edits";
 import type { EngineInstall } from "./engine-install";
-import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send"; import { isLingqituTurn, sendLingqituTurn } from "./lingqitu-turn";
+import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { loadSnapshotBoundary, normalizeSnapshotFailure } from "./snapshot-boundary";
 export { loadSnapshotBoundary, type PeripheralSnapshotLoad } from "./snapshot-boundary";
 import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
@@ -2420,12 +2420,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             action.threadId ?? stateRef.current.bots.find((bot) => bot.id === action.botId)?.threadId;
           const sendId = action.sendId ?? randomUuid();
           const arrived = () => sendArrived(stateRef.current.bots.find((bot) => bot.id === action.botId && bot.threadId === threadId)?.messages, sendId);
-          if (threadId && isLingqituTurn(action)) {
-            sendLingqituTurn({ action, threadId, sendId, messages: stateRef.current.bots.find((bot) => bot.id === action.botId)?.messages ?? [],
-              added: (at, message) => rawDispatch({ type: "messageAdded", threadId: at, message }),
-              failed: (error) => { rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId }); showError(error); action.onError?.(); } });
-            break;
-          }
           void waitForExecutionSettings(botBeforeSend ? [botBeforeSend] : [], threadId)
             .then(() => sendReconciled(() => api(`/api/bots/${action.botId}/messages`, {
                 method: "POST",

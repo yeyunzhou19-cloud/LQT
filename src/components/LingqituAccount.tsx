@@ -13,7 +13,7 @@ import {
   type LingqituQuota,
 } from "../../shared/lingqitu-service";
 import { t } from "@/lib/i18n";
-import { completeLingqituChat, handOffLingqituCloud, lingqituPayOrigin, readLingqituClientId, readLingqituOrder, readLingqituSession, readLingqituUserId, rememberLingqituOrder, rememberLingqituSession, rememberLingqituUserId } from "@/lib/lingqitu-chat";
+import { completeLingqituChat, handLingqituSessionToServer, handOffLingqituCloud, lingqituPayOrigin, readLingqituClientId, readLingqituOrder, readLingqituSession, readLingqituUserId, rememberLingqituOrder, rememberLingqituSession, rememberLingqituUserId } from "@/lib/lingqitu-chat";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
 
@@ -32,6 +32,7 @@ async function post(path: string, body: Record<string, string>): Promise<{ ok?: 
 
 export function LingqituSessionGate({ children }: { children: ReactNode }) {
   const [token, setToken] = useState(readLingqituSession);
+  useEffect(() => handLingqituSessionToServer(), []);
   if (token) return children;
   return <LingqituGate onSession={(next) => { remember(next); setToken(next); }} />;
 }

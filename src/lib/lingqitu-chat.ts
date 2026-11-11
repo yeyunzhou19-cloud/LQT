@@ -36,6 +36,17 @@ export function readLingqituSession(): string {
 
 export function rememberLingqituSession(token: string): void {
   localStorage.setItem(SESSION_KEY, token.toLowerCase());
+  handLingqituSessionToServer(token.toLowerCase());
+}
+
+/** The harness asks Shenzhen for each model call's pass itself, so it keeps its own copy of the session. */
+export function handLingqituSessionToServer(token = readLingqituSession()): void {
+  if (!TOKEN.test(token)) return;
+  void fetch("/api/lingqitu/session", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token }),
+  }).catch(() => undefined);
 }
 
 export function rememberLingqituUserId(accountId: string): void {
