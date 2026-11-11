@@ -252,13 +252,13 @@ out of its commits and screenshots.
 
 ## Contribution licensing
 
-- No DCO sign-off is required. Submit only code you wrote or have the right
-  to contribute under the applicable project license.
-- Changes under `enterprise/` (source-available, see [LICENSING.md](LICENSING.md))
-  need the [CLA](CLA.md), signed once by commenting on the pull request
-  when the bot asks. Changes outside `enterprise/` do not require a CLA.
-- `enterprise/`, the cloud seam and the licensing files have code owners; a
-  maintainer review is required there.
+- Contributions are under the Apache License 2.0 (see [LICENSING.md](LICENSING.md)).
+  No DCO sign-off or CLA is required. Submit only code you wrote or have the
+  right to contribute.
+- Keep [NOTICE](NOTICE) and the copyright and attribution notices in source
+  files; Apache 2.0 section 4 requires them in every copy.
+- The cloud seam and the licensing files have code owners; a maintainer
+  review is required there.
 
 ## CI, in one glance
 
