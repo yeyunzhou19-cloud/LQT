@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newKeyPair, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
 import {
-  completeWithOpenAI, flushReports, handleUs, loadUsState, pendingReports, queueUsage, runtimeBody, saveUsState, usConfigProblems,
+  completeWithOpenAI, flushReports, handleChatCompletions, handleUs, hostedChatBody, loadUsState, pendingReports, queueUsage, runtimeBody,
+  saveUsState, usConfigProblems,
 } from "./server.mjs";
 
 const shenzhen = newKeyPair();
@@ -57,7 +58,7 @@ test("one pass buys one run, and its usage is reported for that task only", asyn
   const ok = await handleUs("POST", "/api/chat", { messages: [...hi, { role: "nope", content: "x" }], taskId: "task-2", pass }, deps);
   assert.equal(ok.status, 200);
   assert.deepEqual(seen, hi);
-  assert.deepEqual(reports, [{ uid: "user-2", tid: "task-2", ok: true, usage: { prompt_tokens: 3, completion_tokens: 1 } }]);
+  assert.deepEqual(reports, [{ uid: "user-2", tid: "task-2", n: 0, ok: true, usage: { prompt_tokens: 3, completion_tokens: 1 } }]);
   assert.equal(JSON.stringify(ok.body).includes("user-2"), false);
   assert.equal((await handleUs("POST", "/api/chat", { messages: hi, taskId: "task-2", pass }, deps)).status, 409);
   assert.equal(reports.length, 1);
@@ -65,7 +66,7 @@ test("one pass buys one run, and its usage is reported for that task only", asyn
   const failing = signPass(szPrivate, { uid: "user-2", tid: "task-3" });
   const failed = await handleUs("POST", "/api/chat", { messages: hi, taskId: "task-3", pass: failing }, { passKey, complete: upstream, report: deps.report });
   assert.equal(failed.status, 502);
-  assert.deepEqual(reports[1], { uid: "user-2", tid: "task-3", ok: false, usage: undefined });
+  assert.deepEqual(reports[1], { uid: "user-2", tid: "task-3", n: 0, ok: false, usage: undefined });
 });
 
 test("usage reports go to Shenzhen signed, and wait in order until it takes them", async () => {
@@ -95,7 +96,7 @@ test("usage reports go to Shenzhen signed, and wait in order until it takes them
   assert.equal(sent[1].url, "https://sz.example/api/cloud/usage");
   assert.deepEqual(Object.keys(sent[1].body), ["report"]);
   const usagePublic = publicKey(us.publicKey);
-  assert.deepEqual(readUsage(usagePublic, sent[1].body.report), { uid: "user-1", tid: "task-1", ok: true, usage: { prompt_tokens: 5, completion_tokens: 2 } });
+  assert.deepEqual(readUsage(usagePublic, sent[1].body.report), { uid: "user-1", tid: "task-1", n: 0, ok: true, usage: { prompt_tokens: 5, completion_tokens: 2 } });
   assert.equal(readUsage(usagePublic, sent[2].body.report).tid, "task-2");
 });
 
@@ -156,4 +157,78 @@ test("the fixed model answers, and a video job is sent to lk666", async () => {
     throw new Error("upstream");
   });
   assert.equal(closed.status, 503);
+});
+
+const sse = (rows) => new Response(new ReadableStream({
+  start(controller) {
+    for (const row of rows) controller.enqueue(new TextEncoder().encode(row));
+    controller.close();
+  },
+}), { headers: { "content-type": "text/event-stream" } });
+
+const toolRequest = {
+  messages: [{ role: "system", content: "be brief" }, { role: "user", content: "list files" }],
+  tools: [{ type: "function", function: { name: "ls", parameters: { type: "object" } } }],
+  stream: true,
+  user: "dropped",
+};
+
+test("the harness route takes the pass as its bearer, keeps tools, and forces the model", async () => {
+  const sent = [];
+  const reports = [];
+  const deps = {
+    passKey, env, report: async (row) => { reports.push(row); },
+    upstream: async (payload) => {
+      sent.push(payload);
+      return sse([
+        'data: {"model":"fixed-model","choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"ls","arguments":"{}"}}]}}]}\n\n',
+        'data: {"model":"fixed-model","choices":[],"usage":{"prompt_tokens":12,"comp',
+        'letion_tokens":3}}\n\ndata: [DONE]\n\n',
+      ]);
+    },
+  };
+  const first = signPass(szPrivate, { uid: "user-7", tid: "task-7", n: 0 });
+  const result = await handleChatCompletions(`Bearer ${first}`, toolRequest, deps);
+  assert.equal(result.status, 200);
+  let text = "";
+  for await (const part of result.stream) text += part;
+  assert.equal(text.includes("fixed-model"), false);
+  assert.match(text, /"model":"lingqitu-us"/);
+  assert.match(text, /"name":"ls"/);
+  assert.match(text, /data: \[DONE\]/);
+  assert.deepEqual(sent[0], {
+    model: "fixed-model", messages: toolRequest.messages, tools: toolRequest.tools, stream: true, stream_options: { include_usage: true },
+  });
+  assert.deepEqual(reports, [{ uid: "user-7", tid: "task-7", n: 0, ok: true, usage: { prompt_tokens: 12, completion_tokens: 3 } }]);
+
+  assert.equal((await handleChatCompletions(`Bearer ${first}`, toolRequest, deps)).status, 409);
+  const second = signPass(szPrivate, { uid: "user-7", tid: "task-7", n: 1 });
+  assert.equal((await handleChatCompletions(`Bearer ${second}`, toolRequest, deps)).status, 200);
+});
+
+test("the harness route refuses a missing pass, a chosen model, and anything that is not a chat", async () => {
+  const deps = { passKey, env, upstream, report: noReport };
+  const pass = () => `Bearer ${signPass(szPrivate, { uid: "u", tid: `t-${Math.random()}` })}`;
+  assert.equal((await handleChatCompletions("", toolRequest, deps)).status, 401);
+  assert.equal((await handleChatCompletions(`Bearer ${"ab".repeat(32)}`, toolRequest, deps)).status, 401);
+  assert.equal((await handleChatCompletions(pass(), { ...toolRequest, model: "gpt-other" }, deps)).status, 400);
+  assert.equal((await handleChatCompletions(pass(), { messages: [] }, deps)).status, 400);
+  assert.equal((await handleChatCompletions(pass(), { messages: [{ role: "admin", content: "x" }] }, deps)).status, 400);
+  assert.equal(hostedChatBody({ messages: hi, stream: false }, env).stream, undefined);
+});
+
+test("an upstream refusal is relayed only when the harness can act on it, and is reported as not billable", async () => {
+  const reports = [];
+  const report = async (row) => { reports.push(row); };
+  const call = (response) => handleChatCompletions(`Bearer ${signPass(szPrivate, { uid: "u", tid: `t-${Math.random()}` })}`, { messages: hi }, {
+    passKey, env, report, upstream: async () => response,
+  });
+  const long = await call(new Response(JSON.stringify({ error: { message: "maximum context length", code: "context_length_exceeded", param: "x" } }), { status: 400 }));
+  assert.deepEqual(long, { status: 400, body: { error: { message: "maximum context length", code: "context_length_exceeded" } } });
+  const keyProblem = await call(new Response(JSON.stringify({ error: { message: "Incorrect API key sk-test" } }), { status: 401 }));
+  assert.equal(keyProblem.status, 502);
+  assert.equal(JSON.stringify(keyProblem.body).includes("sk-test"), false);
+  const plain = await call(new Response(JSON.stringify({ model: "fixed-model", usage: { prompt_tokens: 2, completion_tokens: 1 }, choices: [{ message: { content: "ok" } }] })));
+  assert.equal(plain.body.model, "lingqitu-us");
+  assert.deepEqual(reports.map((row) => row.ok), [false, false, true]);
 });

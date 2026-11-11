@@ -16,7 +16,10 @@ const usPublic = publicKey(us.publicKey);
 test("a pass names the user and the task, and not the phone", () => {
   const pass = signPass(szPrivate, { uid: "user-1", tid: "task-1" }, 1_000);
   const read = readPass(szPublic, pass, 1_000);
-  assert.deepEqual(read, { uid: "user-1", tid: "task-1", exp: 1_000 + 5 * 60 * 1000 });
+  assert.deepEqual(read, { uid: "user-1", tid: "task-1", n: 0, exp: 1_000 + 5 * 60 * 1000 });
+  assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "user-1", tid: "task-1", n: 3 }, 1_000), 1_000)?.n, 3);
+  assert.equal(signPass(szPrivate, { uid: "user-1", tid: "task-1", n: -1 }), "");
+  assert.equal(signPass(szPrivate, { uid: "user-1", tid: "task-1", n: 1.5 }), "");
   assert.equal(pass.includes("138"), false);
   assert.equal(readPass(usPublic, pass, 1_000), null);
   assert.equal(readPass(szPublic, pass, read.exp), null);
@@ -30,8 +33,8 @@ test("the US key cannot mint a pass, and Shenzhen's key cannot forge usage", () 
 });
 
 test("a usage report carries counts only, and is not a pass", () => {
-  const report = signUsage(usPrivate, { uid: "user-1", tid: "task-1", ok: true, usage: { prompt_tokens: 10.7, completion_tokens: -3, extra: "x" } });
-  assert.deepEqual(readUsage(usPublic, report), { uid: "user-1", tid: "task-1", ok: true, usage: { prompt_tokens: 10, completion_tokens: 0 } });
+  const report = signUsage(usPrivate, { uid: "user-1", tid: "task-1", n: 2, ok: true, usage: { prompt_tokens: 10.7, completion_tokens: -3, extra: "x" } });
+  assert.deepEqual(readUsage(usPublic, report), { uid: "user-1", tid: "task-1", n: 2, ok: true, usage: { prompt_tokens: 10, completion_tokens: 0 } });
   assert.equal(readPass(usPublic, report), null);
 });
 

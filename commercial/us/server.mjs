@@ -1,5 +1,7 @@
 /** US runtime. The OpenAI key and the model name live only in this process.
- * Every run needs a Shenzhen pass, and one pass buys one run. The Shenzhen session token is never accepted here.
+ * Every model call needs a Shenzhen pass, and one pass buys one call. The Shenzhen session token is never accepted here.
+ * POST /v1/chat/completions is the OpenAI-compatible route the desktop harness drives, tools and all; the pass is
+ * its bearer. POST /api/chat is the plain web chat, which may also call lk666.
  * A caller-supplied model is refused. lk666 is called only for a job the model cannot do itself.
  * Only the signed usage report goes back to Shenzhen; an undelivered report is kept and retried.
  *
@@ -15,6 +17,17 @@ import { privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 
 const REPORT_RETRY_MS = 30 * 1000;
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+/** What every reply names as its model, so the upstream model name never leaves this process. */
+export const HOSTED_MODEL = "lingqitu-us";
+const CHAT_FIELDS = new Set([
+  "messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "max_tokens", "max_completion_tokens",
+  "temperature", "top_p", "response_format", "reasoning_effort", "stop", "seed",
+]);
+const CHAT_ROLES = new Set(["system", "developer", "user", "assistant", "tool"]);
+const MAX_CHAT_MESSAGES = 1000;
+/** Upstream refusals the harness reacts to (context too long, too many requests); the rest become a plain 502. */
+const RELAYED_ERRORS = new Set([400, 413, 422, 429]);
 
 const ROLES = new Set(["system", "user", "assistant"]);
 const LK666_TOOL = {
@@ -85,9 +98,10 @@ export function pendingReports() {
 }
 
 function spend(pass, now) {
-  for (const [tid, exp] of spent) if (exp <= now) spent.delete(tid);
-  if (spent.has(pass.tid)) return false;
-  spent.set(pass.tid, pass.exp);
+  for (const [key, exp] of spent) if (exp <= now) spent.delete(key);
+  const key = `${pass.tid}:${pass.n}`;
+  if (spent.has(key)) return false;
+  spent.set(key, pass.exp);
   return true;
 }
 
@@ -129,8 +143,108 @@ export async function handleUs(method, path, body, { passKey, complete, report, 
   if (path === "/api/cloud/run") return { status: 200, body: { ok: true, taskId: pass.tid } };
   let result;
   try { result = await complete(messages); } catch { result = refusal(502); }
-  await report({ uid: pass.uid, tid: pass.tid, ok: result.status === 200, usage: result.usage });
+  await report({ uid: pass.uid, tid: pass.tid, n: pass.n, ok: result.status === 200, usage: result.usage });
   return { status: result.status, body: result.body };
+}
+
+/** The harness's request with the fixed model put in and anything else dropped; null when it is not a chat request. */
+export function hostedChatBody(body, env) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || "model" in body) return null;
+  const { messages } = body;
+  if (!Array.isArray(messages) || !messages.length || messages.length > MAX_CHAT_MESSAGES) return null;
+  if (!messages.every((row) => row && typeof row === "object" && CHAT_ROLES.has(row.role))) return null;
+  const payload = { model: env.OPENAI_MODEL };
+  for (const [field, value] of Object.entries(body)) if (CHAT_FIELDS.has(field)) payload[field] = value;
+  if (payload.stream === true) payload.stream_options = { include_usage: true };
+  else delete payload.stream;
+  return payload;
+}
+
+function tokens(usage) {
+  return { prompt_tokens: Number(usage?.prompt_tokens) || 0, completion_tokens: Number(usage?.completion_tokens) || 0 };
+}
+
+async function upstreamRefusal(response) {
+  if (!RELAYED_ERRORS.has(response.status)) return refusal(502);
+  const row = await response.json().catch(() => null);
+  const error = row?.error;
+  if (!error || typeof error.message !== "string") return refusal(response.status);
+  return { status: response.status, body: { error: {
+    message: error.message,
+    ...(typeof error.type === "string" ? { type: error.type } : {}),
+    ...(typeof error.code === "string" ? { code: error.code } : {}),
+  } } };
+}
+
+function relayLine(line, usage) {
+  const data = /^data: (.*?)(\r?\n)?$/.exec(line);
+  if (!data || data[1] === "[DONE]") return line;
+  let row;
+  try { row = JSON.parse(data[1]); } catch { return line; }
+  if (row?.usage) Object.assign(usage, tokens(row.usage));
+  if (row && "model" in row) row.model = HOSTED_MODEL;
+  return `data: ${JSON.stringify(row)}${data[2] ?? ""}`;
+}
+
+async function* relayStream(body, usage) {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of body) {
+    pending += decoder.decode(chunk, { stream: true });
+    let end;
+    while ((end = pending.indexOf("\n")) >= 0) {
+      yield relayLine(pending.slice(0, end + 1), usage);
+      pending = pending.slice(end + 1);
+    }
+  }
+  pending += decoder.decode();
+  if (pending) yield relayLine(pending, usage);
+}
+
+/** One harness model call. Returns `{ status, body }`, or `{ status: 200, stream }` whose usage is reported when it ends. */
+export async function handleChatCompletions(authorization, body, { passKey, env, upstream, report, saved = () => {}, now = Date.now() }) {
+  const pass = readPass(passKey, String(authorization ?? "").replace(/^Bearer /, ""), now);
+  if (!pass) return refusal(401);
+  const payload = hostedChatBody(body, env);
+  if (!payload) return refusal(400);
+  if (!spend(pass, now)) return refusal(409);
+  saved();
+  const row = { uid: pass.uid, tid: pass.tid, n: pass.n };
+  let response;
+  try { response = await upstream(payload); } catch { response = null; }
+  if (!response?.ok) {
+    await report({ ...row, ok: false });
+    return response ? upstreamRefusal(response) : refusal(502);
+  }
+  if (!payload.stream) {
+    const reply = await response.json().catch(() => null);
+    if (!reply || typeof reply !== "object") {
+      await report({ ...row, ok: false });
+      return refusal(502);
+    }
+    await report({ ...row, ok: true, usage: tokens(reply.usage) });
+    return { status: 200, body: { ...reply, model: HOSTED_MODEL } };
+  }
+  const usage = tokens(null);
+  const stream = (async function* () {
+    let finished = false;
+    try {
+      yield* relayStream(response.body, usage);
+      finished = true;
+    } finally {
+      await report({ ...row, ok: finished || usage.prompt_tokens + usage.completion_tokens > 0, usage });
+    }
+  })();
+  return { status: 200, stream };
+}
+
+export function openAIChat(env, fetchImpl = fetch) {
+  return (payload, signal) => fetchImpl("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
 }
 
 export function queueUsage(row, usageKey) {
@@ -206,20 +320,55 @@ export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788
   const retry = setInterval(() => void flush(), REPORT_RETRY_MS);
   retry.unref();
   void flush();
+  const report = async (row) => {
+    queueUsage(row, keys.usage);
+    saveUsState(file);
+    await flush();
+  };
   const server = createServer(async (request, response) => {
     const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
+    let size = 0;
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        response.writeHead(413, { "content-type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify(refusal(413).body));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    }
     let body = {};
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
+      const abort = new AbortController();
+      response.on("close", () => abort.abort());
+      const result = await handleChatCompletions(request.headers.authorization, body, {
+        passKey: keys.pass,
+        env,
+        upstream: (payload) => openAIChat(env)(payload, abort.signal),
+        report,
+        saved: () => saveUsState(file),
+      });
+      if (!result.stream) {
+        response.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        response.end(JSON.stringify(result.body));
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" });
+      try {
+        for await (const text of result.stream) response.write(text);
+      } catch {
+        abort.abort();
+      }
+      response.end();
+      return;
+    }
     const result = await handleUs(request.method ?? "GET", url.pathname, body, {
       passKey: keys.pass,
       complete: (messages) => completeWithOpenAI(messages, env),
-      report: async (row) => {
-        queueUsage(row, keys.usage);
-        saveUsState(file);
-        await flush();
-      },
+      report,
       saved: () => saveUsState(file),
     });
     response.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });

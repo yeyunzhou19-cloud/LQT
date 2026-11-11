@@ -1,6 +1,7 @@
 /** Signed notes between Shenzhen and the US runtime.
- * A pass (Shenzhen to US) proves Shenzhen froze quota for one task: an opaque user id, a task id, and an expiry.
- * A usage report (US to Shenzhen) carries the same ids and token counts only.
+ * A pass (Shenzhen to US) proves Shenzhen froze quota for one task: an opaque user id, a task id, the number of
+ * the model call within that task, and an expiry. One pass buys one model call.
+ * A usage report (US to Shenzhen) carries the same ids and call number and token counts only.
  * Neither ever carries a phone number, an email, or the conversation.
  * Each side signs with its own Ed25519 private key and holds only the other side's public key,
  * so the US cannot mint a pass and Shenzhen cannot forge usage. */
@@ -58,15 +59,17 @@ function unseal(key, kind, token) {
   return body;
 }
 
-export function signPass(key, { uid, tid }, now = Date.now()) {
-  if (!uid || !tid) return "";
-  return seal(key, { v: 1, k: "pass", uid, tid, exp: now + PASS_TTL_MS });
+const callNumber = (value) => Number.isInteger(value) && value >= 0;
+
+export function signPass(key, { uid, tid, n = 0 }, now = Date.now()) {
+  if (!uid || !tid || !callNumber(n)) return "";
+  return seal(key, { v: 1, k: "pass", uid, tid, n, exp: now + PASS_TTL_MS });
 }
 
 export function readPass(key, token, now = Date.now()) {
   const body = unseal(key, "pass", token);
-  if (!body || typeof body.exp !== "number" || body.exp <= now) return null;
-  return { uid: body.uid, tid: body.tid, exp: body.exp };
+  if (!body || !callNumber(body.n) || typeof body.exp !== "number" || body.exp <= now) return null;
+  return { uid: body.uid, tid: body.tid, n: body.n, exp: body.exp };
 }
 
 function count(value) {
@@ -74,13 +77,14 @@ function count(value) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
-export function signUsage(key, { uid, tid, ok, usage }) {
-  if (!uid || !tid) return "";
+export function signUsage(key, { uid, tid, n = 0, ok, usage }) {
+  if (!uid || !tid || !callNumber(n)) return "";
   return seal(key, {
     v: 1,
     k: "usage",
     uid,
     tid,
+    n,
     ok: ok === true,
     usage: { prompt_tokens: count(usage?.prompt_tokens), completion_tokens: count(usage?.completion_tokens) },
   });
@@ -88,10 +92,11 @@ export function signUsage(key, { uid, tid, ok, usage }) {
 
 export function readUsage(key, token) {
   const body = unseal(key, "usage", token);
-  if (!body || typeof body.ok !== "boolean") return null;
+  if (!body || typeof body.ok !== "boolean" || !callNumber(body.n)) return null;
   return {
     uid: body.uid,
     tid: body.tid,
+    n: body.n,
     ok: body.ok,
     usage: { prompt_tokens: count(body.usage?.prompt_tokens), completion_tokens: count(body.usage?.completion_tokens) },
   };

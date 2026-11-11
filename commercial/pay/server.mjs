@@ -20,6 +20,11 @@ const PACKAGES = [
 ];
 const TASK_HOLD = 1;
 const REPORT_GRACE_MS = 10 * 60 * 1000;
+/** Model calls one turn may make: the desktop runtime stops a turn after 64 rounds too. */
+const MAX_TURN_CALLS = 64;
+/** Background helper calls (titles, memory upkeep, routing) are free but need a balance and are capped per day. */
+const HELPER_DAILY = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const users = new Map();
 const usersById = new Map();
@@ -114,21 +119,35 @@ function releaseStale(userId, now) {
   }
 }
 
+/** One report per issued pass. The first billable call charges the task; the rest only add tokens. */
 function settleUsage(report) {
   const task = tasks.get(report.tid);
-  if (!task || task.userId !== report.uid) return { status: 404, body: { ok: false } };
-  if (task.usage) return { status: 409, body: { ok: false } };
+  if (!task || task.userId !== report.uid || report.n >= (task.calls ?? 1)) return { status: 404, body: { ok: false } };
+  task.reported ??= [];
+  if (task.reported.includes(report.n)) return { status: 409, body: { ok: false } };
+  task.reported.push(report.n);
+  task.usage = {
+    prompt_tokens: (task.usage?.prompt_tokens ?? 0) + report.usage.prompt_tokens,
+    completion_tokens: (task.usage?.completion_tokens ?? 0) + report.usage.completion_tokens,
+  };
   const billable = report.ok && report.usage.prompt_tokens + report.usage.completion_tokens > 0;
-  task.usage = report.usage;
+  if (!billable || task.billed || task.kind === "helper") return { status: 200, body: { ok: true } };
+  task.billed = true;
   if (task.hold > 0) {
-    release(task, billable ? task.hold : 0);
-  } else if (billable) {
+    release(task, task.hold);
+  } else {
     const user = usersById.get(task.userId);
     const late = Math.min(TASK_HOLD, Math.max(0, user?.turns ?? 0));
     if (user) user.turns -= late;
     task.charged = late;
   }
   return { status: 200, body: { ok: true } };
+}
+
+function helpersToday(userId, now) {
+  let count = 0;
+  for (const task of tasks.values()) if (task.userId === userId && task.kind === "helper" && now - task.openedAt < DAY_MS) count += 1;
+  return count;
 }
 
 /** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet. */
@@ -219,7 +238,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     releaseStale(user.id, now);
-    const mine = [...tasks.values()].filter((task) => task.userId === user.id).map(({ id, title, body: text, status }) => ({ id, title, body: text, status }));
+    const mine = [...tasks.values()].filter((task) => task.userId === user.id && task.kind !== "helper").map(({ id, title, body: text, status }) => ({ id, title, body: text, status }));
     return { status: 200, body: { ok: true, tasks: mine, turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/tasks") {
@@ -229,19 +248,27 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+    const helper = body.kind === "helper";
+    if (helper && helpersToday(user.id, now) >= HELPER_DAILY) return { status: 429, body: { ok: false, message: "网络错误，稍后重试" } };
     const first = Array.isArray(body.messages) ? body.messages.find((row) => row && row.role === "user" && typeof row.content === "string") : null;
+    const hold = helper ? 0 : TASK_HOLD;
     const task = {
       id: crypto.randomUUID(),
       userId: user.id,
-      title: String(first?.content ?? "").slice(0, 80),
+      kind: helper ? "helper" : "turn",
+      title: helper ? "" : String(first?.content ?? "").slice(0, 80) || "对话",
       body: "",
       status: "running",
-      hold: TASK_HOLD,
+      openedAt: now,
+      hold,
       holdUntil: now + PASS_TTL_MS + REPORT_GRACE_MS,
       charged: 0,
+      billed: false,
+      calls: 1,
+      reported: [],
       usage: null,
     };
-    user.turns -= TASK_HOLD;
+    user.turns -= hold;
     tasks.set(task.id, task);
     const pass = signPass(key, { uid: user.id, tid: task.id }, now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
@@ -251,14 +278,26 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (!report) return { status: 401, body: { ok: false } };
     return settleUsage(report);
   }
-  const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle))?$/);
+  const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle|pass))?$/);
   if (taskMatch) {
     const user = userFrom(authorization);
     const task = tasks.get(decodeURIComponent(taskMatch[1]));
     if (!user || !task || task.userId !== user.id) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     const view = () => ({ id: task.id, title: task.title, body: task.body, status: task.status });
+    if (method === "POST" && taskMatch[2] === "pass") {
+      const key = payKeys().pass;
+      if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+      const limit = task.kind === "helper" ? 1 : MAX_TURN_CALLS;
+      if (task.status !== "running") return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
+      if (task.calls >= limit) return { status: 429, body: { ok: false, message: "这一轮的步骤太多，已经停下。" } };
+      const n = task.calls;
+      task.calls += 1;
+      task.holdUntil = Math.max(task.holdUntil, now + PASS_TTL_MS + REPORT_GRACE_MS);
+      return { status: 200, body: { ok: true, pass: signPass(key, { uid: user.id, tid: task.id, n }, now) } };
+    }
     if (method === "POST" && taskMatch[2] === "settle") {
       task.status = "done";
+      if (task.hold > 0 && !task.billed) release(task, 0);
       task.body = typeof body.text === "string" ? body.text : typeof body.error === "string" ? body.error : task.body;
       return { status: 200, body: { ok: true, task: view() } };
     }
