@@ -289,6 +289,32 @@ test("accounts, sessions and holds survive a restart, without plain passwords or
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
 });
 
+test("feedback keeps a short note, the account only when signed in, and is capped per hour", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "pay-feedback-")), "state.json");
+  const created = signUp("feedback@b.c");
+  const at = clock + 10 * 60 * 60 * 1000;
+  const send = (body, authorization = "", now = at) => handlePay("POST", "/api/feedback", body, authorization, now);
+  assert.equal(send({ kind: "nope", text: "something broke" }).status, 400);
+  assert.equal(send({ kind: "bug", text: "hi" }).status, 400);
+  assert.equal(send({ kind: "bug", text: "x".repeat(2001) }).status, 400);
+  assert.equal(send({ kind: "bug", text: "something broke", contact: "not-mail" }).status, 400);
+  assert.equal(send({ kind: "bug", text: "付了钱额度没变", contact: "Me@B.c" }, `Bearer ${created.body.token}`).body.ok, true);
+  assert.equal(send({ kind: "idea", text: "anonymous idea" }).body.ok, true);
+  savePayState(file);
+  const rows = JSON.parse(readFileSync(file, "utf8")).feedback.map(([, row]) => row);
+  const signed = rows.find((row) => row.text === "付了钱额度没变");
+  assert.equal(signed.userId, created.body.user.id);
+  assert.equal(signed.contact, "me@b.c");
+  assert.equal(rows.find((row) => row.text === "anonymous idea").userId, undefined);
+  assert.equal(JSON.stringify(rows).includes(created.body.token), false);
+
+  let answered = 0;
+  while (send({ kind: "other", text: "flood flood" }).status === 200) answered += 1;
+  assert.ok(answered < 60);
+  assert.equal(send({ kind: "other", text: "flood flood" }).status, 429);
+  assert.equal(send({ kind: "other", text: "an hour later" }, "", at + 60 * 60 * 1000).body.ok, true);
+});
+
 test("the server names every missing or unusable setting", () => {
   assert.deepEqual(payConfigProblems({}), ["LINGQITU_PAY_STATE", "LINGQITU_PASS_SIGNING_KEY", "LINGQITU_USAGE_VERIFY_KEY"]);
   assert.deepEqual(payConfigProblems({

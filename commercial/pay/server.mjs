@@ -46,7 +46,13 @@ const sessions = new Map();
 const tasks = new Map();
 const accounts = new Map();
 const orders = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders };
+const feedback = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback };
+const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
+const FEEDBACK_MAX_CHARS = 2000;
+const FEEDBACK_KEPT = 5000;
+const FEEDBACK_HOURLY = 60;
+const feedbackTimes = [];
 /** Codes live only in memory and only as hashes: a restart voids the ones in flight. */
 const emailCodes = new Map();
 const emailsSent = [];
@@ -147,6 +153,25 @@ function takeEmailCode(purpose, email, code, now) {
   return false;
 }
 
+/** Feedback is a short note and an optional reply address; the account is attached only when the sender is signed in. */
+function takeFeedback(body, authorization, now) {
+  const kind = String(body.kind ?? "");
+  const text = String(body.text ?? "").trim();
+  const contact = String(body.contact ?? "").trim().toLowerCase();
+  if (!FEEDBACK_KINDS.has(kind)) return { status: 400, body: { ok: false, message: "请选择反馈类型" } };
+  if (text.length < 4) return { status: 400, body: { ok: false, message: "多写几个字，说说遇到了什么" } };
+  if (text.length > FEEDBACK_MAX_CHARS) return { status: 400, body: { ok: false, message: `最多 ${FEEDBACK_MAX_CHARS} 字` } };
+  if (contact && !isMailAddress(contact)) return { status: 400, body: { ok: false, message: "邮箱格式不对" } };
+  while (feedbackTimes.length && now - feedbackTimes[0] >= HOUR_MS) feedbackTimes.shift();
+  if (feedbackTimes.length >= FEEDBACK_HOURLY) return { status: 429, body: { ok: false, message: "反馈的人有点多，过一会儿再试" } };
+  feedbackTimes.push(now);
+  const user = userFrom(authorization);
+  const row = { id: crypto.randomUUID(), kind, text, at: new Date(now).toISOString(), ...(contact ? { contact } : {}), ...(user ? { userId: user.id } : {}) };
+  feedback.set(row.id, row);
+  while (feedback.size > FEEDBACK_KEPT) feedback.delete(feedback.keys().next().value);
+  return { status: 200, body: { ok: true } };
+}
+
 function sessionKey(raw) {
   return createHash("sha256").update(raw).digest("hex");
 }
@@ -243,6 +268,7 @@ function helpersToday(userId, now) {
 export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false } = {}) {
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: false } };
+  if (method === "POST" && path === "/api/feedback") return takeFeedback(body, authorization, now);
   if (method === "POST" && path === "/api/auth/email-code") {
     if (!mail) return { status: 503, body: { ok: false, message: "邮件验证暂时不可用，稍后再试" } };
     return issueEmailCode(body, now);
