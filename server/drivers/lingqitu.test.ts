@@ -1,6 +1,7 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderInstance } from "../contracts.ts";
+import { LINGQITU_QUOTA_SPENT } from "../../shared/lingqitu-service.ts";
 import { recordEvents } from "../testing/events.ts";
 import { createLingqituPasses, createLingqituRuntime, LingqituDriver } from "./lingqitu.ts";
 
@@ -44,7 +45,7 @@ describe("灵启途 driver", () => {
         return pass;
       };
       if (entry.path === "/api/cloud/tasks") {
-        if (!quotaLeft) return json(res, 200, { ok: false, message: "额度已用完。" });
+        if (!quotaLeft) return json(res, 200, { ok: false, message: "额度已用完。", turns: 0, total: 0 });
         const id = `t${++tasks}`;
         return json(res, 200, { ok: true, task: { id }, pass: passFor(id) });
       }
@@ -126,16 +127,25 @@ describe("灵启途 driver", () => {
     expect(seen).toEqual([]);
   });
 
-  it("shows Shenzhen's refusal when the quota is spent", async () => {
+  it("fails a turn refused for an empty balance with the one line the chat offers to buy on", async () => {
     quotaLeft = false;
     const instance = await create();
     const recorder = recordEvents(instance.adapter);
     try {
       await instance.adapter.sendTurn({ threadId: "th", text: "你好" });
       await recorder.until(event => event.type === "turn.completed");
-      expect(JSON.stringify(recorder.events)).toContain("额度已用完。");
+      expect(JSON.stringify(recorder.events)).toContain(LINGQITU_QUOTA_SPENT);
     } finally { recorder.stop(); }
     expect(seen.some(entry => entry.path === "/v1/chat/completions")).toBe(false);
+  });
+
+  it("asks to sign in again when Shenzhen no longer knows the session", async () => {
+    session = "b".repeat(64);
+    const passes = createLingqituPasses(base, () => session, async (url, init) => {
+      if (String(url).endsWith("/api/cloud/tasks")) return new Response(JSON.stringify({ ok: false, message: "网络错误，稍后重试" }), { status: 401 });
+      return fetch(url, init);
+    });
+    await expect(passes.next({})).rejects.toThrow("请先在灵启途登录。");
   });
 
   it("treats a call after the turn has settled as a helper call", async () => {

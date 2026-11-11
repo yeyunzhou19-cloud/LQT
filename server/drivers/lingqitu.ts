@@ -5,6 +5,7 @@ import {
   LINGQITU_LOCAL_PAY_ORIGIN,
   LINGQITU_LOCAL_US_ORIGIN,
   LINGQITU_PRODUCT_NAME,
+  LINGQITU_QUOTA_SPENT,
   LINGQITU_SITE_ORIGIN,
   LINGQITU_US_ORIGIN,
   lingqituTaskUrl,
@@ -38,9 +39,15 @@ interface Answer {
   message?: unknown;
   pass?: unknown;
   task?: { id?: unknown };
+  turns?: unknown;
 }
 
-async function post(url: string, session: string, body: object, fetchImpl: typeof fetch): Promise<{ status: number; body: Answer }> {
+interface Reply {
+  status: number;
+  body: Answer;
+}
+
+async function post(url: string, session: string, body: object, fetchImpl: typeof fetch): Promise<Reply> {
   const response = await fetchImpl(url, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${session}` },
@@ -53,15 +60,17 @@ async function post(url: string, session: string, body: object, fetchImpl: typeo
   return { status: response.status, body: answer && typeof answer === "object" ? answer : {} };
 }
 
-function refusal(answer: Answer): Error {
-  return new Error(typeof answer.message === "string" && answer.message ? answer.message : NETWORK);
+function refusal({ status, body }: Reply): Error {
+  if (status === 401) return new Error(SIGNED_OUT);
+  if (typeof body.turns === "number") return new Error(LINGQITU_QUOTA_SPENT);
+  return new Error(typeof body.message === "string" && body.message ? body.message : NETWORK);
 }
 
 /** Shenzhen hands out one pass per model call: the first opens the task, the rest are numbered on it. */
 export function createLingqituPasses(payOrigin: string, session: () => string, fetchImpl: typeof fetch = fetch) {
-  const passOf = (answer: Answer): string => {
-    if (answer.ok !== true || typeof answer.pass !== "string" || !answer.pass) throw refusal(answer);
-    return answer.pass;
+  const passOf = (reply: Reply): string => {
+    if (reply.body.ok !== true || typeof reply.body.pass !== "string" || !reply.body.pass) throw refusal(reply);
+    return reply.body.pass;
   };
   const signedIn = (): string => {
     const token = session();
@@ -72,11 +81,11 @@ export function createLingqituPasses(payOrigin: string, session: () => string, f
     async next(task: TurnTask | undefined): Promise<string> {
       const token = signedIn();
       if (task?.taskId && !task.ended) {
-        return passOf((await post(lingqituTaskUrl(task.taskId, undefined, payOrigin) + "/pass", token, {}, fetchImpl)).body);
+        return passOf(await post(lingqituTaskUrl(task.taskId, undefined, payOrigin) + "/pass", token, {}, fetchImpl));
       }
       const helper = !task || task.ended === true;
       const opened = await post(`${payOrigin}/api/cloud/tasks`, token, { ...(helper ? { kind: "helper" } : {}), messages: [] }, fetchImpl);
-      const pass = passOf(opened.body);
+      const pass = passOf(opened);
       const taskId = typeof opened.body.task?.id === "string" ? opened.body.task.id : "";
       if (!taskId) throw new Error(NETWORK);
       if (!helper) task.taskId = taskId;
