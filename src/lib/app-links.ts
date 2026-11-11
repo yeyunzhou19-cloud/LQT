@@ -5,7 +5,6 @@ export const HELP_CENTER_URL = DOCS_URL;
 export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
 export const PASSKEY_HELP_URL = DOCS_URL;
 export const FEEDBACK_URL = `${APP_REPOSITORY}/issues`;
-export const RELEASES_URL = `${APP_REPOSITORY}/releases`;
 export const PRICING_URL = "https://vgyryo.com";
 export const CLOUD_PLAN_URL = "https://vgyryo.com/app/";
 export function withSource(url: string, source: string): string {
@@ -13,7 +12,6 @@ export function withSource(url: string, source: string): string {
   target.searchParams.set("src", source);
   return target.href;
 }
-export const LICENSE_URL = `${APP_REPOSITORY}/blob/main/LICENSE`;
 export const IOS_APP_STORE_URL = "https://vgyryo.com/#client";
 export const ANDROID_APK_URL = "https://vgyryo.com/#client";
 

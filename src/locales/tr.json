@@ -1118,7 +1118,6 @@
   "update.card.title": "Güncelleme mevcut",
   "update.card.current": "mevcut sürümünüz: {version}",
   "update.card.whatsNew": "Yenilikler",
-  "update.card.allNotes": "Tüm sürüm notları",
   "update.card.progress": "İndirme ilerlemesi",
   "update.card.downloadingStart": "İndirme başlatılıyor…",
   "update.card.downloading": "İndiriliyor: %{percent}",

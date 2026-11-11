@@ -4,8 +4,6 @@ import {
   APP_NAME,
   APP_REPOSITORY,
   DOCS_URL,
-  LICENSE_URL,
-  RELEASES_URL,
   appVersion,
   openExternalLink,
   platformLabel,
@@ -71,8 +69,6 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose: () => v
         <div className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1.5 text-[13px]">
           <AboutLink href={APP_REPOSITORY} label="GitHub" />
           <AboutLink href={DOCS_URL} label={t("about.docs")} />
-          <AboutLink href={RELEASES_URL} label={t("about.releases")} />
-          <AboutLink href={LICENSE_URL} label={t("about.license")} />
         </div>
         <button
           ref={closeRef}

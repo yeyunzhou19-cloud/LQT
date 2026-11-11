@@ -1754,7 +1754,6 @@
   "update.card.title": "更新があります",
   "update.card.current": "現在のバージョン：{version}",
   "update.card.whatsNew": "新機能と変更点",
-  "update.card.allNotes": "すべてのリリースノート",
   "update.card.progress": "ダウンロードの進行状況",
   "update.card.downloadingStart": "ダウンロードを開始しています…",
   "update.card.downloading": "ダウンロード中 {percent}%",

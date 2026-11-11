@@ -1554,7 +1554,6 @@
   "update.card.title": "Aggiornamento disponibile",
   "update.card.current": "hai la {version}",
   "update.card.whatsNew": "Novità",
-  "update.card.allNotes": "Tutte le note di versione",
   "update.card.progress": "Avanzamento del download",
   "update.card.downloadingStart": "Avvio del download…",
   "update.card.downloading": "Download {percent}%",

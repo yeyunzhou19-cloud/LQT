@@ -1585,7 +1585,6 @@
   "update.card.title": "Доступно обновление",
   "update.card.current": "у вас {version}",
   "update.card.whatsNew": "Что нового",
-  "update.card.allNotes": "Все примечания к выпуску",
   "update.card.progress": "Прогресс загрузки",
   "update.card.downloadingStart": "Начинается загрузка…",
   "update.card.downloading": "Загрузка {percent}%",

@@ -1794,7 +1794,6 @@
   "update.card.title": "有可用更新",
   "update.card.current": "当前版本 {version}",
   "update.card.whatsNew": "新功能",
-  "update.card.allNotes": "全部发布说明",
   "update.card.progress": "下载进度",
   "update.card.downloadingStart": "正在开始下载…",
   "update.card.downloading": "正在下载 {percent}%",

@@ -1118,7 +1118,6 @@
   "update.card.title": "Có bản cập nhật mới",
   "update.card.current": "phiên bản hiện tại: {version}",
   "update.card.whatsNew": "Có gì mới",
-  "update.card.allNotes": "Tất cả ghi chú phát hành",
   "update.card.progress": "Tiến trình tải xuống",
   "update.card.downloadingStart": "Đang bắt đầu tải xuống…",
   "update.card.downloading": "Đang tải xuống {percent}%",
