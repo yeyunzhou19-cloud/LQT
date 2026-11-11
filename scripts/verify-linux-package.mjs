@@ -471,7 +471,7 @@ try {
   const desktop = readFileSync(desktopFile, "utf8");
   for (const expected of [
     "Name=灵启途",
-    "Exec=/opt/灵启途/lingqitu %U",
+    'Exec="/opt/灵启途/lingqitu" %U',
     "Icon=lingqitu",
     "StartupWMClass=com.lingqitu.app",
     "Categories=Utility;",
