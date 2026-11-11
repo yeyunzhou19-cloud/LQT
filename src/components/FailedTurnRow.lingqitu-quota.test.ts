@@ -7,7 +7,7 @@ import { LINGQITU_QUOTA_SPENT } from "../../shared/lingqitu-service";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => {
-  vi.stubGlobal("window", {});
+  vi.stubGlobal("window", { dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {} });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
   return { dispatch: vi.fn() };
 });
@@ -43,7 +43,7 @@ describe("a turn Shenzhen refused for an empty balance", () => {
     expect(buttons).toEqual(["购买套餐"]);
   });
 
-  it("opens the account panel's packages when Buy is pressed", async () => {
+  it("opens the account page's packages when Buy is pressed", async () => {
     const { act } = await import("react");
     const { createRoot } = await import("react-dom/client");
     const { Window } = await import("happy-dom");
@@ -55,7 +55,7 @@ describe("a turn Shenzhen refused for an empty balance", () => {
     try {
       await act(async () => root.render(createElement(FailedTurnRow, { tool: failedTurnTool(LINGQITU_QUOTA_SPENT), engine })));
       (host.querySelector("button") as unknown as HTMLButtonElement).click();
-      expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "engines" });
+      expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "usage" });
     } finally {
       await act(async () => root.unmount());
       await window.happyDOM.close();

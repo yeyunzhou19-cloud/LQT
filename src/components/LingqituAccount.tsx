@@ -29,6 +29,7 @@ import {
   rememberLingqituUserId,
   signOutOfLingqitu,
 } from "@/lib/lingqitu-chat";
+import { LINGQITU_QUOTA_CHANGED } from "./LingqituQuotaNotice";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
 export const LINGQITU_TERMS_URL = `${LINGQITU_SITE_ORIGIN}/terms/`;
@@ -289,6 +290,7 @@ export function LingqituAccountPanel() {
     setPaid(true);
     setNote("");
     load();
+    window.dispatchEvent(new Event(LINGQITU_QUOTA_CHANGED));
   }, [load]);
   const watchPayment = usePaymentWatch(arrived);
   const refreshOrder = useCallback((orderId: string) => {

@@ -1,4 +1,8 @@
-const ALIASES: Record<string, string> = { pt: "pt-br", "zh-hant": "zh-tw", "zh-hk": "zh-tw", "zh-mo": "zh-tw" };
+const ALIASES: Record<string, string> = {
+  pt: "pt-br",
+  "zh-cn": "zh", "zh-hans": "zh", "zh-sg": "zh",
+  "zh-hant": "zh-tw", "zh-hk": "zh-tw", "zh-mo": "zh-tw",
+};
 
 /** The entry for the language set in Settings, else for its parent ("pt-br" → "pt"), else English. */
 export function byLanguage<T>(table: { en: T } & Partial<Record<string, T>>, language: string | undefined): T {

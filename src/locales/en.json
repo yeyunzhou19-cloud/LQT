@@ -10031,5 +10031,20 @@
   "lingqitu.account.yuan": " yuan",
   "lingqitu.account.signOut": "Sign out",
   "lingqitu.quota.spent": "No conversations left, so nothing was charged. Buy a package to carry on.",
-  "lingqitu.quota.buy": "Buy a package"
+  "lingqitu.quota.buy": "Buy a package",
+  "lingqitu.quota.cardTitle": "No conversations left",
+  "lingqitu.quota.cardBody": "Buy a package and 灵启途 can get to work.",
+  "skins.name.midnight": "Midnight",
+  "skins.name.daylight": "Daylight",
+  "skins.name.atelier": "Atelier",
+  "skins.name.foundry": "Foundry",
+  "skins.name.lagoon": "Lagoon",
+  "skins.name.graphite": "Graphite",
+  "skins.name.linen": "Linen",
+  "skins.name.dusk": "Dusk",
+  "skins.name.meadow": "Meadow",
+  "skins.name.pop": "Pop",
+  "skins.name.halloween": "Halloween",
+  "skins.name.diwali": "Diwali",
+  "skins.name.aurora": "Aurora"
 }

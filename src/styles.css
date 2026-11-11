@@ -1509,21 +1509,21 @@ body {
   }
   /* A secondary action in Midnight and Daylight: a faint ink wash with a hairline of ink. Layered, so a
      call site's own fill (an ink pill, a danger outline) still wins. */
-  :root[data-skin="midnight"] .ui-button {
+  :root[data-skin="midnight"] .ui-button:not(.ui-button-primary) {
     border-color: color-mix(in srgb, var(--color-ink) 10%, transparent);
     background: color-mix(in srgb, var(--color-ink) 4%, transparent);
   }
-  :root[data-skin="midnight"] .ui-button:enabled:is(:hover, :active) {
+  :root[data-skin="midnight"] .ui-button:not(.ui-button-primary):enabled:is(:hover, :active) {
     background: color-mix(in srgb, var(--color-ink) 8%, transparent);
   }
   :root:is([data-skin="midnight"], [data-skin="daylight"]) :is(.ui-button, .ui-icon-button) {
     border-radius: 9999px;
   }
-  :root[data-skin="daylight"] .ui-button {
+  :root[data-skin="daylight"] .ui-button:not(.ui-button-primary) {
     border-color: color-mix(in srgb, var(--color-ink) 12%, transparent);
     background: color-mix(in srgb, var(--color-ink) 6%, transparent);
   }
-  :root[data-skin="daylight"] .ui-button:enabled:is(:hover, :active) {
+  :root[data-skin="daylight"] .ui-button:not(.ui-button-primary):enabled:is(:hover, :active) {
     background: color-mix(in srgb, var(--color-ink) 10%, transparent);
   }
   /* A dialog for the first-run surfaces: the menu tone on a hairline of ink, lifted only in Daylight. */

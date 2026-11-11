@@ -1,7 +1,7 @@
 import { pageIsThisComputer } from "@/lib/companion-bridge";
 import type { ReactNode } from "react";
 import type { AppSettingsSection } from "@/state/store";
-import { t } from "@/lib/i18n";
+import { t, tFromServer } from "@/lib/i18n";
 import { appVersion } from "@/lib/app-links";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import type { LocaleKey } from "@/locales";
@@ -14,6 +14,7 @@ import { TalkShortcutRow } from "./TalkShortcutRow";
 import { AttachmentStorageSettings } from "./AttachmentStorageSettings";
 import { DiagnosticsRow } from "./DiagnosticsRow";
 import { EnginesSettings } from "./EnginesSettings";
+import { LingqituAccountPanel } from "./LingqituAccount";
 import { LocalComputerSection } from "./LocalComputerSection";
 import { PeopleSection } from "./PeopleSection";
 import { ActivitySection } from "./ActivitySection";
@@ -132,7 +133,8 @@ export function SimpleGeneralPage({ has, peopleOpen, onLooks, onMore }: { has: H
 
 function LooksRow({ onLooks }: { onLooks: () => void }) {
   const choice = useSkinChoice();
-  const current = SKINS.find((skin) => skin.id === resolveSkin(choice))?.name;
+  const skin = SKINS.find((item) => item.id === resolveSkin(choice));
+  const current = skin ? tFromServer(`skins.name.${skin.id}`, skin.name) : undefined;
   // A fixed theme is named under the label; Follow system says which it switches between.
   const hint = choice === "system" ? t("settings.simple.themes.followHint") : current;
   return (
@@ -242,6 +244,7 @@ export function SimpleBillingPage({ has, disclose, cloudAccount }: { has: Has; d
   const signedOut = plan?.view.kind === "signed-out" || plan?.view.kind === "removed";
   return (
     <>
+      <LingqituAccountPanel />
       <div data-settings-block="usage" className="scroll-mt-4">
         {usage ? <CloudUsageSummaryView usage={usage} upgrade={upgrade}>{dialog}</CloudUsageSummaryView> : <AdminOnly note="settings.adminOnly.usage"><PlanUsageSummary /></AdminOnly>}
       </div>
