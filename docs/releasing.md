@@ -41,11 +41,8 @@ A release is rejected if any installer, stable download
 name, updater feed, blockmap, size, or digest is absent or inconsistent.
 
 GitHub generates the release body from pull requests since the previous
-canonical tag. The docs changelog combines published canonical releases with
-the legacy archive into one complete history and caches it for five minutes.
-Configure the optional Vercel hook below to rebuild the docs immediately after
-publication; otherwise the live cache or the next normal docs deployment
-refreshes it.
+canonical tag. Release notes stay on GitHub; neither the app nor the official
+site links to them.
 
 ## Updater migration invariant
 
@@ -126,13 +123,6 @@ Fine-grained tokens** → repository access: only `openmausbot-releases` →
 permissions: **Contents: Read and write**. Set a long expiry and a calendar
 reminder. The canonical release uses the workflow's scoped `GITHUB_TOKEN` and
 does not need a PAT.
-
-### 4. Optional `DOCS_DEPLOY_HOOK_URL`
-
-In Vercel, open the docs project and create a **Deploy Hook** for its production
-branch. Store that private URL as the `DOCS_DEPLOY_HOOK_URL` repository secret.
-Publishing a release then requests a fresh docs deployment so the generated
-changelog appears immediately. Do not put the hook URL in source control.
 
 ### Local fallback
 
