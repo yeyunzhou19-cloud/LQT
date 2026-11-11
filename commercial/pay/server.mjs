@@ -1,9 +1,16 @@
-/** Local Shenzhen account sidecar. It does not serve the model and does not
+/** Shenzhen account sidecar. It does not serve the model and does not
  * collect money: no Alipay credentials are read. Bind is 127.0.0.1:8787 unless
- * LINGQITU_PAY_PORT is set. */
+ * LINGQITU_PAY_PORT is set.
+ *
+ * Required settings:
+ * - LINGQITU_PAY_STATE: path of the state file; accounts, sessions, orders, tasks and holds survive a restart.
+ * - LINGQITU_PASS_SIGNING_KEY: Shenzhen's Ed25519 private key (`node commercial/keys.mjs`) that signs passes.
+ * - LINGQITU_USAGE_VERIFY_KEY: the US runtime's Ed25519 public key that its usage reports must verify against. */
 
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { PASS_TTL_MS, passSecret, readUsage, signPass } from "../pass.mjs";
+import { PASS_TTL_MS, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
+import { missingSettings, readState, writeState } from "../state.mjs";
 
 const PACKAGES = [
   { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70 },
@@ -20,6 +27,55 @@ const sessions = new Map();
 const tasks = new Map();
 const accounts = new Map();
 const orders = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders };
+
+export function loadPayState(file) {
+  const saved = readState(file);
+  for (const [name, table] of Object.entries(TABLES)) {
+    table.clear();
+    for (const [key, value] of saved?.[name] ?? []) table.set(key, value);
+  }
+}
+
+export function savePayState(file) {
+  writeState(file, Object.fromEntries(Object.entries(TABLES).map(([name, table]) => [name, [...table]])));
+}
+
+export function payKeys(env = process.env) {
+  return { pass: privateKey(env.LINGQITU_PASS_SIGNING_KEY), usage: publicKey(env.LINGQITU_USAGE_VERIFY_KEY) };
+}
+
+export function payConfigProblems(env = process.env) {
+  const keys = payKeys(env);
+  return missingSettings({
+    LINGQITU_PAY_STATE: Boolean(env.LINGQITU_PAY_STATE),
+    LINGQITU_PASS_SIGNING_KEY: Boolean(keys.pass),
+    LINGQITU_USAGE_VERIFY_KEY: Boolean(keys.usage),
+  });
+}
+
+function sessionKey(raw) {
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+function openSession(user) {
+  const session = token();
+  sessions.set(sessionKey(session), user.id);
+  return session;
+}
+
+function hashPassword(password) {
+  const salt = randomBytes(16).toString("hex");
+  return `${salt}:${scryptSync(password, salt, 32).toString("hex")}`;
+}
+
+function passwordMatches(stored, password) {
+  const [salt, hash] = String(stored).split(":");
+  if (!salt || !hash) return false;
+  const left = Buffer.from(hash, "hex");
+  const right = scryptSync(password, salt, 32);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 
 function token() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -27,7 +83,8 @@ function token() {
 
 function userFrom(authorization) {
   const raw = String(authorization ?? "").replace(/^Bearer /, "");
-  return sessions.get(raw) ?? null;
+  if (!raw) return null;
+  return usersById.get(sessions.get(sessionKey(raw))) ?? null;
 }
 
 function newUser(email, phone) {
@@ -60,10 +117,17 @@ function releaseStale(userId, now) {
 function settleUsage(report) {
   const task = tasks.get(report.tid);
   if (!task || task.userId !== report.uid) return { status: 404, body: { ok: false } };
-  if (task.hold === 0) return { status: 409, body: { ok: false } };
-  const used = report.usage.prompt_tokens + report.usage.completion_tokens > 0;
+  if (task.usage) return { status: 409, body: { ok: false } };
+  const billable = report.ok && report.usage.prompt_tokens + report.usage.completion_tokens > 0;
   task.usage = report.usage;
-  release(task, report.ok && used ? task.hold : 0);
+  if (task.hold > 0) {
+    release(task, billable ? task.hold : 0);
+  } else if (billable) {
+    const user = usersById.get(task.userId);
+    const late = Math.min(TASK_HOLD, Math.max(0, user?.turns ?? 0));
+    if (user) user.turns -= late;
+    task.charged = late;
+  }
   return { status: 200, body: { ok: true } };
 }
 
@@ -75,18 +139,15 @@ export function handlePay(method, path, body, authorization, now = Date.now()) {
     if (!email.includes("@") || password.length < 8) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     if (users.has(email)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     const user = newUser(email, "");
-    users.set(email, { password, user });
-    const session = token();
-    sessions.set(session, user);
-    return { status: 200, body: { ok: true, token: session, user } };
+    users.set(email, { password: hashPassword(password), userId: user.id });
+    return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
   if (method === "POST" && path === "/api/auth/login") {
     const email = String(body.email ?? "").trim().toLowerCase();
     const row = users.get(email);
-    if (!row || row.password !== String(body.password ?? "")) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const session = token();
-    sessions.set(session, row.user);
-    return { status: 200, body: { ok: true, token: session, user: row.user } };
+    const user = row && passwordMatches(row.password, String(body.password ?? "")) ? usersById.get(row.userId) : null;
+    if (!user) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
   // Local sidecar only. The published web app signs in with email and password; this body is not a production contract.
   if (method === "POST" && path === "/api/auth/code") {
@@ -94,13 +155,11 @@ export function handlePay(method, path, body, authorization, now = Date.now()) {
     const code = String(body.code ?? "");
     if (!/^1\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     const user = newUser("", phone);
-    const session = token();
-    sessions.set(session, user);
-    return { status: 200, body: { ok: true, token: session, user } };
+    return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
   if (method === "POST" && path === "/api/auth/logout") {
     const raw = String(authorization ?? "").replace(/^Bearer /, "");
-    sessions.delete(raw);
+    if (raw) sessions.delete(sessionKey(raw));
     return { status: 200, body: { ok: true } };
   }
   // Unsigned Alipay callbacks stay failure and do not change an order.
@@ -167,8 +226,8 @@ export function handlePay(method, path, body, authorization, now = Date.now()) {
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     releaseStale(user.id, now);
     if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
-    const secret = passSecret();
-    if (!secret) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+    const key = payKeys().pass;
+    if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     const first = Array.isArray(body.messages) ? body.messages.find((row) => row && row.role === "user" && typeof row.content === "string") : null;
     const task = {
       id: crypto.randomUUID(),
@@ -183,11 +242,11 @@ export function handlePay(method, path, body, authorization, now = Date.now()) {
     };
     user.turns -= TASK_HOLD;
     tasks.set(task.id, task);
-    const pass = signPass(secret, { uid: user.id, tid: task.id }, now);
+    const pass = signPass(key, { uid: user.id, tid: task.id }, now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/usage") {
-    const report = readUsage(passSecret(), body.report);
+    const report = readUsage(payKeys().usage, body.report);
     if (!report) return { status: 401, body: { ok: false } };
     return settleUsage(report);
   }
@@ -208,6 +267,10 @@ export function handlePay(method, path, body, authorization, now = Date.now()) {
 }
 
 export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787)) {
+  const problems = payConfigProblems();
+  if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
+  const file = process.env.LINGQITU_PAY_STATE;
+  loadPayState(file);
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -215,6 +278,7 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization);
+    savePayState(file);
     const text = result.type === "text";
     response.writeHead(result.status, { "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
     response.end(text ? String(result.body) : JSON.stringify(result.body));

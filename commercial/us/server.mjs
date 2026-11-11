@@ -1,10 +1,20 @@
 /** US runtime. The OpenAI key and the model name live only in this process.
  * Every run needs a Shenzhen pass, and one pass buys one run. The Shenzhen session token is never accepted here.
  * A caller-supplied model is refused. lk666 is called only for a job the model cannot do itself.
- * Only the signed usage report goes back to Shenzhen. */
+ * Only the signed usage report goes back to Shenzhen; an undelivered report is kept and retried.
+ *
+ * Required settings:
+ * - OPENAI_API_KEY, OPENAI_MODEL.
+ * - LINGQITU_US_STATE: path of the state file; spent passes and undelivered reports survive a restart.
+ * - LINGQITU_PASS_VERIFY_KEY: Shenzhen's Ed25519 public key that passes must verify against.
+ * - LINGQITU_USAGE_SIGNING_KEY: this runtime's Ed25519 private key (`node commercial/keys.mjs`) that signs usage reports.
+ * - LINGQITU_PAY_ORIGIN: the Shenzhen origin that receives usage reports; https, or http on loopback. */
 
 import { createServer } from "node:http";
-import { passSecret, readPass, signUsage } from "../pass.mjs";
+import { privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
+import { missingSettings, readState, writeState } from "../state.mjs";
+
+const REPORT_RETRY_MS = 30 * 1000;
 
 const ROLES = new Set(["system", "user", "assistant"]);
 const LK666_TOOL = {
@@ -57,6 +67,22 @@ async function callLk666(job, env, fetchImpl) {
 }
 
 const spent = new Map();
+const outbox = [];
+
+export function loadUsState(file) {
+  const saved = readState(file);
+  spent.clear();
+  for (const [tid, exp] of saved?.spent ?? []) spent.set(tid, exp);
+  outbox.splice(0, outbox.length, ...(saved?.outbox ?? []));
+}
+
+export function saveUsState(file) {
+  writeState(file, { spent: [...spent], outbox });
+}
+
+export function pendingReports() {
+  return outbox.length;
+}
 
 function spend(pass, now) {
   for (const [tid, exp] of spent) if (exp <= now) spent.delete(tid);
@@ -65,14 +91,40 @@ function spend(pass, now) {
   return true;
 }
 
-export async function handleUs(method, path, body, { complete, report, now = Date.now() }) {
+function originAllowed(text) {
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" || (url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost"));
+  } catch {
+    return false;
+  }
+}
+
+export function usKeys(env = process.env) {
+  return { pass: publicKey(env.LINGQITU_PASS_VERIFY_KEY), usage: privateKey(env.LINGQITU_USAGE_SIGNING_KEY) };
+}
+
+export function usConfigProblems(env = process.env) {
+  const keys = usKeys(env);
+  return missingSettings({
+    OPENAI_API_KEY: Boolean(env.OPENAI_API_KEY),
+    OPENAI_MODEL: Boolean(env.OPENAI_MODEL),
+    LINGQITU_US_STATE: Boolean(env.LINGQITU_US_STATE),
+    LINGQITU_PASS_VERIFY_KEY: Boolean(keys.pass),
+    LINGQITU_USAGE_SIGNING_KEY: Boolean(keys.usage),
+    LINGQITU_PAY_ORIGIN: originAllowed(env.LINGQITU_PAY_ORIGIN),
+  });
+}
+
+export async function handleUs(method, path, body, { passKey, complete, report, saved = () => {}, now = Date.now() }) {
   if (method !== "POST" || (path !== "/api/chat" && path !== "/api/cloud/run")) return refusal(404);
   if (body.model !== undefined) return refusal(400);
-  const pass = readPass(passSecret(), body.pass, now);
+  const pass = readPass(passKey, body.pass, now);
   if (!pass || pass.tid !== body.taskId) return refusal(401);
   const messages = messagesOf(body);
   if (!messages.length) return refusal(400);
   if (!spend(pass, now)) return refusal(409);
+  saved();
   if (path === "/api/cloud/run") return { status: 200, body: { ok: true, taskId: pass.tid } };
   let result;
   try { result = await complete(messages); } catch { result = refusal(502); }
@@ -80,19 +132,30 @@ export async function handleUs(method, path, body, { complete, report, now = Dat
   return { status: result.status, body: result.body };
 }
 
-export async function reportUsage(row, env = process.env, fetchImpl = fetch) {
-  const report = signUsage(passSecret(env), row);
-  if (!env.LINGQITU_PAY_ORIGIN || !report) return false;
-  try {
-    const response = await fetchImpl(new URL("/api/cloud/usage", env.LINGQITU_PAY_ORIGIN), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ report }),
-    });
-    return response.ok;
-  } catch {
-    return false;
+export function queueUsage(row, usageKey) {
+  const report = signUsage(usageKey, row);
+  if (report) outbox.push(report);
+}
+
+/** Delivers queued reports in order. 404 and 409 mean Shenzhen will never accept that report, so it is dropped. */
+export async function flushReports(payOrigin, fetchImpl = fetch) {
+  while (outbox.length) {
+    let status = 0;
+    try {
+      const response = await fetchImpl(new URL("/api/cloud/usage", payOrigin), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ report: outbox[0] }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      status = response.status;
+    } catch {
+      status = 0;
+    }
+    if (!(status >= 200 && status < 300) && status !== 404 && status !== 409) return false;
+    outbox.shift();
   }
+  return true;
 }
 
 export async function completeWithOpenAI(messages, env = process.env, fetchImpl = fetch) {
@@ -126,6 +189,22 @@ export async function completeWithOpenAI(messages, env = process.env, fetchImpl 
 }
 
 export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788), env = process.env) {
+  const problems = usConfigProblems(env);
+  if (problems.length) throw new Error(`US runtime is missing or has unusable settings: ${problems.join(", ")}`);
+  const file = env.LINGQITU_US_STATE;
+  const keys = usKeys(env);
+  loadUsState(file);
+  let flushing = null;
+  const flush = () => {
+    flushing ??= flushReports(env.LINGQITU_PAY_ORIGIN).finally(() => {
+      flushing = null;
+      saveUsState(file);
+    });
+    return flushing;
+  };
+  const retry = setInterval(() => void flush(), REPORT_RETRY_MS);
+  retry.unref();
+  void flush();
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -133,12 +212,19 @@ export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const result = await handleUs(request.method ?? "GET", url.pathname, body, {
+      passKey: keys.pass,
       complete: (messages) => completeWithOpenAI(messages, env),
-      report: (row) => reportUsage(row, env),
+      report: async (row) => {
+        queueUsage(row, keys.usage);
+        saveUsState(file);
+        await flush();
+      },
+      saved: () => saveUsState(file),
     });
     response.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
     response.end(JSON.stringify(result.body));
   });
+  server.on("close", () => clearInterval(retry));
   server.listen(port, "127.0.0.1");
   return server;
 }

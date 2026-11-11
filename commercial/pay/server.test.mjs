@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { credit, handlePay } from "./server.mjs";
-import { readPass, signUsage } from "../pass.mjs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { credit, handlePay, loadPayState, payConfigProblems, savePayState } from "./server.mjs";
+import { newKeyPair, privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
 
-process.env.LINGQITU_PASS_SECRET = "test-pass-secret";
-const usageReport = (uid, tid, ok, tokens) => ({ report: signUsage("test-pass-secret", { uid, tid, ok, usage: { prompt_tokens: tokens, completion_tokens: 0 } }) });
+const shenzhen = newKeyPair();
+const us = newKeyPair();
+process.env.LINGQITU_PASS_SIGNING_KEY = shenzhen.privateKey;
+process.env.LINGQITU_USAGE_VERIFY_KEY = us.publicKey;
+const passKey = publicKey(shenzhen.publicKey);
+const usageReport = (uid, tid, ok, tokens) => ({ report: signUsage(privateKey(us.privateKey), { uid, tid, ok, usage: { prompt_tokens: tokens, completion_tokens: 0 } }) });
 
 test("catalog stays the one-time packages and checkout stays closed", () => {
   const catalog = handlePay("GET", "/api/packages", {}, "");
@@ -94,13 +101,15 @@ test("opening a task freezes quota, and only a signed US report charges or refun
   const answered = open();
   assert.equal(answered.body.task.title, "hi");
   assert.equal(answered.body.turns, 1);
-  const pass = readPass("test-pass-secret", answered.body.pass);
+  const pass = readPass(passKey, answered.body.pass);
   assert.equal(pass.uid, uid);
   assert.equal(pass.tid, answered.body.task.id);
   assert.equal(answered.body.pass.includes("13800138000"), false);
   assert.equal(handlePay("POST", `/api/cloud/tasks/${pass.tid}/settle`, { text: "好" }, authorization).body.task.status, "done");
   assert.equal(turns(), 1);
   assert.equal(handlePay("POST", "/api/cloud/usage", { report: "forged.sig" }, "").status, 401);
+  const selfSigned = signUsage(privateKey(shenzhen.privateKey), { uid, tid: pass.tid, ok: false, usage: {} });
+  assert.equal(handlePay("POST", "/api/cloud/usage", { report: selfSigned }, "").status, 401);
   assert.equal(handlePay("POST", "/api/cloud/usage", usageReport("someone-else", pass.tid, true, 10), "").status, 404);
   assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, pass.tid, true, 10), "").status, 200);
   assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, pass.tid, false, 0), "").status, 409);
@@ -113,13 +122,50 @@ test("opening a task freezes quota, and only a signed US report charges or refun
   assert.equal(turns(), 1);
 });
 
-test("a hold that the US never reports is released after the pass and its grace run out", () => {
+test("a stale hold is released, and a late report still charges what the balance allows", () => {
   const created = handlePay("POST", "/api/auth/register", { email: "stale@b.c", password: "long-enough" }, "");
   const authorization = `Bearer ${created.body.token}`;
-  credit(created.body.user.id, 1);
+  const uid = created.body.user.id;
+  credit(uid, 1);
   const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization, 0);
   assert.equal(opened.body.turns, 0);
   assert.equal(handlePay("GET", "/api/board", {}, authorization, 5 * 60 * 1000).body.turns, 0);
   assert.equal(handlePay("GET", "/api/board", {}, authorization, 16 * 60 * 1000).body.turns, 1);
-  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(created.body.user.id, opened.body.task.id, true, 10), "").status, 409);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, opened.body.task.id, true, 10), "").status, 200);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, opened.body.task.id, true, 10), "").status, 409);
+
+  const broke = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization, 0);
+  assert.equal(broke.body.ok, false);
+});
+
+test("accounts, sessions and holds survive a restart, without plain passwords or session tokens on disk", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "pay-state-")), "state.json");
+  const created = handlePay("POST", "/api/auth/register", { email: "restart@b.c", password: "long-enough" }, "");
+  const authorization = `Bearer ${created.body.token}`;
+  credit(created.body.user.id, 2);
+  const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
+  savePayState(file);
+  const disk = readFileSync(file, "utf8");
+  assert.equal(disk.includes("long-enough"), false);
+  assert.equal(disk.includes(created.body.token), false);
+
+  loadPayState(join(file, "..", "missing.json"));
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).status, 401);
+  loadPayState(file);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+  assert.equal(handlePay("POST", "/api/auth/login", { email: "restart@b.c", password: "long-enough" }, "").body.ok, true);
+  assert.equal(handlePay("POST", "/api/auth/login", { email: "restart@b.c", password: "wrong-one!" }, "").body.ok, false);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(created.body.user.id, opened.body.task.id, true, 5), "").status, 200);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+});
+
+test("the server names every missing or unusable setting", () => {
+  assert.deepEqual(payConfigProblems({}), ["LINGQITU_PAY_STATE", "LINGQITU_PASS_SIGNING_KEY", "LINGQITU_USAGE_VERIFY_KEY"]);
+  assert.deepEqual(payConfigProblems({
+    LINGQITU_PAY_STATE: "/tmp/x.json",
+    LINGQITU_PASS_SIGNING_KEY: shenzhen.publicKey,
+    LINGQITU_USAGE_VERIFY_KEY: us.publicKey,
+  }), ["LINGQITU_PASS_SIGNING_KEY"]);
+  assert.deepEqual(payConfigProblems({ LINGQITU_PAY_STATE: "/tmp/x.json", LINGQITU_PASS_SIGNING_KEY: shenzhen.privateKey, LINGQITU_USAGE_VERIFY_KEY: us.publicKey }), []);
 });
