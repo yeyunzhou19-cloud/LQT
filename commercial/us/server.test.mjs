@@ -24,6 +24,12 @@ const hi = [{ role: "user", content: "hi" }];
 const upstream = async () => { throw new Error("upstream"); };
 const noReport = async () => { throw new Error("report"); };
 
+test("the health check answers without a pass and touches neither the model nor Shenzhen", async () => {
+  const deps = { passKey, complete: upstream, report: noReport };
+  assert.deepEqual(await handleUs("GET", "/api/health", {}, deps), { status: 200, body: { ok: true } });
+  assert.equal((await handleUs("GET", "/api/chat", {}, deps)).status, 404);
+});
+
 test("without a valid pass nothing reaches the model, whatever else is sent", async () => {
   const pass = signPass(szPrivate, { uid: "user-1", tid: "task-1" });
   const deps = { passKey, complete: upstream, report: noReport };

@@ -117,6 +117,7 @@ export function usConfigProblems(env = process.env) {
 }
 
 export async function handleUs(method, path, body, { passKey, complete, report, saved = () => {}, now = Date.now() }) {
+  if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true } };
   if (method !== "POST" || (path !== "/api/chat" && path !== "/api/cloud/run")) return refusal(404);
   if (body.model !== undefined) return refusal(400);
   const pass = readPass(passKey, body.pass, now);

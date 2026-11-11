@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { keySettings } from "./keys.mjs";
+import { keySettings, writeHostKey } from "./keys.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, readUsage, signPass, signUsage } from "./pass.mjs";
 
 const shenzhen = newKeyPair();
@@ -42,4 +45,25 @@ test("keys parse only as Ed25519 of the right half, and the key script pairs the
   const report = signUsage(privateKey(usHost.LINGQITU_USAGE_SIGNING_KEY), { uid: "u", tid: "t", ok: true });
   assert.equal(readUsage(publicKey(sz.LINGQITU_USAGE_VERIFY_KEY), report)?.tid, "t");
   assert.equal(Object.keys(sz).some((name) => name.includes("SECRET")), false);
+});
+
+test("each host writes only its own private key to a 600 env file and hands back the public half", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lingqitu-keys-"));
+  try {
+    const szFile = join(dir, "pay.env");
+    const usFile = join(dir, "us.env");
+    const forUs = writeHostKey("shenzhen", szFile);
+    const forShenzhen = writeHostKey("us", usFile);
+    assert.match(forUs, /^LINGQITU_PASS_VERIFY_KEY=/);
+    assert.match(forShenzhen, /^LINGQITU_USAGE_VERIFY_KEY=/);
+    if (process.platform !== "win32") assert.equal(statSync(szFile).mode & 0o777, 0o600);
+    const szSigning = readFileSync(szFile, "utf8").match(/^LINGQITU_PASS_SIGNING_KEY=(.+)$/m)?.[1];
+    assert.equal(readFileSync(usFile, "utf8").includes("LINGQITU_PASS"), false);
+    const pass = signPass(privateKey(szSigning), { uid: "u", tid: "t" });
+    assert.equal(readPass(publicKey(forUs.split("=")[1]), pass)?.tid, "t");
+    assert.throws(() => writeHostKey("shenzhen", szFile), /already has LINGQITU_PASS_SIGNING_KEY/);
+    assert.throws(() => writeHostKey("mars", join(dir, "x.env")), /host must be one of/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

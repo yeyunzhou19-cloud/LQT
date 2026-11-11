@@ -131,7 +131,9 @@ function settleUsage(report) {
   return { status: 200, body: { ok: true } };
 }
 
-export function handlePay(method, path, body, authorization, now = Date.now()) {
+/** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet. */
+export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false } = {}) {
+  if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: false } };
   if (method === "POST" && path === "/api/auth/register") {
     const email = String(body.email ?? "").trim().toLowerCase();
@@ -149,8 +151,7 @@ export function handlePay(method, path, body, authorization, now = Date.now()) {
     if (!user) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
-  // Local sidecar only. The published web app signs in with email and password; this body is not a production contract.
-  if (method === "POST" && path === "/api/auth/code") {
+  if (method === "POST" && path === "/api/auth/code" && testPhoneCodes) {
     const phone = String(body.phone ?? "");
     const code = String(body.code ?? "");
     if (!/^1\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
@@ -270,6 +271,7 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
   const problems = payConfigProblems();
   if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
   const file = process.env.LINGQITU_PAY_STATE;
+  const testPhoneCodes = process.env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
   loadPayState(file);
   const server = createServer(async (request, response) => {
     const chunks = [];
@@ -277,7 +279,7 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
     let body = {};
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    const result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization);
+    const result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), { testPhoneCodes });
     savePayState(file);
     const text = result.type === "text";
     response.writeHead(result.status, { "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });

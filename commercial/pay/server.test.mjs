@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { credit, handlePay, loadPayState, payConfigProblems, savePayState } from "./server.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
 
+const TEST_CODES = { testPhoneCodes: true };
+
 const shenzhen = newKeyPair();
 const us = newKeyPair();
 process.env.LINGQITU_PASS_SIGNING_KEY = shenzhen.privateKey;
@@ -72,9 +74,16 @@ test("email register then login, and a China phone code, mint a session", () => 
   assert.equal(created.body.user.total, 0);
   const again = handlePay("POST", "/api/auth/login", { email: "a@b.c", password: "long-enough" }, "");
   assert.equal(again.body.ok, true);
-  const phone = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
+  const phone = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "", Date.now(), TEST_CODES);
   assert.equal(phone.body.ok, true);
-  assert.equal(handlePay("POST", "/api/auth/code", { phone: "12", code: "1" }, "").status, 400);
+  assert.equal(handlePay("POST", "/api/auth/code", { phone: "12", code: "1" }, "", Date.now(), TEST_CODES).status, 400);
+});
+
+test("without the local test switch, any phone code is refused and nobody is signed in", () => {
+  const refused = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
+  assert.equal(refused.status, 404);
+  assert.equal(refused.body.token, undefined);
+  assert.deepEqual(handlePay("GET", "/api/health", {}, ""), { status: 200, body: { ok: true } });
 });
 
 test("a new account gets no quota and cannot open a task", () => {
@@ -91,7 +100,7 @@ test("a new account gets no quota and cannot open a task", () => {
 });
 
 test("opening a task freezes quota, and only a signed US report charges or refunds it", () => {
-  const created = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
+  const created = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "", Date.now(), TEST_CODES);
   const authorization = `Bearer ${created.body.token}`;
   const uid = created.body.user.id;
   assert.equal(credit(uid, 2), true);
