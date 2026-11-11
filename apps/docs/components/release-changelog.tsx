@@ -1,14 +1,9 @@
 import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
 
-const RELEASE_REPOSITORIES = [
-  'yeyunzhou19-cloud/LQT',
-  'milind-soni/openmausbot-releases',
-] as const;
+const RELEASE_REPOSITORY = 'yeyunzhou19-cloud/LQT';
 const RELEASES_PER_PAGE = 100;
 const MAX_RELEASE_PAGES = 10;
-const LEGACY_DRAFT_NOTES =
-  /^Draft assembled by the release workflow from milind-soni\/lingqitu@([0-9a-f]{40})\. Edit these notes, then publish\.\s*$/i;
 
 interface GitHubRelease {
   body: string | null;
@@ -58,13 +53,7 @@ function compareVersions(
 
 function releaseNotes(release: GitHubRelease) {
   const body = release.body?.trim();
-  if (!body) return 'No release notes were provided for this build.';
-
-  const legacyDraft = LEGACY_DRAFT_NOTES.exec(body);
-  if (!legacyDraft) return body;
-
-  const commit = legacyDraft[1];
-  return `This build predates curated release notes. [View its source commit (${commit.slice(0, 7)})](https://github.com/milind-soni/OpenMausBot/commit/${commit}).`;
+  return body || 'No release notes were provided for this build.';
 }
 
 async function fetchPublishedReleases(repository: string): Promise<GitHubRelease[]> {
@@ -99,17 +88,7 @@ async function fetchPublishedReleases(repository: string): Promise<GitHubRelease
 }
 
 async function publishedReleases(): Promise<GitHubRelease[]> {
-  const [canonical, legacy] = await Promise.all(
-    RELEASE_REPOSITORIES.map((repository) => fetchPublishedReleases(repository)),
-  );
-  const byTag = new Map<string, GitHubRelease>();
-
-  for (const release of [...canonical, ...legacy]) {
-    const tag = release.tag_name.trim().toLowerCase();
-    if (!byTag.has(tag)) byTag.set(tag, release);
-  }
-
-  return [...byTag.values()]
+  return (await fetchPublishedReleases(RELEASE_REPOSITORY))
     .map((release) => ({ release, version: parseVersion(release.tag_name) }))
     .filter(
       (
