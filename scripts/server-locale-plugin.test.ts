@@ -13,10 +13,10 @@ describe("the server's bundle of the language packs", () => {
   });
 
   it("carries every language's server lines and none of the app's screens", async () => {
-    const bundled = await build({ entryPoints: [SERVER_LINES], bundle: true, write: false, platform: "node", format: "esm", plugins: [serverLocalePlugin], logLevel: "silent" });
+    const bundled = await build({ entryPoints: [SERVER_LINES], bundle: true, write: false, platform: "node", format: "esm", charset: "utf8", plugins: [serverLocalePlugin], logLevel: "silent" });
     const code = bundled.outputFiles[0]!.text;
-    expect(code).toContain("An das lingqitu-Team gesendet");
-    expect(code).toContain("Sent to the lingqitu team");
+    expect(code).toContain("An das 灵启途-Team gesendet");
+    expect(code).toContain("Sent to the 灵启途 team");
     expect(code).not.toContain("notice.openFailed");
     expect(code.length).toBeLessThan(1_000_000);
   });

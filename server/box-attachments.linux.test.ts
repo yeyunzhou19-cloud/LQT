@@ -17,7 +17,7 @@ const root = mkdtempSync(join(tmpdir(), "lingqitu-box-attach-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const home = join(root, "home"), dataDir = join(home, ".lingqitu"), uploads = join(dataDir, "attachments");
-const cwd = join(dataDir, "task-workspaces", "bot-a", "t-1");
+const cwd = join(dataDir, "task-workspaces", "bot-a", "t-1"), botFolder = join(dataDir, "workspaces", "bot-a");
 const env = { PATH: "/usr/bin:/bin", HOME: home };
 
 /** What `cat` prints for the tag's path inside a box for this conversation, or null when it can't read it. */
@@ -36,6 +36,7 @@ describe.skipIf(!available)(`an attached file inside a real box (${available ? "
   it("is unreadable at its upload path, and readable but never writable at the path the engine is given", () => {
     mkdirSync(uploads, { recursive: true });
     mkdirSync(cwd, { recursive: true });
+    mkdirSync(botFolder, { recursive: true });
     const upload = join(uploads, "5c1e0d2a.md");
     writeFileSync(upload, "quarterly notes\n");
     const tag = `<attached-file path="${upload}" name="notes.md" />`;

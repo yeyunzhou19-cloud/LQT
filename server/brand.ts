@@ -38,7 +38,7 @@ export const brandSchema = z
 
 export type Brand = z.infer<typeof brandSchema>;
 
-export const DEFAULT_BRAND: Brand = { name: "lingqitu" };
+export const DEFAULT_BRAND: Brand = { name: "灵启途" };
 
 export interface BrandStatus {
   brand: Brand;

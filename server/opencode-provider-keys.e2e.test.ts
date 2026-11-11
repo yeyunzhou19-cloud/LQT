@@ -83,6 +83,8 @@ beforeAll(async () => {
     HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: dataDir, LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
     LINGQITU_CLOUD_ROLE: "home", LINGQITU_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", LINGQITU_CLOUD_ADMIN_URL: "https://cloud.example.test",
     LINGQITU_PUBLIC_URL: `https://${HOST}`, LINGQITU_CLOUD_SECRETS_FD: "3",
+    // A runner with working bubblewrap would box the turn and hand OpenCode broker tokens instead of the keys.
+    LINGQITU_BOT_BOX: "0",
     // Provider keys in the server's own environment: never the owner's to spend from a bot.
     ANTHROPIC_API_KEY: "anthropic-server-own", OPENAI_API_KEY: "openai-server-own",
   }, { LINGQITU_CLOUD_BOOTSTRAP_SECRET: secret }, undefined, true);

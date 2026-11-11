@@ -166,8 +166,7 @@ describe("the thinking timer stays anchored across a thread switch", () => {
     await selectThread(busyThread);
     await waitUntil(() => isCurrent(busyThread), 10_000, "the original thread to become current");
 
-    await ui("type", info.ui, "--name", "Message Pepper", "--text", "hello");
-    await ui("press", info.ui, "--keys", "Enter");
+    await runControlOmb(["send", "--bot", info.botId, "--task", busyThread, "--text", "hello", "--url", info.url]);
     const sentAt = Date.now();
 
     const busy = await waitUntil(async () => {

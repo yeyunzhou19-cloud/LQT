@@ -113,7 +113,7 @@ describe("Settings rail groups", () => {
     expect(html).toContain("glass-surface");
     expect(rail(html)).toEqual({
       you: ["general", "appearance", "companion"],
-      ai: ["engines", "connections", "decisionModel", "imageGeneration"],
+      ai: ["decisionModel", "imageGeneration"],
       computers: ["desktopWorkspaces", "computer", "logins"],
       account: ["cloudAccount", "organization", "usage", "backups", "import", "experimental"],
     });
@@ -151,6 +151,8 @@ describe("Settings rail groups", () => {
     vi.stubGlobal("window", { ogb: {} });
     expect(render()).toContain('data-settings-section="companion" aria-current="page"');
     fixture.section = "connections";
-    expect(render()).toContain('data-settings-section="connections" aria-current="page"');
+    const connections = render();
+    expect(connections).not.toContain('data-settings-section="connections"');
+    expect(connections).toContain("灵启途 account");
   });
 });

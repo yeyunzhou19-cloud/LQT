@@ -174,7 +174,7 @@ describe("resolve, update, remove", () => {
   });
 
   it("lets the person edit and delete, and keeps the file private", () => {
-    const { entry } = memory.propose("", { kind: "term", name: "LINGQITU", detail: "lingqitu" }, source);
+    const { entry } = memory.propose("", { kind: "term", name: "LQT", detail: "lingqitu" }, source);
     const edited = memory.update("", entry.id, { detail: "lingqitu, the app", aliases: ["lingqitu"] });
     expect(edited?.detail).toBe("lingqitu, the app");
     expect(edited?.aliases).toEqual(["lingqitu"]);

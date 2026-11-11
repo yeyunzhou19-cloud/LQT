@@ -38,7 +38,7 @@ describe("lingqitu's first-launch welcome", () => {
 
   it("saves an empty name as lingqitu and caps a long one at the bot-name limit", () => {
     const jarvis = { ...lingqitu, name: "Jarvis" };
-    expect(welcomePatch(jarvis, { ...draftOf(jarvis), name: "   " }, true).name).toBe("lingqitu");
+    expect(welcomePatch(jarvis, { ...draftOf(jarvis), name: "   " }, true).name).toBe("灵启途");
     expect(welcomeName("x".repeat(300))).toHaveLength(100);
     expect(welcomeName("  Ada ")).toBe("Ada");
   });

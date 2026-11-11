@@ -7,7 +7,7 @@ import { setLocale } from "@/lib/i18n";
 import type { AppSettingsSection } from "@/state/store";
 
 const fx = vi.hoisted(() => ({
-  section: "engines" as AppSettingsSection,
+  section: "decisionModel" as AppSettingsSection,
   advanced: false,
   config: {} as Record<string, unknown>,
   listeners: new Set<() => void>(),
@@ -62,8 +62,6 @@ function publish() {
 }
 
 const search = () => host.querySelector<HTMLInputElement>("[data-settings-search]")!;
-const result = (id: string) => host.querySelector<HTMLButtonElement>(`[data-settings-key-result="${id}"]`);
-const row = (id: string) => host.querySelector<HTMLElement>(`[data-key-row="${id}"]`)!;
 
 function type(value: string) {
   flushSync(() => {
@@ -74,7 +72,7 @@ function type(value: string) {
 
 beforeEach(() => {
   setLocale("en");
-  fx.section = "engines";
+  fx.section = "decisionModel";
   fx.config = { composio: { configured: false }, box: { configured: false }, vps: { configured: false, sshAlias: "" } };
   fx.dispatch.mockReset();
   fx.dispatch.mockImplementation((action: { type: string; section?: AppSettingsSection; config?: Record<string, unknown> }) => {
@@ -94,26 +92,10 @@ afterEach(() => {
 });
 
 describe("searching Settings for a key", () => {
-  it.each([false, true])("lists it by name and section and lands on its row, focused (Advanced: %s)", async (advanced) => {
-    fx.advanced = advanced;
+  it("lists no key: Settings has no page to land on one", () => {
     flushSync(() => root.render(createElement(SettingsModal)));
     type("fish");
-    const found = result("fishAudio")!;
-    expect(found.textContent).toBe("Fish Audio API key · Voice and calls");
-    flushSync(() => found.click());
-    expect(search().value).toBe("");
-    expect(fx.section).toBe("connections");
-    const input = () => row("fishAudio").querySelector<HTMLInputElement>("[data-key-input]");
-    await vi.waitFor(() => expect(document.activeElement).toBe(input()));
-    expect(row("fishAudio").hasAttribute("data-key-highlight")).toBe(true);
-    expect(row("fishAudio").closest("[hidden]")).toBeNull();
-  });
-
-  it("names the OpenAI key twice: once for models, once for live calls", () => {
-    flushSync(() => root.render(createElement(SettingsModal)));
-    type("openai");
-    expect(result("openai")!.textContent).toBe("OpenAI API key · AI providers");
-    expect(result("liveCalls")!.textContent).toBe("OpenAI key · Voice and calls");
+    expect(host.querySelector("[data-settings-key-result]")).toBeNull();
   });
 
   it("says plainly when nothing matches", () => {

@@ -25,7 +25,7 @@ export type YourComputerKey = keyof typeof YOUR_COMPUTER_WORDS;
 export const YOUR_COMPUTER_TOOL = "use_your_computer";
 
 /** A failed turn's line starts with this when the desktop app's own driver is not ready; the app adds the permission fix. */
-export const THIS_COMPUTER_NOT_READY = "lingqitu can't use this computer yet — ";
+export const THIS_COMPUTER_NOT_READY = "灵启途 can't use this computer yet — ";
 
 /** What a bot is told when the computer-control helper dies under it: the app restarts the helper by itself. */
 export const COMPUTER_HELPER_STOPPED =

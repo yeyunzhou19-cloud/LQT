@@ -68,7 +68,7 @@ const PROBE = `(() => {
 
 (enabled ? it : it.skip)("the sticky table header yields to the message entry field", async () => {
   let child: ChildProcess | undefined;
-  let info: { ui: string } | undefined;
+  let info: { ui: string; url: string; botId: string } | undefined;
   try {
     let stdout = "", stderr = "";
     child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "scripts/control-lingqitu.ts"), "ui", "launch"], {
@@ -87,8 +87,7 @@ const PROBE = `(() => {
     const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
 
     await expect.poll(() => evaluate(`Boolean(document.querySelector('${ENTRY}'))`), { timeout: 15_000 }).toBe(true);
-    await ui("type", "--name", "Message Pepper", "--text", "Show the reference table.");
-    await ui("press", "--keys", "Enter");
+    await runControlOmb(["send", "--bot", info!.botId, "--task", "current", "--text", "Show the reference table.", "--url", info!.url]);
     const settled = await ui("wait-settle", "--timeout", "60");
     expect(settled).toMatchObject({ ok: true, status: "settled" });
 

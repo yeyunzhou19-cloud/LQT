@@ -207,7 +207,7 @@ describe("who can use a department's bots", () => {
     const viewOnly = shared("atlas", { everyone: "none", people: {} }, { yourAccess: "chat" });
     const owned = shared("owned", { everyone: "none", people: {} });
     const plan = planTeamChange([own, viewOnly, owned], instances, { kind: "access", person: { email: ADA, level: "chat" } });
-    expect(plan.map((row) => row.status === "skip" ? row.reason : row.status)).toEqual(["it's someone's own lingqitu", "you can't change who can use it", "unchanged"]);
+    expect(plan.map((row) => row.status === "skip" ? row.reason : row.status)).toEqual(["it's someone's own 灵启途", "you can't change who can use it", "unchanged"]);
   });
 
   it("plans again from the bot's latest sharing, so a grant another admin removed after the preview stays removed", () => {

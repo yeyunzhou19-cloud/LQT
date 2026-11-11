@@ -122,6 +122,7 @@ describe("the failure code a Cloud home reports", () => {
   it("names the failures the server writes itself, and a trial credit's refusal", () => {
     const w = world();
     w.fail("no activity for 20 minutes — the turn was stopped");
+    w.fail("turn interrupted — 灵启途 restarted");
     w.fail("turn interrupted — lingqitu restarted");
     w.fail("this thread could not start — the engine is not installed");
     w.fail("queued message could not start — the engine is not installed");
@@ -131,7 +132,7 @@ describe("the failure code a Cloud home reports", () => {
     w.fail(memoryStopText(true));
     expect(incidents(w)).toEqual([
       { kind: "turn", code: "stalled", engine: null, count: 1 },
-      { kind: "turn", code: "restart", engine: null, count: 1 },
+      { kind: "turn", code: "restart", engine: null, count: 2 },
       { kind: "turn", code: "could_not_start", engine: null, count: 2 },
       { kind: "turn", code: "trial_used_up", engine: null, count: 1 },
       { kind: "turn", code: "out_of_memory", engine: null, count: 3 },

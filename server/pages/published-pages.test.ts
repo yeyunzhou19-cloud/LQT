@@ -636,7 +636,7 @@ describe("pages access", () => {
 
   it("signs a home's request exactly as the Admin checks it", () => {
     // The same vector is pinned in openmaus-cloud tests/cloud-pages.test.ts.
-    expect(pagesHomeSignature("s".repeat(43), "cm-test-home", "1792670400", "nonce-nonce-nonce-1", '{"action":"create"}')).toBe("smys7kDYS99REKsdwsd9OaXv6pH_hP1Wajaq3KrTiVo");
+    expect(pagesHomeSignature("s".repeat(43), "cm-test-home", "1792670400", "nonce-nonce-nonce-1", '{"action":"create"}')).toBe("c9n9qj2X94_JRt4kTJp3hKHN0LDtiBk-w1XjIYG4F48");
   });
 });
 

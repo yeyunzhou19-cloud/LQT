@@ -53,12 +53,12 @@ export const desktopComputer = createDesktopComputer();
 /** Why a turn cannot use this computer, in words for the person and the bot alike. */
 export function thisComputerNotReady(desktop: DesktopComputer = desktopComputer, platform: NodeJS.Platform = process.platform): string {
   if (!desktop.granted()) {
-    return "Only the lingqitu app on this computer can let a bot use it. Open the app here, or let the bot work in its own browser or on a cloud desktop instead.";
+    return "Only the 灵启途 app on this computer can let a bot use it. Open the app here, or let the bot work in its own browser or on a cloud desktop instead.";
   }
   const reason = desktop.unavailableReason();
-  if (!reason) return `${THIS_COMPUTER_NOT_READY}make sure lingqitu has the permissions it asks for, then restart it`;
+  if (!reason) return `${THIS_COMPUTER_NOT_READY}make sure 灵启途 has the permissions it asks for, then restart it`;
   const permission = platform === "darwin" && /(?:Screen Recording|Accessibility).*required/i.test(reason);
-  return `${THIS_COMPUTER_NOT_READY}${reason}${permission ? ". Relaunch lingqitu after granting the missing macOS permission." : ""}`;
+  return `${THIS_COMPUTER_NOT_READY}${reason}${permission ? ". Relaunch 灵启途 after granting the missing macOS permission." : ""}`;
 }
 
 export function thisComputerNotReadyError(desktop: DesktopComputer = desktopComputer, platform: NodeJS.Platform = process.platform): Error {

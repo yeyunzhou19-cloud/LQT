@@ -300,7 +300,7 @@ describe("Settings → Engines → setup cards", () => {
 
     vi.stubGlobal("window", { ogb: { remoteClient: { active: true } } });
     const remote = renderToStaticMarkup(createElement(EnginesSettings));
-    expect(remote).toContain("open Settings → API keys on the computer running lingqitu");
+    expect(remote).toContain("open Settings → API keys on the computer running 灵启途");
     expect(remote).not.toContain("data-key-row");
 
     vi.stubGlobal("window", {});

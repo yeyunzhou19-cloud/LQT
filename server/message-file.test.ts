@@ -82,7 +82,7 @@ describe("message-linked files", () => {
     )).toBe(true);
     expect(messageReferencesFile(
       "[Open it](file:///C:/Users/Maus/release%20notes.md)",
-      "C:\\Users\\lingqitu\\release notes.md",
+      "C:\\Users\\Maus\\release notes.md",
     )).toBe(true);
     expect(messageReferencesFile(
       "[Open it](file://server/share/phone%20report.md)",
@@ -101,7 +101,7 @@ describe("message-linked files", () => {
 
     expect(messageReferencesFile(
       "[Open it](C:/Users/Maus/drafts/../report.md)",
-      "C:\\Users\\lingqitu\\report.md",
+      "C:\\Users\\Maus\\report.md",
     )).toBe(true);
     expect(messageReferencesFile("[Open it](/C:/Users/Maus/report.md)", "C:/Users/Maus/report.md"))
       .toBe(false);
@@ -112,7 +112,7 @@ describe("message-linked files", () => {
   it("normalizes encoded Windows and UNC targets before authorization", () => {
     expect(messageReferencesFile(
       "[Open it](C:/Users/Maus/release%20notes.md?download=1#latest)",
-      "C:\\Users\\lingqitu\\release notes.md",
+      "C:\\Users\\Maus\\release notes.md",
     )).toBe(true);
     expect(messageReferencesFile(
       "[Web link](//server/share/team%20notes.md?download=1#latest)",
@@ -125,7 +125,7 @@ describe("message-linked files", () => {
 
     expect(messageReferencesFile(
       "[Open it](C:/Users/Maus/release%2520notes.md?download=1)",
-      "C:\\Users\\lingqitu\\release notes.md",
+      "C:\\Users\\Maus\\release notes.md",
     )).toBe(false);
   });
 

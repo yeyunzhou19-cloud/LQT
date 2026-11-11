@@ -130,7 +130,7 @@ describe("canonical thread links", () => {
       `lingqitu://thread/${uuid}/extra?bot=scout`,
       `lingqitu://thread/${uuid}?bot=scout&x=1`,
       `lingqitu://thread/${uuid}?bot=`,
-      `lingqitu://thread/${uuid}?bot=scout`,
+      `lingqi://thread/${uuid}?bot=scout`,
       "https://thread/" + uuid,
     ]) {
       expect(parseThreadRefUrl(miss)).toBeNull();

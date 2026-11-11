@@ -8,6 +8,7 @@ import {
   type LingqituChatTurn,
 } from "../../shared/lingqitu-service";
 import { messageFromBody, publicHostError, readChatCompletion } from "../../shared/chat-completion-text";
+import { randomUuid } from "./random-uuid";
 
 export function lingqituPayOrigin(): string {
   return import.meta.env.DEV ? "http://127.0.0.1:8787" : "https://vgyryo.com";
@@ -55,7 +56,7 @@ export function readLingqituClientId(): string {
   try {
     const stored = localStorage.getItem(CLIENT_KEY) ?? "";
     if (CLIENT_ID.test(stored)) return stored;
-    const next = crypto.randomUUID();
+    const next = randomUuid();
     localStorage.setItem(CLIENT_KEY, next);
     return next;
   } catch {

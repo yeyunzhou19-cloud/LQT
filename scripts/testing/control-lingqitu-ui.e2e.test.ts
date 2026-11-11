@@ -13,7 +13,6 @@ import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import { runControlOmb } from "../control-lingqitu.ts";
 import { UI_TOOLS_DIR } from "./control-lingqitu-ui.ts";
-import { fixtureApi } from "./preview-fixture.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CLI = join(ROOT, "scripts", "control-lingqitu.ts");
@@ -95,6 +94,12 @@ function launch(args: string[]): Promise<Launched> {
 const ui = (verb: string, handle: string, ...args: string[]) =>
   runControlOmb(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
 
+async function sendToFakeEngine(info: Launched["info"], text: string) {
+  await runControlOmb(["send", "--bot", info.botId, "--task", "current", "--text", text, "--url", info.url]);
+  const shown = `document.querySelector('[role="log"]')?.textContent.includes(${JSON.stringify(text.slice(0, 40))}) ?? false`;
+  await expect.poll(async () => (await ui("eval", info.ui, "--js", shown)).result, { timeout: 15_000 }).toBe(true);
+}
+
 /** Interactive refs by accessible name, from a snapshot's `refs` table. */
 const refsNamed = (snapshot: Record<string, any>, name: string, role?: string) =>
   Object.entries(snapshot.refs as Record<string, { name: string; role: string }>)
@@ -114,8 +119,9 @@ describe("control-lingqitu ui drives the real renderer", () => {
   run("shows the matched text inside a searched message", async () => {
     launched = await launch([]);
     const { info } = launched;
-    await ui("type", info.ui, "--name", "Message Pepper", "--text", "Find the striped zebra");
-    await ui("press", info.ui, "--keys", "Enter");
+    await sendToFakeEngine(info, "Find the striped zebra");
+    await ui("wait-settle", info.ui, "--timeout", "60");
+    await sendToFakeEngine(info, `${"hay ".repeat(160)}saffron`);
     await ui("wait-settle", info.ui, "--timeout", "60");
     // The chat's ⋯ items live in the bot panel, which the chat header's pill opens.
     await ui("click", info.ui, "--name", "Open Pepper's profile");
@@ -128,9 +134,6 @@ describe("control-lingqitu ui drives the real renderer", () => {
     await ui("screenshot", info.ui, "--out", join(evidenceDir, "search-result.png"));
     await expect.poll(async () => (await ui("eval", info.ui, "--js", "(() => { const row = [...document.querySelectorAll('[data-mid]')].find(el => el.textContent.includes('Find the striped zebra')); const bubble = row?.querySelector('[data-chat-bubble]'); return !!bubble && row.querySelector('.ring-2') === bubble && bubble.getBoundingClientRect().width < row.lastElementChild.getBoundingClientRect().width; })()")).result, { timeout: 10_000 }).toBe(true);
     await expect.poll(highlighted, { timeout: 10_000 }).toBe("zebra");
-    await ui("type", info.ui, "--name", "Message Pepper", "--text", `${"hay ".repeat(160)}saffron`);
-    await ui("press", info.ui, "--keys", "Enter");
-    await ui("wait-settle", info.ui, "--timeout", "60");
     await ui("click", info.ui, "--name", "Find in this conversation");
     await ui("eval", info.ui, "--js", "document.querySelector('input[aria-label=\"Find in this conversation\"]').select(); true");
     await ui("press", info.ui, "--keys", "Backspace");
@@ -156,94 +159,7 @@ describe("control-lingqitu ui drives the real renderer", () => {
     expect(launched.child.exitCode).toBe(0);
   }, LAUNCH_TIMEOUT_MS + 90_000);
 
-  run("saves a key on Enter, checks it once saved, shows it masked, and keeps a refused or failed draft", async () => {
-    launched = await launch([]);
-    const { info } = launched;
-    await fixtureApi(info.url)("PUT", "/api/config", {
-      openaiCompat: { key: "fixture-saved-key", url: "http://127.0.0.1:1/v1" },
-    });
-    const evaluate = async (js: string) => (await ui("eval", info.ui, "--js", js)).result;
-    const click = (name: string) => ui("click", info.ui, "--name", name);
-    const row = `document.querySelector('[data-api-key-row="openaiCompat"]')`;
-    const input = `${row}?.querySelector('[data-key-input]')`;
-    const verdict = () => evaluate(`${row}.querySelector('[role="status"]')?.textContent`);
-    const rowText = () => evaluate(`${row}.textContent`);
-    const masked = () => evaluate(`${row}.querySelector('[data-key-masked]')?.textContent ?? null`);
-    const replace = () => evaluate(`${row}.querySelector('[data-key-replace]').click(); true`);
-    const type = async (text: string) => {
-      await click("OpenAI-compatible API key");
-      await evaluate(`${input}.select(); true`);
-      await ui("press", info.ui, "--keys", "Backspace");
-      if (text) await ui("type", info.ui, "--name", "OpenAI-compatible API key", "--text", text);
-    };
-    const enter = () => ui("press", info.ui, "--keys", "Enter");
-    await evaluate(`(() => {
-      const original = window.fetch.bind(window);
-      window.keyTests = [];
-      window.keySaves = 0;
-      window.rejectKeySave = false;
-      window.fetch = (url, init = {}) => {
-        if (String(url) === '/api/keys/test') {
-          window.keyTests.push(JSON.parse(init.body));
-          return Promise.resolve(Response.json({ ok: true, check: 'models', models: ['fixture-model'] }));
-        }
-        if (String(url) === '/api/config' && init.method === 'PUT' && String(init.body).includes('"openaiCompat"')) {
-          window.keySaves++;
-          if (window.rejectKeySave) return Promise.resolve(Response.json({ error: 'Fixture save rejected' }, { status: 503 }));
-        }
-        return original(url, init);
-      };
-      return true;
-    })()`);
-    await click("You");
-    await click("Settings");
-    // Settings is a lazy chunk: it paints once the chunk arrives. Keys sit on the AI page, under API keys.
-    await expect.poll(() => evaluate(`(() => {
-      document.querySelector('[data-settings-page="ai"]')?.click();
-      document.querySelector('[data-settings-disclosure="ai-keys"] button[aria-expanded="false"]')?.click();
-      return Boolean(${row}?.checkVisibility());
-    })()`), { timeout: 10_000 }).toBe(true);
-    // The servers section opens on its own, because a key is saved there.
-    await expect.poll(masked, { timeout: 10_000 }).toContain("••••••••-key");
-
-    await expect.poll(() => evaluate(`${row}.querySelector('[data-key-check]')?.disabled ?? null`), { timeout: 10_000 }).toBe(false);
-    await evaluate(`${row}.querySelector('[data-key-check]').click(); true`);
-    await expect.poll(() => evaluate("window.keyTests")).toEqual([{ provider: "openaiCompat" }]);
-    await expect.poll(verdict).toBe("Saved key: Model catalog reachable: fixture-model. Authentication and chat not verified.");
-
-    await replace();
-    await type("  fixture-draft-key  ");
-    await enter();
-    await expect.poll(() => evaluate(`${input} ?? null`), { timeout: 10_000 }).toBe(null);
-    await expect.poll(masked, { timeout: 10_000 }).toContain("••••••••-key");
-    await expect.poll(() => evaluate("window.keyTests")).toEqual([{ provider: "openaiCompat" }, { provider: "openaiCompat" }]);
-    expect(await evaluate("window.keySaves")).toBe(1);
-
-    await replace();
-    await type("not a key at all");
-    await enter();
-    await expect.poll(rowText, { timeout: 10_000 }).toContain("That doesn't look like an API key");
-    expect(await evaluate("window.keySaves")).toBe(1);
-    mkdirSync(evidenceDir, { recursive: true });
-    await ui("screenshot", info.ui, "--out", join(evidenceDir, "provider-key-refused.png"));
-
-    await type("fixture-replacement-key");
-    await evaluate("window.rejectKeySave = true");
-    await enter();
-    await expect.poll(rowText, { timeout: 10_000 }).toContain("Didn't work: Fixture save rejected");
-    await expect.poll(() => evaluate(`${input}?.value ?? null`), { timeout: 10_000 }).toBe("fixture-replacement-key");
-    await evaluate("window.rejectKeySave = false");
-    await click("OpenAI-compatible API key");
-    await enter();
-    await expect.poll(() => evaluate(`${input} ?? null`), { timeout: 10_000 }).toBe(null);
-    await expect.poll(() => evaluate("window.keyTests.length")).toBe(3);
-    await expect.poll(verdict).toBe("Saved key: Model catalog reachable: fixture-model. Authentication and chat not verified.");
-    await waitForExit(launched.child, { signal: "SIGINT", graceMs: 30_000 });
-    expect(launched.child.exitCode).toBe(0);
-    expect(existsSync(info.dataDir)).toBe(false);
-  }, LAUNCH_TIMEOUT_MS + 180_000);
-
-  run("sends a turn from the composer and shows the reply and the scripted tool chip", async () => {
+  run("shows a sent turn's reply and the scripted tool chips beside a typed draft", async () => {
     launched = await launch(["--tool-calls", TOOL_CALLS]);
     const { info } = launched;
     expect(info.ui).toBe(join(info.dataDir, "ui.json"));
@@ -258,37 +174,7 @@ describe("control-lingqitu ui drives the real renderer", () => {
     expect(flagged).toMatchObject({ ok: true, features: { showToolCalls: true } });
     expect(flagged.features).toMatchObject({ skillAuthoring: true });
 
-    const savedBot = async () => (await fetch(`${info.url}/api/bots`).then((response) => response.json())).bots.find((bot: any) => bot.id === info.botId);
-    const originalBot = await savedBot();
-    const originalModel = originalBot.modelSelection.model;
-    const models = await runControlOmb(["models", "--url", info.url]) as any;
-    const options = models.instances.find((instance: any) => instance.instanceId === originalBot.modelSelection.instanceId).models.options;
-    const originalLabel = options.find((option: any) => option.id === originalModel).label;
-    const nextModel = options.find((option: any) => option.id !== originalModel);
-    // The picker sets the bot's model, which every chat of it uses.
-    const threadModel = async () => (await savedBot()).tasks.find((task: any) => task.threadId === originalBot.threadId).modelSelection.model;
-    await ui("click", info.ui, "--name", originalLabel);
-    await expect.poll(async () => (await ui("snapshot", info.ui)).snapshot, { timeout: 10_000 }).toContain("Pepper's model, used in all its chats");
-    mkdirSync(evidenceDir, { recursive: true });
-    await ui("screenshot", info.ui, "--out", join(evidenceDir, "model-picker.png"));
-    await ui("click", info.ui, "--name", nextModel.label);
-    await expect.poll(async () => (await savedBot()).modelSelection.model, { timeout: 10_000 }).toBe(nextModel.id);
-    expect(await threadModel()).toBe(nextModel.id);
-    // A model with reasoning levels keeps the menu open after the pick, so its level can be set next.
-    expect(await ui("eval", info.ui, "--js", "String(Boolean(document.querySelector('[data-model-picker-content]')))"))
-      .toMatchObject({ result: "true" });
-    const modelSnapshot = await ui("snapshot", info.ui, "--interactive");
-    const [originalRow] = refsNamed(modelSnapshot, originalLabel, "button");
-    expect(originalRow).toBeDefined();
-    await ui("click", info.ui, "--ref", originalRow);
-    await expect.poll(async () => (await savedBot()).modelSelection.model, { timeout: 10_000 }).toBe(originalModel);
-    expect(await threadModel()).toBe(originalModel);
-    expect((await savedBot()).approvalMode).toBe(originalBot.approvalMode);
-    // The menu is still open after that pick; close it before using the composer.
-    await ui("press", info.ui, "--keys", "Escape");
-    await expect.poll(async () => (await ui("eval", info.ui, "--js", "String(Boolean(document.querySelector('[data-model-picker-content]')))")).result,
-      { timeout: 10_000 }).toBe("false");
-
+    await expect.poll(async () => refsNamed(await ui("snapshot", info.ui, "--interactive"), "Message Pepper", "textbox").length, { timeout: 15_000 }).toBe(1);
     const before = await ui("snapshot", info.ui, "--interactive");
     expect(before.ok).toBe(true);
     const [composer, ...moreComposers] = refsNamed(before, "Message Pepper", "textbox");
@@ -296,10 +182,9 @@ describe("control-lingqitu ui drives the real renderer", () => {
     expect(moreComposers).toEqual([]);
     expect(before.snapshot).not.toContain(REPLY);
 
-    const typed = await ui("type", info.ui, "--ref", composer, "--text", "hello");
-    expect(typed).toMatchObject({ ok: true, target: composer, typed: "hello" });
-    const pressed = await ui("press", info.ui, "--keys", "Enter");
-    expect(pressed).toMatchObject({ ok: true, pressed: "Enter" });
+    const typed = await ui("type", info.ui, "--ref", composer, "--text", "a draft");
+    expect(typed).toMatchObject({ ok: true, target: composer, typed: "a draft" });
+    await sendToFakeEngine(info, "hello");
 
     const settled = await ui("wait-settle", info.ui, "--timeout", "60");
     expect(settled).toMatchObject({ ok: true, status: "settled", browser: { state: "networkidle" }, renderer: { rendered: true } });

@@ -67,8 +67,12 @@ const environ = (pid) => { try {
   return process.platform === "linux" ? readFileSync("/proc/" + pid + "/environ", "utf8")
     : execFileSync("ps", ["eww", "-p", String(pid), "-o", "command="]).toString();
 } catch (error) { return "unreadable: " + error.message; } };
+const command = (pid) => { try {
+  return process.platform === "linux" ? readFileSync("/proc/" + pid + "/cmdline", "utf8").replaceAll("\\0", " ")
+    : execFileSync("ps", ["-p", String(pid), "-o", "command="]).toString();
+} catch (error) { return "unreadable: " + error.message; } };
 if (process.argv[2] !== "--version" && process.argv[2] !== "auth") {
-  writeFileSync(${JSON.stringify(probeOf(name))}, JSON.stringify({ parent: environ(process.ppid), own: JSON.stringify(process.env) }));
+  writeFileSync(${JSON.stringify(probeOf(name))}, JSON.stringify({ parent: environ(process.ppid), parentCommand: command(process.ppid), own: JSON.stringify(process.env) }));
 }
 ${extra}
 await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", fake)).href)});
@@ -192,8 +196,9 @@ it("no engine a bot runs finds the Cloud's secrets: not in its own environment, 
   const mine = await ownThread(bot);
   expect((await say(owner, bot, "Hello.", mine)).status).toBe(202);
   await expect.poll(() => existsSync(probeOf("claude")), { timeout: hostTimeout(15_000) }).toBe(true);
-  const probe = JSON.parse(readFileSync(probeOf("claude"), "utf8")) as { parent: string; own: string };
-  if (process.platform !== "win32") expect(probe.parent).toContain("LINGQITU_CLOUD_MACHINE_ID=3f9c2a4e");
+  const probe = JSON.parse(readFileSync(probeOf("claude"), "utf8")) as { parent: string; parentCommand: string; own: string };
+  if (probe.parentCommand.includes("box-bridge.ts")) expect(probe.parent).not.toContain("LINGQITU_CLOUD_MACHINE_ID");
+  else if (process.platform !== "win32") expect(probe.parent).toContain("LINGQITU_CLOUD_MACHINE_ID=3f9c2a4e");
   for (const where of [probe.parent, probe.own]) {
     expect(where).not.toContain(secret);
     expect(where).not.toContain(relayToken);

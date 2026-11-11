@@ -5,8 +5,8 @@ describe("macOS CUA permission recovery", () => {
   it("names only the grants the host reported missing", () => {
     expect(missingMacCuaPermissions("embedded host failed: Screen Recording required; restart lingqitu")).toEqual(["screen"]);
     expect(missingMacCuaPermissions("Accessibility and Screen Recording required")).toEqual(["screen", "accessibility"]);
-    expect(macCuaPermissionMessage(["accessibility"])).toContain("Accessibility is required for lingqitu");
-    expect(macCuaPermissionMessage(["screen"])).toContain("relaunch lingqitu");
+    expect(macCuaPermissionMessage(["accessibility"])).toContain("Accessibility is required for 灵启途");
+    expect(macCuaPermissionMessage(["screen"])).toContain("relaunch 灵启途");
   });
 
   it("does not diagnose missing or malformed status as a grant failure", () => {

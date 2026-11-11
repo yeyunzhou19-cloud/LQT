@@ -2,7 +2,8 @@
 import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { rememberLingqituSession } from "./lib/lingqitu-chat";
 import { initialState, type AppState, type Bot } from "./state/store";
 
 let state: AppState;
@@ -14,7 +15,8 @@ vi.mock("./state/store", async (original) => ({
 vi.mock("./lib/analytics", () => ({ initAnalytics: () => {}, track: () => {}, emailGateDone: () => true }));
 const { default: App } = await import("./App");
 
-afterEach(() => { vi.unstubAllGlobals(); });
+beforeEach(() => { rememberLingqituSession("a".repeat(64)); });
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 it("keeps a saved conversation visible through an unavailable engine status and recovery", () => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
@@ -42,7 +44,7 @@ it("keeps a saved conversation visible through an unavailable engine status and 
   }
 });
 
-it("offers AI setup when there is no conversation and every engine is unavailable", () => {
+it("says 灵启途 is the model, with no provider to set up, when there is no conversation and every engine is unavailable", () => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   state = { ...initialState, connected: true, hydrated: true,
     instances: [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", models: { default: "", options: [] }, snapshot: { state: "unavailable" } }],
@@ -53,7 +55,8 @@ it("offers AI setup when there is no conversation and every engine is unavailabl
   try {
     flushSync(() => root.render(createElement(App)));
     expect(container.querySelector("[data-chathead-identity]")).toBeNull();
-    expect(container.textContent).toContain("Check again");
+    expect(container.textContent).toContain("灵启途 is the model. There is no third-party provider to connect.");
+    expect(container.textContent).not.toContain("Check again");
   } finally {
     root.unmount();
     container.remove();

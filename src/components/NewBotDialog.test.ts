@@ -121,12 +121,13 @@ describe("bot draft dialog", () => {
   it("opens immediately with all sections and no creation request", () => {
     const result = render();
     expect(result.html).toContain('role="dialog"');
-    for (const section of ["Identity", "Soul", "Skills", "Memory", "Routines", "Access", "Model", "Permissions", "Voice &amp; alerts"]) {
+    for (const section of ["Identity", "Soul", "Skills", "Memory", "Routines", "Access", "Permissions", "Voice &amp; alerts"]) {
       expect(result.html).toContain(section);
     }
+    expect(result.html, "no mode picks a model: new bots use the default").not.toContain(">Model<");
     fixture.advanced = false;
     const simple = render().html;
-    expect(simple, "Simple mode picks no model: new bots use the default").not.toContain(">Model<");
+    expect(simple).not.toContain(">Model<");
     expect(simple).toContain(">Permissions<");
     fixture.effects[0]();
     expect(fixture.api).toHaveBeenCalledExactlyOnceWith("/api/bot-defaults");

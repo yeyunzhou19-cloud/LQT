@@ -404,10 +404,10 @@ describe("bearerToken", () => {
     expect(bearerToken("bearer lingqitu_abc")).toBe("lingqitu_abc");
     expect(bearerToken("BEARER lingqitu_abc")).toBe("lingqitu_abc");
     expect(bearerToken("BeArEr lingqitu_abc")).toBe("lingqitu_abc");
-    expect(bearerToken("BeArEr\tomb_abc")).toBe("lingqitu_abc");
+    expect(bearerToken("BeArEr\tlingqitu_abc")).toBe("lingqitu_abc");
     expect(bearerToken("Bearer ")).toBeUndefined();
     expect(bearerToken("Bearer   ")).toBeUndefined();
-    expect(bearerToken("Beareromb_abc")).toBeUndefined();
+    expect(bearerToken("Bearerlingqitu_abc")).toBeUndefined();
   });
 });
 

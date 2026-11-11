@@ -52,6 +52,6 @@ it("what a click or sign-out that didn't go through says, in plain words", () =>
 
 it("the lingqitu Cloud row says Sign in while nobody is signed in here; any other page keeps its name", () => {
   expect(cloudRowLabel({ active: null })).toBe("Sign in");
-  expect(cloudRowLabel({ active: { id: "b", email: "b@example.test" } })).toBe("lingqitu Cloud");
-  expect(cloudRowLabel(null)).toBe("lingqitu Cloud");
+  expect(cloudRowLabel({ active: { id: "b", email: "b@example.test" } })).toBe("灵启途 Cloud");
+  expect(cloudRowLabel(null)).toBe("灵启途 Cloud");
 });

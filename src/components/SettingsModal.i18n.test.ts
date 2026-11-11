@@ -38,15 +38,15 @@ describe("Settings → General", () => {
     setLocale("pt-br");
     const pt = await renderSettings();
     expect(pt).toContain("Configurações");
-    expect(pt).toContain("Provedores de modelos");
+    expect(pt).toContain("Decisão e extração");
     expect(pt).toContain("Idioma do app");
     expect(pt).toContain("Parar após este tempo sem avançar");
 
-    // Same module instance, no reload: a frozen label would still say "Provedores de modelos" here.
+    // Same module instance, no reload: a frozen label would still say "Decisão e extração" here.
     setLocale("ja");
     const ja = await renderSettings();
     expect(ja).toContain("設定");
-    expect(ja).toContain("モデルプロバイダー");
+    expect(ja).toContain("判定と抽出");
     for (const key of [
       "settings.group.you", "settings.group.computers", "settings.group.account",
       "settings.section.appearance", "settings.section.backups", "settings.section.people",
@@ -56,14 +56,14 @@ describe("Settings → General", () => {
       expect(locales.ja[key], key).not.toBe(en[key]);
       expect(ja, key).toContain(locales.ja[key]!);
     }
-    expect(ja).not.toContain("Provedores de modelos");
+    expect(ja).not.toContain("Decisão e extração");
   });
 
   it("stays English when no language is picked", async () => {
     setLocale("en");
     const en = await renderSettings();
     expect(en).toContain("Settings");
-    expect(en).toContain("Model providers");
+    expect(en).toContain("Decision and extraction");
     expect(en).toContain("Stop after no progress for");
   });
 

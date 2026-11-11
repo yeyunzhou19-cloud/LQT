@@ -39,6 +39,8 @@ const ENTRIES = {
 } as const satisfies Record<string, Parameters<typeof mountPreview>[1]>;
 const FAKE_MODES = ["happy", "exit-early", "hang", "malformed", "stream", "not-logged-in", "slow", "slow-write", "background-result"];
 const SEEDED_BOT = "Pepper";
+/** Script that signs the renderer in with a session the isolated server never checks, past the sign-in gate. */
+export const SEED_FIXTURE_SESSION = `localStorage.setItem("lingqitu.session", "${"0".repeat(64)}")`;
 const PLATFORM_ENV = ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"];
 // Where `agent-browser install` unpacks Chrome for Testing below `$HOME/.agent-browser/browsers/chrome-<version>/`.
 const CHROME_LAYOUTS: Partial<Record<NodeJS.Platform, string[]>> = {
@@ -479,6 +481,8 @@ export async function launchUi(
     const session: SessionEnv = { home: fixture.info.dataDir, session: `lingqitu-ui-${new URL(fixture.info.url).port}`, chrome };
     const env = sessionEnv(session, parentEnv);
     opened = { binary, env };
+    await agentBrowser(binary, env, ["open", preview.previewUrl], 120_000);
+    await agentBrowser(binary, env, ["eval", SEED_FIXTURE_SESSION]);
     await agentBrowser(binary, env, ["open", preview.previewUrl], 120_000);
     checkpoint();
     const handle: UiHandle = {

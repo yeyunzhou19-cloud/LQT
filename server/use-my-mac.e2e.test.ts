@@ -197,7 +197,7 @@ async function boot() {
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: dataDir, LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
       LINGQITU_CLOUD_ROLE: "home", LINGQITU_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", LINGQITU_CLOUD_ADMIN_URL: "https://cloud.example.test",
-      LINGQITU_CLOUD_BOOTSTRAP_SECRET: secret, LINGQITU_PUBLIC_URL: `https://${HOST}`,
+      LINGQITU_CLOUD_BOOTSTRAP_SECRET: secret, LINGQITU_PUBLIC_URL: `https://${HOST}`, LINGQITU_BOT_BOX: "0",
       LINGQITU_AGENT_BROWSER_PATH: join(home, "agent-browser"),
     },
     stdio: ["ignore", "pipe", "pipe"],

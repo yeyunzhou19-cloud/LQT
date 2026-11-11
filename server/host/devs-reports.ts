@@ -19,6 +19,7 @@ import { z } from "zod";
 import { tagsDevs, withoutDevsTags } from "../../shared/devs-mention.ts";
 import { versionAtLeast, type BugReportStatus } from "../../shared/devs-report-status.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
+import { LINGQITU_PRODUCT_NAME } from "../../shared/lingqitu-service.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { splitTranscriptCitations } from "../../src/lib/citations.ts";
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from "../../src/lib/composer-attachments.ts";
@@ -138,8 +139,8 @@ export const fixedLine = (version: string, language?: string) => serverLine(lang
 /** Rides on the bot's next turn in that chat, once, so an answer to the line above makes sense to it. */
 const fixedNote = (entry: Tracked, version: string) => `\n\n[From lingqitu, not the person: the problem they reported with @devs on ${new Date(entry.at).toISOString().slice(0, 10)}${
   entry.words ? ` ("${entry.words}")` : ""} is fixed in ${version}, which this app now runs. The chat told them so and asked whether they want to try again; if their message answers that, help them try it again.]`;
-/** A failure line names lingqitu in every language: a bot reply that does has passed it on. */
-const FAILED_MARKER = "lingqitu";
+/** A failure line names the product in every language: a bot reply that does has passed it on. */
+const FAILED_MARKER = LINGQITU_PRODUCT_NAME;
 
 /** The person's own words: the text outside quotes and each quote's comment. Only a @devs there tags the message,
  * never one inside a message they quoted. */

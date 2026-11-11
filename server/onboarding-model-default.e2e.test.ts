@@ -8,28 +8,32 @@ import { launchVerificationServer, runControlOmb, verificationServerEnvironment 
 import { waitForExit } from "./testing/cleanup.ts";
 
 const EMPTY = { instanceId: "", model: "" };
+const HOSTED = { instanceId: "lingqitu-us", model: "lingqitu-us" };
 const DEFAULT = { instanceId: "claude", model: "claude-sonnet-5" };
 const CHOSEN = { instanceId: "claude", model: "claude-opus-5" };
 const FAKE_CLI = fileURLToPath(new URL("./testing/fake-claude-cli.ts", import.meta.url));
 
 type Fixture = {
+  blankId: string;
+  defaultBotId: string;
+  blank: () => Promise<any>;
   api: (method: string, path: string, body?: unknown) => Promise<any>;
   request: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>;
   control: (...args: string[]) => Promise<any>;
-  restart: (options?: { clearStarter?: boolean; enabled?: boolean; signedOut?: boolean }) => Promise<void>;
+  restart: (options?: { clearModels?: boolean; enabled?: boolean; signedOut?: boolean }) => Promise<void>;
   connect: () => Promise<void>;
   makeCliAvailable: (holdProbe?: boolean) => { started: () => boolean; release: () => void; dispatched: () => boolean };
   saved: () => any[];
   receipt: () => { model: string; prompt: unknown };
 };
 
-async function withUnselectedStarter(check: (fixture: Fixture) => Promise<void>) {
+async function withUnselectedBot(check: (fixture: Fixture) => Promise<void>) {
   const fixture = await launchVerificationServer();
   const { dataDir, url, logPath } = fixture.info;
   const configPath = join(dataDir, "config.json");
   const botsPath = join(dataDir, "bots.json");
   const lateCli = join(dataDir, "late-claude.mjs");
-  const starterId = JSON.parse(readFileSync(botsPath, "utf8"))[0].id;
+  let defaultBotId = "", blankId = "";
   let server: ChildProcess | undefined;
   const request: Fixture["request"] = async (method, path, body) => {
     const response = await fetch(url + path, { method,
@@ -46,9 +50,9 @@ async function withUnselectedStarter(check: (fixture: Fixture) => Promise<void>)
   const saved = (): any[] => JSON.parse(readFileSync(botsPath, "utf8"));
   const restart: Fixture["restart"] = async (options = {}) => {
     await waitForExit(server ?? fixture.child, { signal: "SIGTERM" });
-    if (options.clearStarter) {
+    if (options.clearModels) {
       const bots = saved();
-      bots.find((bot) => bot.id === starterId).modelSelection = EMPTY;
+      for (const bot of bots) if (bot.id === blankId || bot.id === defaultBotId) bot.modelSelection = EMPTY;
       writeFileSync(botsPath, JSON.stringify(bots));
     }
     const config = JSON.parse(readFileSync(configPath, "utf8"));
@@ -68,7 +72,10 @@ async function withUnselectedStarter(check: (fixture: Fixture) => Promise<void>)
     }, { timeout: 20_000 }).toBe(true);
   };
   try {
-    await check({ api, request, saved, restart,
+    defaultBotId = (await api("GET", "/api/bots")).bots[0].id;
+    blankId = (await api("POST", "/api/bots", { name: "Blank bot" })).bot.id;
+    await check({ blankId, defaultBotId, api, request, saved, restart,
+      blank: async () => (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === blankId),
       control: (...args) => runControlOmb([...args, "--url", url]) as Promise<any>,
       connect: async () => { await api("PATCH", "/api/instances/claude", { cli: FAKE_CLI }); },
       makeCliAvailable: (holdProbe = false) => {
@@ -108,16 +115,18 @@ async function send(fixture: Fixture, botId: string, threadId: string, text: str
   expect(JSON.stringify(fixture.receipt().prompt)).toContain(text);
 }
 
-it("connecting a provider selects a blank starter and future bot defaults without replacing chosen models", async () => {
-  await withUnselectedStarter(async (fixture) => {
-    const starter = (await fixture.api("GET", "/api/bots")).bots[0];
+it("connecting a provider selects a blank bot and future bot defaults without replacing chosen models or the default bot's hosted model", async () => {
+  await withUnselectedBot(async (fixture) => {
+    const starter = await fixture.blank();
     const pinned = (await fixture.api("POST", `/api/bots/${starter.id}/tasks`, { title: "Pinned model" })).task;
     await fixture.api("PATCH", `/api/bots/${starter.id}/tasks/${pinned.threadId}`, { modelSelection: CHOSEN });
     const intentional = (await fixture.api("POST", "/api/bots", { name: "Chosen model", modelSelection: CHOSEN })).bot;
-    await fixture.restart({ clearStarter: true });
+    await fixture.restart({ clearModels: true });
     const missing = (await fixture.api("GET", "/api/instances")).instances.find((instance: any) => instance.instanceId === "claude");
     expect(missing.snapshot.state).not.toBe("available");
-    expect((await fixture.api("GET", "/api/bots")).bots.find((bot: any) => bot.id === starter.id).modelSelection).toEqual(EMPTY);
+    expect((await fixture.blank()).modelSelection).toEqual(EMPTY);
+    const defaultBot = () => fixture.api("GET", "/api/bots").then((body) => body.bots.find((bot: any) => bot.id === fixture.defaultBotId));
+    expect((await defaultBot()).modelSelection).toEqual(HOSTED);
 
     await fixture.connect();
     const bots = (await fixture.api("GET", "/api/bots")).bots;
@@ -126,6 +135,7 @@ it("connecting a provider selects a blank starter and future bot defaults withou
     expect(connected.tasks.find((task: any) => task.threadId === starter.threadId)).toMatchObject({ modelSelection: DEFAULT, followsBotModel: true });
     expect(connected.tasks.find((task: any) => task.threadId === pinned.threadId)).toMatchObject({ modelSelection: CHOSEN, followsBotModel: false });
     expect(bots.find((bot: any) => bot.id === intentional.id).modelSelection).toEqual(CHOSEN);
+    expect(bots.find((bot: any) => bot.id === fixture.defaultBotId).modelSelection).toEqual(HOSTED);
     expect(fixture.saved().find((bot) => bot.id === starter.id).modelSelection).toEqual(DEFAULT);
     expect((await fixture.api("GET", "/api/bot-defaults")).modelSelection).toEqual(DEFAULT);
     expect((await fixture.control("new-bot", "--name", "New default")).bot.modelSelection).toEqual(DEFAULT);
@@ -137,39 +147,40 @@ it("connecting a provider selects a blank starter and future bot defaults withou
     const reloaded = (await fixture.api("GET", "/api/bots")).bots;
     expect(reloaded.find((bot: any) => bot.id === starter.id).modelSelection).toEqual(DEFAULT);
     expect(reloaded.find((bot: any) => bot.id === intentional.id).modelSelection).toEqual(CHOSEN);
+    expect(reloaded.find((bot: any) => bot.id === fixture.defaultBotId).modelSelection).toEqual(HOSTED);
     expect(reloaded.find((bot: any) => bot.id === starter.id).tasks.find((task: any) => task.threadId === pinned.threadId))
       .toMatchObject({ modelSelection: CHOSEN, followsBotModel: false });
   });
 }, 120_000);
 
 it("first send discovers a provider installed after startup without requiring the model picker", async () => {
-  await withUnselectedStarter(async (fixture) => {
-    const starter = (await fixture.api("GET", "/api/bots")).bots[0];
-    await fixture.restart({ clearStarter: true });
-    expect((await fixture.api("GET", "/api/bots")).bots[0].modelSelection).toEqual(EMPTY);
+  await withUnselectedBot(async (fixture) => {
+    const starter = await fixture.blank();
+    await fixture.restart({ clearModels: true });
+    expect((await fixture.blank()).modelSelection).toEqual(EMPTY);
     fixture.makeCliAvailable();
     // No inventory refresh or provider-setting write between availability and send.
     await send(fixture, starter.id, starter.threadId, "LATE_PROVIDER_FIRST_CHAT_9Q");
-    expect((await fixture.api("GET", "/api/bots")).bots[0].modelSelection).toEqual(DEFAULT);
-    expect(fixture.saved()[0].modelSelection).toEqual(DEFAULT);
+    expect((await fixture.blank()).modelSelection).toEqual(DEFAULT);
+    expect(fixture.saved().find((bot) => bot.id === starter.id).modelSelection).toEqual(DEFAULT);
   });
 }, 120_000);
 
-it.each(["signed-out", "disabled"] as const)("does not select a %s provider for a blank starter", async (state) => {
-  await withUnselectedStarter(async (fixture) => {
+it.each(["signed-out", "disabled"] as const)("does not select a %s provider for a blank bot", async (state) => {
+  await withUnselectedBot(async (fixture) => {
     fixture.makeCliAvailable();
-    await fixture.restart({ clearStarter: true, signedOut: state === "signed-out", enabled: state !== "disabled" });
+    await fixture.restart({ clearModels: true, signedOut: state === "signed-out", enabled: state !== "disabled" });
     const claude = (await fixture.api("GET", "/api/instances")).instances.find((instance: any) => instance.instanceId === "claude");
     if (state === "signed-out") expect(claude.snapshot.authenticated).toBe(false);
     else expect(claude.enabled).toBe(false);
-    expect((await fixture.api("GET", "/api/bots")).bots[0].modelSelection).toEqual(EMPTY);
-    expect(fixture.saved()[0].modelSelection).toEqual(EMPTY);
+    expect((await fixture.blank()).modelSelection).toEqual(EMPTY);
+    expect(fixture.saved().find((bot) => bot.id === fixture.blankId).modelSelection).toEqual(EMPTY);
   });
 }, 120_000);
 
 it.each(["permissions", "branch"] as const)("rechecks guarded %s after held first-run provider discovery", async (change) => {
-  await withUnselectedStarter(async (fixture) => {
-    const starter = (await fixture.api("GET", "/api/bots")).bots[0];
+  await withUnselectedBot(async (fixture) => {
+    const starter = await fixture.blank();
     let otherLeaf: string | undefined;
     if (change === "branch") {
       await send(fixture, starter.id, starter.threadId, "EARLIER_BRANCH_BEFORE_DISCOVERY_2S");
@@ -181,7 +192,7 @@ it.each(["permissions", "branch"] as const)("rechecks guarded %s after held firs
       });
       expect((await fixture.control("wait", "--bot", starter.id, "--task", starter.threadId, "--timeout", "30")).status).toBe("settled");
     }
-    await fixture.restart({ clearStarter: true });
+    await fixture.restart({ clearModels: true });
     await fixture.api("PATCH", `/api/bots/${starter.id}/tasks/${starter.threadId}`, { approvalMode: "ask" });
     const page = () => fixture.api("GET", `/api/threads/${starter.threadId}/messages?limit=100`);
     const before = await page();
@@ -211,7 +222,7 @@ it.each(["permissions", "branch"] as const)("rechecks guarded %s after held firs
   });
 }, 120_000);
 
-it("a genuine first install stays unset until its provider account becomes ready", async () => {
+it("a genuine first install starts its default bot on the hosted model, and later bots on the provider once it is ready", async () => {
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_AUTH: "out", FAKE_CLAUDE_MODE: "not-logged-in" });
   const { url, dataDir, logPath } = fixture.info;
   const api = async (method: string, path: string, body?: unknown): Promise<any> => {
@@ -224,17 +235,19 @@ it("a genuine first install stays unset until its provider account becomes ready
   };
   try {
     const starter = (await api("GET", "/api/bots")).bots[0];
-    expect(starter.modelSelection).toEqual(EMPTY);
+    expect(starter.modelSelection).toEqual(HOSTED);
     const signedInCli = join(dataDir, "signed-in-claude.mjs");
     writeFileSync(signedInCli,
       `#!/usr/bin/env node\nprocess.env.FAKE_CLAUDE_AUTH = "in";\nprocess.env.FAKE_CLAUDE_MODE = "happy";\nawait import(${JSON.stringify(new URL("./testing/fake-claude-cli.ts", import.meta.url).href)});\n`,
       { mode: 0o700 });
     await api("PATCH", "/api/instances/claude", { cli: signedInCli });
-    expect((await api("GET", "/api/bots")).bots[0].modelSelection).toEqual(DEFAULT);
-    const target = ["--bot", starter.id, "--task", starter.threadId, "--url", url];
+    expect((await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === starter.id).modelSelection).toEqual(HOSTED);
+    const later = (await api("POST", "/api/bots", { name: "Later bot" })).bot;
+    expect(later.modelSelection).toEqual(DEFAULT);
+    const target = ["--bot", later.id, "--task", later.threadId, "--url", url];
     await runControlOmb(["send", ...target, "--text", "FIRST_INSTALL_PROVIDER_READY_1R"]);
     expect((await runControlOmb(["wait", ...target, "--timeout", "30"]) as any).status).toBe("settled");
-    expect((await api("GET", `/api/threads/${starter.threadId}/messages?limit=20`)).messages
+    expect((await api("GET", `/api/threads/${later.threadId}/messages?limit=20`)).messages
       .findLast((message: any) => message.role === "bot" && message.kind === "text")).toMatchObject({ turnSucceeded: true });
   } finally {
     await fixture.close();

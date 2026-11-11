@@ -164,7 +164,7 @@ describe("Add a folder", () => {
 
   it.each([
     ["too-broad", "That folder is too big to share. Choose a folder inside it, like one in Documents."],
-    ["app-data", "That's lingqitu's own folder. Choose another one."],
+    ["app-data", "That's 灵启途's own folder. Choose another one."],
     ["already-shared", "This folder is already shared."],
     ["not-a-folder", "Choose a folder."],
     ["private", "That folder holds private keys or settings, so it isn't shared. Choose another one."],
@@ -224,7 +224,7 @@ describe("Your bots' work", () => {
     bridge.setOutputs.mockResolvedValue({ ...base, outputs: { ...base.outputs, enabled: true } });
     await mount();
     expect(page()).toContain("Save what Cloud bots make to this computer");
-    expect(page()).toContain("In Documents › lingqitu, one folder for each bot.");
+    expect(page()).toContain("In Documents › 灵启途, one folder for each bot.");
     expect(button("Open folder")).toBeUndefined();
     const toggle = document.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -252,18 +252,18 @@ describe("My Cloud's state", () => {
     await mount({ ...base, phase: "signed-out", shared: [folder("synced")] });
     expect(page()).toContain("Sign in to the Cloud again to keep sharing files.");
     expect(row("synced")).toBeTruthy();
-    await click("Open lingqitu Cloud settings");
+    await click("Open 灵启途 Cloud settings");
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
   });
 
   it("without a Ready My Cloud, explains Files works with it and opens its settings", async () => {
     await mount({ ...base, phase: "unavailable" });
-    expect(page()).toContain("Files works with lingqitu Cloud.");
+    expect(page()).toContain("Files works with 灵启途 Cloud.");
     expect(button("Add a folder")).toBeUndefined();
-    await click("Open lingqitu Cloud settings");
+    await click("Open 灵启途 Cloud settings");
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
     delete window.ogb;
     await mount();
-    expect(page()).toContain("Files works with lingqitu Cloud.");
+    expect(page()).toContain("Files works with 灵启途 Cloud.");
   });
 });

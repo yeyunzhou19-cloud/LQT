@@ -117,7 +117,7 @@ describe("MCP approval cards", () => {
     expect(after.apply).not.toHaveBeenCalled();
     expect(after.answers).toHaveLength(1);
     expect(after.answers[0]).toContain("lingqitu restarted, so this request expired. Ask again if you still need it.");
-    expect(after.store.rows[0]!.card).toMatchObject({ expired: true, options: [], held: "lingqitu restarted, so this request expired.", mcpRequest: { resumed: true } });
+    expect(after.store.rows[0]!.card).toMatchObject({ expired: true, options: [], held: "灵启途 restarted, so this request expired.", mcpRequest: { resumed: true } });
   });
 
   it("a restart expires an open Change card for the turn parked on it, which hears why, and leaves a Turn on card open", () => {
