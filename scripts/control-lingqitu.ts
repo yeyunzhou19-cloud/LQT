@@ -270,7 +270,7 @@ export async function launchVerificationServer(
   enterprise?: { dir: string; licenseKey: string },
   room?: { scripted: boolean },
   /** Optional repository-owned fake providers for multi-engine setup checks. */
-  extraProviders: Array<"codex" | "cline" | "copilot" | "customAcp"> = [],
+  extraProviders: Array<"codex" | "cline" | "copilot" | "customAcp" | "lingqitu"> = [],
   /** Programmatic tests only: an owned loopback Boat provider, never a live account. */
   boatFixtureApi?: string,
   /** Programmatic web UI qualification against the fixture's static server. */
@@ -328,6 +328,7 @@ export async function launchVerificationServer(
         environment: { FAKE_ACP_MODELS: "auto,claude-haiku-4.5,gpt-5.6-luna", FAKE_ACP_REJECT_STDIO_MCP: "1",
           FAKE_ACP_DUMP: join(dataDir, "copilot-launch.json") },
       } } : {}),
+      ...(extraProviders.includes("lingqitu") ? { "lingqitu-us": { driver: "lingqitu", displayName: "灵启途", config: { endpoints: "local" } } } : {}),
       ...(extraProviders.includes("customAcp") ? { myAgent: {
         driver: "customAcp", displayName: "Verification custom ACP",
         config: { cli: fileURLToPath(new URL("../server/testing/fake-acp-cli.ts", import.meta.url)) },
@@ -472,7 +473,8 @@ async function main() {
     process.once("SIGTERM", cancelStartup);
     let session: VerificationServer;
     try {
-      session = await launchVerificationServer(process.env, startup.signal);
+      const extra = process.argv.includes("--lingqitu-local") ? ["lingqitu" as const] : [];
+      session = await launchVerificationServer(process.env, startup.signal, undefined, undefined, undefined, undefined, extra);
     } finally {
       process.removeListener("SIGINT", cancelStartup);
       process.removeListener("SIGTERM", cancelStartup);
