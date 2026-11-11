@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { credit, handlePay, loadPayState, payConfigProblems, payMail, savePayState } from "./server.mjs";
@@ -20,7 +20,7 @@ function mailedCode(email, purpose) {
 
 function signUp(email, password = "long-enough") {
   const code = mailedCode(email, "register");
-  return handlePay("POST", "/api/auth/register", { email, password, code }, "", clock);
+  return handlePay("POST", "/api/auth/register", { email, password, code, agreed: true }, "", clock);
 }
 
 const shenzhen = newKeyPair();
@@ -103,25 +103,29 @@ test("without the local test switch, any phone code is refused and nobody is sig
 
 test("registering needs the code mailed to that address, and the code works once", () => {
   assert.equal(handlePay("POST", "/api/auth/email-code", { email: "code@b.c", purpose: "register" }, "").status, 503);
-  assert.equal(handlePay("POST", "/api/auth/register", { email: "nocode@b.c", password: "long-enough" }, "").body.message, "验证码不对或已过期");
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "nocode@b.c", password: "long-enough", agreed: true }, "").body.message, "验证码不对或已过期");
   const code = mailedCode("Code@B.c", "register");
   assert.match(code, /^\d{6}$/);
   const wrong = code === "000000" ? "111111" : "000000";
-  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: wrong }, "", clock).status, 400);
-  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "short", code }, "", clock).body.message, "密码至少 8 位");
-  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code }, "", clock + 10 * 60 * 1000).status, 400);
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: wrong, agreed: true }, "", clock).status, 400);
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "short", code, agreed: true }, "", clock).body.message, "密码至少 8 位");
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code, agreed: true }, "", clock + 10 * 60 * 1000).status, 400);
   const fresh = mailedCode("code@b.c", "register");
-  const created = handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: fresh }, "", clock);
+  const unagreed = handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: fresh }, "", clock);
+  assert.equal(unagreed.body.message, "请先同意用户协议和隐私政策");
+  const created = handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: fresh, agreed: true }, "", clock);
   assert.equal(created.body.ok, true);
   assert.equal(created.body.user.email, "code@b.c");
-  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: fresh }, "", clock).status, 400);
+  assert.equal(created.body.user.terms.version, "2026-11-11");
+  assert.equal(created.body.user.terms.at, new Date(clock).toISOString());
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "code@b.c", password: "long-enough", code: fresh, agreed: true }, "", clock).status, 400);
 });
 
 test("five wrong codes void the code, and sending is rate limited per address", () => {
   const code = mailedCode("tries@b.c", "register");
   const wrong = code === "000000" ? "111111" : "000000";
-  for (let i = 0; i < 5; i += 1) handlePay("POST", "/api/auth/register", { email: "tries@b.c", password: "long-enough", code: wrong }, "", clock);
-  assert.equal(handlePay("POST", "/api/auth/register", { email: "tries@b.c", password: "long-enough", code }, "", clock).status, 400);
+  for (let i = 0; i < 5; i += 1) handlePay("POST", "/api/auth/register", { email: "tries@b.c", password: "long-enough", code: wrong, agreed: true }, "", clock);
+  assert.equal(handlePay("POST", "/api/auth/register", { email: "tries@b.c", password: "long-enough", code, agreed: true }, "", clock).status, 400);
 
   clock += 2 * 60 * 60 * 1000;
   const ask = (at) => handlePay("POST", "/api/auth/email-code", { email: "flood@b.c", purpose: "register" }, "", at, MAIL);
@@ -182,7 +186,7 @@ test("opening a task freezes quota, and only a signed US report charges or refun
   const turns = () => handlePay("GET", "/api/board", {}, authorization).body.turns;
 
   const answered = open();
-  assert.equal(answered.body.task.title, "hi");
+  assert.equal(answered.body.task.title, "对话");
   assert.equal(answered.body.turns, 1);
   const pass = readPass(passKey, answered.body.pass);
   assert.equal(pass.uid, uid);
@@ -313,6 +317,28 @@ test("feedback keeps a short note, the account only when signed in, and is cappe
   assert.ok(answered < 60);
   assert.equal(send({ kind: "other", text: "flood flood" }).status, 429);
   assert.equal(send({ kind: "other", text: "an hour later" }, "", at + 60 * 60 * 1000).body.ok, true);
+});
+
+test("Shenzhen keeps no words of a conversation, and drops any an older state file held", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "pay-words-")), "state.json");
+  const created = signUp("words@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  credit(created.body.user.id, 2);
+  const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "帮我查一下体检报告" }] }, authorization);
+  assert.equal(opened.body.task.title, "对话");
+  const settled = handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/settle`, { text: "报告显示一切正常" }, authorization);
+  assert.equal(settled.body.task.body, "");
+  savePayState(file);
+  const disk = readFileSync(file, "utf8");
+  assert.equal(disk.includes("体检"), false);
+  assert.equal(disk.includes("一切正常"), false);
+
+  const old = JSON.parse(disk);
+  for (const [, task] of old.tasks) Object.assign(task, { title: "帮我查一下体检报告", body: "报告显示一切正常" });
+  writeFileSync(file, JSON.stringify(old));
+  loadPayState(file);
+  const board = JSON.stringify(handlePay("GET", "/api/board", {}, authorization).body);
+  assert.equal(board.includes("体检") || board.includes("一切正常"), false);
 });
 
 test("the server names every missing or unusable setting", () => {

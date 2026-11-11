@@ -21,6 +21,8 @@ const home = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const app = readFileSync(new URL("./public/app/index.html", import.meta.url), "utf8");
 const help = readFileSync(new URL("./help/index.html", import.meta.url), "utf8");
 const feedbackPage = readFileSync(new URL("./feedback/index.html", import.meta.url), "utf8");
+const terms = readFileSync(new URL("./terms/index.html", import.meta.url), "utf8");
+const privacy = readFileSync(new URL("./privacy/index.html", import.meta.url), "utf8");
 const token = "ab".repeat(32);
 
 function payFetch(input, init) {
@@ -51,8 +53,10 @@ test("the homepage publishes one Windows x64 installer", () => {
 });
 
 test("every site page links help, feedback and the ICP filing, and nothing upstream or legal-only", () => {
-  for (const [name, page] of Object.entries({ home, help, feedbackPage, app })) {
+  for (const [name, page] of Object.entries({ home, help, feedbackPage, terms, privacy, app })) {
     if (name !== "app") {
+      assert.match(page, /href="\/terms\/"/, name);
+      assert.match(page, /href="\/privacy\/"/, name);
       assert.match(page, /href="\/help\/"/, name);
       assert.match(page, /href="\/feedback\/"/, name);
       assert.match(page, /<a href="https:\/\/beian\.miit\.gov\.cn\/" rel="noreferrer">滇ICP备2026015337号-1<\/a>/, name);
@@ -65,11 +69,20 @@ test("every site page links help, feedback and the ICP filing, and nothing upstr
   assert.match(feedbackPage, /payOrigin \+ "\/api\/feedback"/);
 });
 
-test("the web app chats on the US host and buys with the signed-in order call", () => {
+test("sign-up links the terms and privacy pages, which say where conversations are processed", () => {
+  assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>/);
+  assert.match(privacy, /深圳的服务器不接收、也不保存你和灵启途对话的内容/);
+  assert.match(privacy, /id="us"[\s\S]*美国/);
+  assert.match(terms, /不会自动续费/);
+});
+
+test("the web app chats on the US host, tells Shenzhen no words, and buys with the signed-in order call", () => {
   assert.match(app, /from "\.\/pay\.js"/);
   assert.match(app, /chatUrl\(ends\.us\)/);
-  assert.match(app, /cloudRunUrl\(ends\.us\)/);
-  assert.match(app, /ends\.pay \+ "\/api\/cloud\/tasks"/);
+  assert.match(app, /postJson\(ends\.pay \+ "\/api\/cloud\/tasks", \{\}, token\)/);
+  assert.match(app, /spoken \? \{\} : \{ error: "网络错误，稍后重试" \}/);
+  assert.equal(/ends\.pay[^\n]*(messages|text: spoken)/.test(app), false);
+  assert.equal(app.includes("放在云端做"), false);
   assert.equal(app.includes("vgyryo.com/api/chat"), false);
   assert.equal(app.includes("8787/api/chat"), false);
   assert.equal(app.includes("真支付暂不开放"), false);
@@ -80,7 +93,7 @@ test("the web app chats on the US host and buys with the signed-in order call", 
   assert.match(app, /"\/api\/auth\/email-code", \{ email, purpose: stage \}/);
   assert.ok(app.indexOf("window.open(result.payUrl") > app.indexOf("if (!result.ok)"));
   assert.match(app, /JSON\.stringify\(\{ messages, pass, taskId \}\)/);
-  assert.match(app, /postJson\(cloudRunUrl\(ends\.us\), \{ pass: opened\.pass, taskId, messages \}\)/);
+  assert.match(app, /register" \? \{ email, password, code, agreed: true \}/);
   assert.equal(/ends\.us\)[^\n]*token/.test(app), false);
   assert.equal(/gpt-|claude|模型选择/.test(app), false);
 });
@@ -117,7 +130,7 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
 test("a local order and an unsigned notify stay unpaid", async () => {
   const asked = handlePay("POST", "/api/auth/email-code", { email: "site-buyer@b.c", purpose: "register" }, "", Date.now(), { mail: true });
   const code = asked.mail.text.match(/验证码：(\d{6})/)[1];
-  const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough", code }, "");
+  const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough", code, agreed: true }, "");
   assert.equal(created.body.user.turns, 0);
   assert.equal(created.body.user.total, 0);
   const authorization = `Bearer ${created.body.token}`;

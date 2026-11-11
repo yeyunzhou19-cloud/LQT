@@ -63,6 +63,7 @@ export function loadPayState(file) {
     table.clear();
     for (const [key, value] of saved?.[name] ?? []) table.set(key, value);
   }
+  for (const task of tasks.values()) Object.assign(task, { title: task.kind === "helper" ? "" : "对话", body: "" });
 }
 
 export function savePayState(file) {
@@ -205,6 +206,9 @@ function userFrom(authorization) {
   return usersById.get(sessions.get(sessionKey(raw))) ?? null;
 }
 
+/** The /terms/ and /privacy/ revision a new account agrees to; bump it whenever either page changes. */
+const TERMS_VERSION = "2026-11-11";
+
 function newUser(email, phone) {
   const user = { id: crypto.randomUUID(), email, phone, createdAt: new Date().toISOString(), turns: 0, total: 0 };
   usersById.set(user.id, user);
@@ -279,6 +283,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const password = String(body.password ?? "");
     if (!isMailAddress(email)) return { status: 400, body: { ok: false, message: "邮箱格式不对" } };
     if (password.length < 8) return { status: 400, body: { ok: false, message: "密码至少 8 位" } };
+    if (registering && body.agreed !== true) return { status: 400, body: { ok: false, message: "请先同意用户协议和隐私政策" } };
     if (!takeEmailCode(registering ? "register" : "reset", email, String(body.code ?? "").trim(), now)) {
       return { status: 400, body: { ok: false, message: "验证码不对或已过期" } };
     }
@@ -286,6 +291,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (registering) {
       if (row) return { status: 400, body: { ok: false, message: "这个邮箱已经注册，请直接登录" } };
       const user = newUser(email, "");
+      user.terms = { version: TERMS_VERSION, at: new Date(now).toISOString() };
       users.set(email, { password: hashPassword(password), userId: user.id });
       return { status: 200, body: { ok: true, token: openSession(user), user } };
     }
@@ -382,13 +388,12 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     const helper = body.kind === "helper";
     if (helper && helpersToday(user.id, now) >= HELPER_DAILY) return { status: 429, body: { ok: false, message: "网络错误，稍后重试" } };
-    const first = Array.isArray(body.messages) ? body.messages.find((row) => row && row.role === "user" && typeof row.content === "string") : null;
     const hold = helper ? 0 : TASK_HOLD;
     const task = {
       id: crypto.randomUUID(),
       userId: user.id,
       kind: helper ? "helper" : "turn",
-      title: helper ? "" : String(first?.content ?? "").slice(0, 80) || "对话",
+      title: helper ? "" : "对话",
       body: "",
       status: "running",
       openedAt: now,
@@ -430,7 +435,6 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (method === "POST" && taskMatch[2] === "settle") {
       task.status = "done";
       if (task.hold > 0 && !task.billed) release(task, 0);
-      task.body = typeof body.text === "string" ? body.text : typeof body.error === "string" ? body.error : task.body;
       return { status: 200, body: { ok: true, task: view() } };
     }
     if (method === "GET") return { status: 200, body: { ok: true, task: view() } };

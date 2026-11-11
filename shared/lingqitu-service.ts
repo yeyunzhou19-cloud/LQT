@@ -13,6 +13,8 @@ export const LINGQITU_REPOSITORY = "https://github.com/yeyunzhou19-cloud/LQT";
 /** https://vgyryo.com/app/ answers. Alipay must not be given the custom scheme. */
 export const LINGQITU_ALIPAY_RETURN_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_PAY_SUCCESS_LINK = "lingqitu://pay/success";
+/** A turn Shenzhen refused for an empty balance fails with exactly this line; nothing was charged. */
+export const LINGQITU_QUOTA_SPENT = "额度用完了，这次没有扣额度。";
 
 export const LINGQITU_WEB_APP_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_CLIENT_URL = `${LINGQITU_SITE_ORIGIN}/#client`;
@@ -310,10 +312,10 @@ export interface LingqituOpenedTask {
 }
 
 /** Shenzhen opens a task before the US gateway will answer. A refused task is the quota gate. */
+/** Opens the quota task a call spends from. Shenzhen is sent no words of the conversation. */
 export async function openLingqituTask(
   payOrigin: string,
   token: string,
-  messages: readonly LingqituChatTurn[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<LingqituOpenedTask> {
   const session = lingqituSessionToken(token);
@@ -325,7 +327,7 @@ export async function openLingqituTask(
       "content-type": "application/json",
       authorization: `Bearer ${session}`,
     },
-    body: JSON.stringify({ messages }),
+    body: "{}",
   });
   const body: unknown = await readJson(response);
   if (!body || typeof body !== "object") return { ok: false, message: "网络错误，稍后重试" };

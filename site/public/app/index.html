@@ -65,6 +65,9 @@
       .ghost:hover { border-color: var(--indigo-600); }
       .btn:disabled, .ghost:disabled { opacity: 0.55; cursor: default; }
       .wide { width: 100%; margin-top: 24px; min-height: 48px; }
+      label.agree { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; color: var(--text); line-height: 1.6; }
+      label.agree input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; accent-color: var(--indigo); }
+      label.agree a { color: var(--indigo-700); }
       .links { display: flex; justify-content: center; gap: 20px; margin-top: 16px; font-size: 14px; }
       .links button { padding: 0; border: 0; background: transparent; color: var(--indigo-700); }
       .note { min-height: 1.5em; margin: 12px 0 0; color: var(--muted); font-size: 14px; }
@@ -80,14 +83,6 @@
       .plan span { color: var(--muted); font-size: 14px; }
       .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
       .section { margin-top: 16px; }
-      .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; }
-      .lane h3 { margin: 0 0 4px; color: var(--muted); font-size: 13px; font-weight: 600; }
-      .lane { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); }
-      .task { width: 100%; margin-top: 8px; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--bg-soft); text-align: left; }
-      .task strong { display: block; font-weight: 600; font-size: 15px; }
-      .task em { color: var(--muted); font-size: 12px; font-style: normal; }
-      .detail { margin: 8px 2px 0; color: var(--ink); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
-      .lane-empty { margin: 0; color: var(--muted); font-size: 14px; }
       .chat { display: flex; flex-direction: column; min-height: 320px; padding: 0; overflow: hidden; }
       .log { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 20px; }
       .hello { margin: auto; color: var(--muted); font-size: 15px; text-align: center; }
@@ -104,7 +99,6 @@
         .card { padding: 20px; }
         .gate { margin-top: 8px; }
         #package-list { grid-template-columns: 1fr 1fr; }
-        .board { grid-template-columns: 1fr; }
         .row .btn, .row .ghost { flex: 1 1 auto; min-height: 48px; }
       }
     </style>
@@ -141,6 +135,7 @@
             </span>
           </label>
           <label><span id="password-label">密码</span><input name="password" type="password" autocomplete="current-password" required /></label>
+          <label class="agree" id="agree-field" hidden><input name="agreed" type="checkbox" /><span>我已阅读并同意<a href="/terms/" target="_blank" rel="noopener">用户协议</a>和<a href="/privacy/" target="_blank" rel="noopener">隐私政策</a>，知道对话内容在美国的服务器上处理。</span></label>
           <button class="btn wide" id="submit" type="submit">登录</button>
           <p class="note" id="login-note" role="status"></p>
         </form>
@@ -174,17 +169,14 @@
             <textarea id="draft" name="draft" placeholder="例如：帮我把这周要做的事排个先后"></textarea>
             <div class="row">
               <button class="btn" type="submit">发送</button>
-              <button class="ghost" id="handoff" type="button">放在云端做</button>
             </div>
             <p class="note" id="chat-note" role="status"></p>
           </form>
         </section>
-
-        <div class="board" id="board" aria-label="云端任务"></div>
       </section>
     </main>
     <script type="module">
-      import { chatUrl, cloudRunUrl, endpoints, packageTurns, publicNote, quotaLine, quotaOf, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
+      import { chatUrl, endpoints, packageTurns, publicNote, quotaLine, quotaOf, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -196,8 +188,6 @@
       const history = []
       let token = readToken()
       let userId = ""
-      let openId = ""
-      let timer = 0
       let payTimer = 0
       let resendTimer = 0
       let stage = localStorage.getItem(EMAIL_KEY) ? "login" : "register"
@@ -208,7 +198,6 @@
       const auth = document.querySelector("#auth")
       const loginNote = document.querySelector("#login-note")
       const chatNote = document.querySelector("#chat-note")
-      const board = document.querySelector("#board")
       const log = document.querySelector("#log")
       const sendCode = document.querySelector("#send-code")
 
@@ -225,10 +214,7 @@
       })
       document.querySelector("#composer").addEventListener("submit", (event) => {
         event.preventDefault()
-        void sendDraft(false)
-      })
-      document.querySelector("#handoff").addEventListener("click", () => {
-        void sendDraft(true)
+        void sendDraft()
       })
       document.querySelector("#refresh-pay").addEventListener("click", () => {
         void refreshPay()
@@ -250,6 +236,7 @@
         document.querySelector("#tabs").hidden = next === "reset"
         document.querySelector("#reset-title").hidden = next !== "reset"
         document.querySelector("#code-field").hidden = next === "login"
+        document.querySelector("#agree-field").hidden = next !== "register"
         auth.code.required = next !== "login"
         auth.password.autocomplete = next === "login" ? "current-password" : "new-password"
         auth.password.minLength = next === "login" ? 0 : 8
@@ -300,8 +287,9 @@
         if (stage !== "login" && !/^\d{6}$/.test(code)) return sayLogin("请填写邮件里的 6 位验证码", true)
         if (stage !== "login" && password.length < 8) return sayLogin("密码至少 8 位", true)
         if (!password) return sayLogin("请填写密码", true)
+        if (stage === "register" && !auth.agreed.checked) return sayLogin("请先勾选同意用户协议和隐私政策", true)
         sayLogin("", false)
-        const body = stage === "login" ? { email, password } : { email, password, code }
+        const body = stage === "login" ? { email, password } : stage === "register" ? { email, password, code, agreed: true } : { email, password, code }
         const result = await postJson(ends.pay + SUBMIT[stage], body)
         if (!result || result.ok !== true || typeof result.token !== "string") {
           sayLogin(stage === "login" && result && result.ok === false ? "邮箱或密码不对" : messageOf(result), true)
@@ -321,7 +309,6 @@
         sessionStorage.removeItem(ORDER_KEY)
         token = ""
         userId = ""
-        window.clearInterval(timer)
         window.clearInterval(payTimer)
         gate.hidden = false
         desk.hidden = true
@@ -336,9 +323,7 @@
         await loadMe()
         await loadPackages()
         await refreshPay()
-        await refreshBoard()
-        window.clearInterval(timer)
-        timer = window.setInterval(() => void refreshBoard(), 4000)
+        await refreshQuota()
       }
 
       async function loadMe() {
@@ -412,21 +397,20 @@
         if (view.ok) {
           sessionStorage.removeItem(ORDER_KEY)
           setPayNote("已到账，可以接着对话了。", false)
-          await refreshBoard()
+          await refreshQuota()
           return true
         }
         setPayNote(view.note, view.status !== "pending")
         return false
       }
 
-      async function refreshBoard() {
+      async function refreshQuota() {
         const result = await getJson(ends.pay + "/api/board", token)
-        if (!result || result.ok !== true || !Array.isArray(result.tasks)) {
+        if (!result || result.ok !== true) {
           if (result && result.ok === false) chatNote.textContent = messageOf(result)
           return
         }
         paintQuota(result)
-        paintBoard(result.tasks)
       }
 
       function paintQuota(result) {
@@ -440,91 +424,19 @@
         document.querySelector("#empty-quota").hidden = turns !== 0
       }
 
-      function paintBoard(tasks) {
-        board.replaceChildren()
-        if (!tasks.some((task) => task && task.status)) return
-        for (const lane of [
-          ["running", "进行中"],
-          ["review", "待你批准"],
-          ["done", "已完成"],
-        ]) {
-          const box = document.createElement("section")
-          box.className = "lane"
-          const title = document.createElement("h3")
-          title.textContent = lane[1]
-          box.append(title)
-          const rows = tasks.filter((task) => task && task.status === lane[0])
-          if (rows.length === 0) {
-            const empty = document.createElement("p")
-            empty.className = "lane-empty"
-            empty.textContent = "暂时没有"
-            box.append(empty)
-          }
-          for (const task of rows) box.append(taskCard(task, lane[1]))
-          board.append(box)
-        }
-      }
-
-      function taskCard(task, label) {
-        const wrap = document.createElement("div")
-        const button = document.createElement("button")
-        button.type = "button"
-        button.className = "task"
-        button.setAttribute("aria-expanded", String(openId === task.id))
-        const name = document.createElement("strong")
-        name.textContent = String(task.title || "")
-        const meta = document.createElement("em")
-        meta.textContent = label
-        button.append(name, meta)
-        button.addEventListener("click", () => {
-          openId = openId === task.id ? "" : task.id
-          void refreshBoard()
-        })
-        wrap.append(button)
-        if (openId === task.id) {
-          const detail = document.createElement("p")
-          detail.className = "detail"
-          detail.textContent = String(task.body || "还没有进度。")
-          wrap.append(detail)
-          if (task.status === "review") {
-            const row = document.createElement("div")
-            row.className = "row"
-            row.append(actionButton("批准", () => review(task.id, "approve")), actionButton("先不", () => review(task.id, "deny")))
-            wrap.append(row)
-          }
-        }
-        return wrap
-      }
-
-      function actionButton(label, onClick) {
-        const button = document.createElement("button")
-        button.type = "button"
-        button.className = "ghost"
-        button.textContent = label
-        button.addEventListener("click", onClick)
-        return button
-      }
-
-      async function review(id, decision) {
-        chatNote.textContent = ""
-        const result = await postJson(ends.pay + "/api/tasks/" + id + "/" + decision, {}, token)
-        if (!result || result.ok !== true) chatNote.textContent = messageOf(result)
-        await refreshBoard()
-      }
-
-      async function sendDraft(durable) {
+      async function sendDraft() {
         const draft = document.querySelector("#draft")
         const text = draft.value.trim()
         if (!text || !token) return
         chatNote.textContent = ""
         draft.value = ""
         const messages = history.concat([{ role: "user", content: text }]).slice(-20)
-        const opened = await postJson(ends.pay + "/api/cloud/tasks", { messages }, token)
+        const opened = await postJson(ends.pay + "/api/cloud/tasks", {}, token)
         if (!opened || opened.ok !== true || !opened.task || !opened.task.id) {
           draft.value = text
           if (opened && opened.ok === false && quotaOf(opened).turns === 0) {
             chatNote.textContent = "还没有可用的对话次数，这次没有扣额度。买一个套餐再发。"
-            await refreshBoard()
+            await refreshQuota()
             document.querySelector("#packages").scrollIntoView({ behavior: "smooth", block: "start" })
             return
           }
@@ -534,29 +446,17 @@
         history.push({ role: "user", content: text })
         appendTurn("我", text, true)
         const taskId = opened.task.id
-        await refreshBoard()
-        if (durable) {
-          const node = appendTurn("灵启途", "已交给云端。这页关掉也会继续，做完在下面的任务里看结果。", false)
-          const handed = await postJson(cloudRunUrl(ends.us), { pass: opened.pass, taskId, messages })
-          if (!handed || handed.ok !== true) {
-            node.textContent = messageOf(handed)
-            await postJson(ends.pay + "/api/cloud/tasks/" + taskId + "/settle", { error: "网络错误，稍后重试" }, token)
-            await refreshBoard()
-            return
-          }
-          await watch(taskId, node)
-          return
-        }
+        await refreshQuota()
         const node = appendTurn("灵启途", "", false)
         const spoken = await streamReply(messages, node, taskId, opened.pass)
         const settle = await postJson(
           ends.pay + "/api/cloud/tasks/" + taskId + "/settle",
-          spoken ? { text: spoken } : { error: "网络错误，稍后重试" },
+          spoken ? {} : { error: "网络错误，稍后重试" },
           token,
         )
         if (!spoken) node.textContent = messageOf(settle)
         else history.push({ role: "assistant", content: spoken })
-        await refreshBoard()
+        await refreshQuota()
       }
 
       async function streamReply(messages, node, taskId, pass) {
@@ -593,22 +493,6 @@
         }
         if (buffer.trim()) node.textContent += takeDelta(buffer)
         return node.textContent.trim()
-      }
-
-      async function watch(taskId, node) {
-        for (let i = 0; i < 80; i += 1) {
-          await sleep(750)
-          const view = await getJson(ends.pay + "/api/cloud/tasks/" + taskId, token)
-          const task = view && view.task
-          if (task && task.status === "done") {
-            node.textContent = String(task.body || "已完成。")
-            if (task.body) history.push({ role: "assistant", content: String(task.body) })
-            await refreshBoard()
-            return
-          }
-        }
-        chatNote.textContent = "还在云端做。过一会儿在下面的任务里看结果。"
-        await refreshBoard()
       }
 
       function appendTurn(who, text, mine) {

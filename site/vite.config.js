@@ -13,7 +13,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
-      input: { home: page("./index.html"), help: page("./help/index.html"), feedback: page("./feedback/index.html") },
+      input: { home: page("./index.html"), help: page("./help/index.html"), feedback: page("./feedback/index.html"), terms: page("./terms/index.html"), privacy: page("./privacy/index.html") },
     },
   },
 });

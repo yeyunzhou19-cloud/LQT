@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { completeLingqituChat, handOffLingqituCloud, rememberLingqituSession } from "./lingqitu-chat";
+import { completeLingqituChat, rememberLingqituSession } from "./lingqitu-chat";
 
 const memory = new Map<string, string>();
 const localStorage = {
@@ -46,6 +46,9 @@ it("opens a Shenzhen task and streams the completion only to the US host", async
   expect(chat?.body.includes("ab".repeat(32))).toBe(false);
   expect(Object.keys(JSON.parse(chat?.body ?? "{}"))).not.toContain("model");
   expect(calls.some((call) => call.url.endsWith("/settle"))).toBe(true);
+  const toShenzhen = calls.filter((call) => !call.url.endsWith("/api/chat"));
+  expect(toShenzhen.length).toBeGreaterThan(0);
+  expect(toShenzhen.some((call) => call.body.includes("hi") || call.body.includes("你好"))).toBe(false);
 });
 
 it("stops before the US host when Shenzhen refuses the task", async () => {
@@ -62,18 +65,4 @@ it("hides an upstream vendor failure", async () => {
   });
   await expect(completeLingqituChat([{ role: "user", content: "hi" }])).resolves.toEqual({ ok: false, message: "网络错误，稍后重试" });
   expect(calls.some((call) => call.url.endsWith("/settle"))).toBe(true);
-});
-
-it("hands a long task to the US run route and does not stream chat", async () => {
-  const calls = install(async (url) => {
-    if (url.endsWith("/api/cloud/tasks")) return new Response(JSON.stringify({ ok: true, task: { id: "task-2" }, pass: "pass-2" }));
-    if (url.endsWith("/api/cloud/run")) return new Response(JSON.stringify({ ok: true }));
-    return new Response(JSON.stringify({ ok: false }), { status: 500 });
-  });
-  await expect(handOffLingqituCloud([{ role: "user", content: "keep going" }])).resolves.toEqual({ ok: true, taskId: "task-2" });
-  const run = calls.find((call) => call.url.endsWith("/api/cloud/run"));
-  expect(run?.url.includes("127.0.0.1:8788") || run?.url.includes("us.vgyryo.com")).toBe(true);
-  expect(JSON.parse(run?.body ?? "{}")).toEqual({ pass: "pass-2", taskId: "task-2", messages: [{ role: "user", content: "keep going" }] });
-  expect(run?.authorization).toBeNull();
-  expect(calls.some((call) => call.url.endsWith("/api/chat"))).toBe(false);
 });
