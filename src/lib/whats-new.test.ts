@@ -92,6 +92,8 @@ describe("the slides' plans, from the Admin's offer", () => {
     expect(whatsNewView(onPlan("pro"), noTeam)).toBe("none");
     expect(whatsNewView(free, undefined)).toBe("loading");
     expect(whatsNewView(free, null)).toBe("none");
+    expect(whatsNewView({ status: "signed-out" }, {} as CloudOffer)).toBe("none");
+    expect(whatsNewView({ status: "signed-out" }, { recommended: "pro" } as CloudOffer)).toBe("none");
     expect(whatsNewView(onPlan("team"), OFFER)).toBe("none");
     expect(whatsNewView(onPlan("team"), undefined), "nothing to wait for in a team").toBe("none");
   });

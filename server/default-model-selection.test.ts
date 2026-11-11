@@ -3,7 +3,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 
 import type { EngineAccess, ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
-import { readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts";
+import { hostedLingqituSelection, readyToRun, selectDefaultModelSelection, selectionForEmptyDefaultBot, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts";
 import { ManagedDesktopPolicy } from "./managed-policy.ts";
 
 const codex = {
@@ -361,6 +361,23 @@ describe("new bot effort default", () => {
     expect(withNewBotEffort(selection, undefined, ["high"])).toEqual(selection);
     expect(withNewBotEffort(selection, "max", ["low", "high"])).toEqual(selection);
     expect(withNewBotEffort(selection, "high", undefined)).toEqual(selection);
+  });
+});
+
+describe("灵启途's own model when no engine is ready", () => {
+  const empty = { instanceId: "", model: "" };
+  it("uses the US-hosted marker for a default bot that has no model, and leaves every other choice alone", () => {
+    expect(hostedLingqituSelection()).toEqual({ instanceId: "lingqitu-us", model: "lingqitu-us" });
+    expect(selectionForEmptyDefaultBot({ defaultBot: {}, modelSelection: empty }, empty)).toEqual(hostedLingqituSelection());
+    expect(selectionForEmptyDefaultBot({ modelSelection: empty }, empty)).toBeNull();
+    expect(selectionForEmptyDefaultBot({ defaultBot: {}, modelSelection: { instanceId: "claude", model: "claude" } }, empty)).toBeNull();
+    expect(selectionForEmptyDefaultBot({ defaultBot: {}, modelSelection: empty }, { instanceId: "claude", model: "claude" })).toBeNull();
+  });
+
+  it("does not throw when a catalog has no options list", () => {
+    const broken = { ...codex, models: { default: "", options: undefined } } as unknown as SelectableInstance;
+    expect(selectDefaultModelSelection([broken])).toEqual(empty);
+    expect(selectDefaultModelSelection([broken], { instanceId: "codex", model: "missing" })).toEqual(empty);
   });
 });
 

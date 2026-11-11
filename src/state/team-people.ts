@@ -47,14 +47,14 @@ export function useTeammates(): { people: TeamPerson[]; peers: Array<{ name: str
 
 /** A person's picture: theirs as given, else the team's for that address (a person a message names). */
 export function pictureOf(person: Pick<TeamPerson, "email" | "pictureUrl">, team: Pick<TeamPeople, "people"> | null): string | undefined {
-  return person.pictureUrl ?? team?.people.find((known) => known.email === person.email)?.pictureUrl;
+  return person.pictureUrl ?? (team?.people ?? []).find((known) => known.email === person.email)?.pictureUrl;
 }
 
 /** The person a bot reports to, as the picker names them; null for a bot nobody owns. */
 export function ownerOf(bot: { createdBy?: string; reportsTo?: string }, team: Pick<TeamPeople, "people"> | null): TeamPerson | null {
   const email = botOwner(bot);
   if (!email) return null;
-  return team?.people.find((person) => person.email === email) ?? { email, name: nameFromEmail(email), role: "member" };
+  return (team?.people ?? []).find((person) => person.email === email) ?? { email, name: nameFromEmail(email), role: "member" };
 }
 
 /** The person every bot in a department reports to, when they all report to one person. */
@@ -69,7 +69,7 @@ export function departmentOwner(bots: ReadonlyArray<{ createdBy?: string; report
 export function teamBotName(bot: { name: string; defaultBot?: { person?: string } }, team: Pick<TeamPeople, "people" | "me"> | null): string {
   const person = bot.defaultBot?.person?.trim().toLowerCase();
   if (!person || !team || team.me?.email.toLowerCase() === person) return bot.name;
-  const owner = team.people.find((candidate) => candidate.email.toLowerCase() === person);
+  const owner = (team.people ?? []).find((candidate) => candidate.email.toLowerCase() === person);
   return `${bot.name} · ${owner?.name || nameFromEmail(person)}`;
 }
 

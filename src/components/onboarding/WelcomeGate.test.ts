@@ -76,6 +76,14 @@ afterEach(() => {
 });
 
 describe("who gets the welcome flow", () => {
+  it("leaves a signed-in 灵启途 user in the chat, and still replays the welcome when they open it", () => {
+    vi.stubGlobal("window", LOCAL_PAGE);
+    localStorage.setItem("lingqitu.session", "a".repeat(64));
+    expect(gate(LOCAL_VIEWER).tree).toBeNull();
+    store.state = { ...store.state, welcomeOpen: true };
+    expect(gate(LOCAL_VIEWER).tree?.type).toBe(WelcomeFlow);
+  });
+
   it("opens the desktop flow for the desktop app's own window, exactly as before", () => {
     vi.stubGlobal("window", LOCAL_PAGE);
     const { tree } = gate(LOCAL_VIEWER);

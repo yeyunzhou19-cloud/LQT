@@ -32,6 +32,23 @@ describe("lingqitu, every person's helper", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
   afterEach(() => readTeamRolesWith(() => null));
 
+  it("starts a fresh install's 灵启途 on the US-hosted model when no local engine is ready", () => {
+    const store = new Store(() => ({ instanceId: "", model: "" }));
+    store.seedIfEmpty();
+    boot(store);
+    expect(placeLingqitus(store)[0]?.modelSelection).toEqual({ instanceId: "lingqitu-us", model: "lingqitu-us" });
+  });
+
+  it("moves an already installed 灵启途 with an empty model onto the US host, and leaves a chosen engine", () => {
+    const store = new Store(() => ({ instanceId: "", model: "" }));
+    store.seedIfEmpty();
+    const installed = boot(store)!;
+    store.patchBot(installed.id, { modelSelection: { instanceId: "", model: "" } });
+    expect(boot(store)?.modelSelection).toEqual({ instanceId: "lingqitu-us", model: "lingqitu-us" });
+    store.patchBot(installed.id, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+    expect(boot(store)?.modelSelection).toEqual({ instanceId: "claude", model: "claude-sonnet-5" });
+  });
+
   it("gives a fresh install one lingqitu, its Chief, in chrome, introduced once", () => {
     const store = new Store(selection);
     store.seedIfEmpty();

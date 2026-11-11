@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DEFAULT_BOT_COLOR, DEFAULT_BOT_NAME, defaultBotPerson } from "../shared/default-bot.ts";
+import { hostedLingqituSelection } from "./default-model-selection.ts";
 import { takeImportName } from "../shared/import-name.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 
@@ -92,6 +93,11 @@ function introduce(store: DefaultBotStore, bot: BotRecord, team?: string | null)
 /** The first message a new lingqitu says instead of its intro. */
 export type DefaultBotIntro = (bot: BotRecord) => Omit<Message, "id" | "at">;
 
+function useHostedModel(store: DefaultBotStore, bot: BotRecord): BotRecord {
+  if (bot.modelSelection.instanceId || bot.modelSelection.model) return bot;
+  return store.patchBot(bot.id, { modelSelection: hostedLingqituSelection() }) ?? bot;
+}
+
 /** A new lingqitu, with its intro as its first message. On a Team Cloud it is its member's alone. */
 export function createDefaultBot(store: DefaultBotStore, options: { person?: string; team?: string | null; chief?: (id: string) => void; intro?: DefaultBotIntro } = {}): BotRecord {
   const person = options.person?.trim().toLowerCase() ?? "";
@@ -102,7 +108,8 @@ export function createDefaultBot(store: DefaultBotStore, options: { person?: str
     ...(person ? { visibility: { people: [person] } } : {}),
   }, { seedMessages: false });
   options.chief?.(created.id);
-  const bot = store.patchBot(created.id, { defaultBot: person ? { person } : {} }) ?? created;
+  const hosted = !created.modelSelection.instanceId && !created.modelSelection.model ? hostedLingqituSelection() : null;
+  const bot = store.patchBot(created.id, { defaultBot: person ? { person } : {}, ...(hosted ? { modelSelection: hosted } : {}) }) ?? created;
   store.appendMessage(bot.threadId, options.intro?.(bot) ?? helperIntroMessage(bot, options.team));
   return bot;
 }
@@ -118,7 +125,7 @@ export function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: str
   for (const extra of marked.slice(1)) store.patchBot(extra.id, { defaultBot: undefined, sidebarHidden: undefined });
   if (marked[0]) {
     remember(options.dataDir, person, marked[0].id);
-    return marked[0];
+    return useHostedModel(store, marked[0]);
   }
   if (Object.hasOwn(ledger(options.dataDir), person)) return null;
   const adoptable = person ? undefined : seededLingqitu(store.bots);
@@ -132,7 +139,7 @@ export function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: str
     bot = createDefaultBot(store, { person, team: options.team, chief });
   }
   remember(options.dataDir, person, bot.id);
-  return bot;
+  return useHostedModel(store, bot);
 }
 
 /** A move brought this place's lingqitu from another computer: it becomes the one lingqitu here, and the one this place

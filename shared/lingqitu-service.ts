@@ -24,6 +24,9 @@ export const LINGQITU_CLOUD_TASKS_URL = `${LINGQITU_SITE_ORIGIN}/api/cloud/tasks
 export const LINGQITU_CHAT_URL = `${LINGQITU_US_ORIGIN}/api/chat`;
 export const LINGQITU_CLOUD_RUN_URL = `${LINGQITU_US_ORIGIN}/api/cloud/run`;
 
+/** Marker for 灵启途's own model on the US host. Not an upstream model id; those stay in server env. */
+export const LINGQITU_HOSTED_INSTANCE_ID = "lingqitu-us";
+
 /** The published web app uses these loopback origins when it is opened on this machine. */
 export const LINGQITU_LOCAL_PAY_ORIGIN = "http://127.0.0.1:8787";
 export const LINGQITU_LOCAL_US_ORIGIN = "http://127.0.0.1:8788";

@@ -147,13 +147,19 @@ export function offerPlanLabel(plan: CloudOfferPlan): string {
   return Object.hasOwn(PLAN_LABEL, plan.tier) ? PLAN_LABEL[plan.tier]! : plan.label ?? cloudPlanLabel(plan.tier);
 }
 
+function listedPlans(offer: { plans?: readonly CloudOfferPlan[] | null } | null | undefined): readonly CloudOfferPlan[] {
+  return Array.isArray(offer?.plans) ? offer.plans : [];
+}
+
 export function offerPlan(offer: CloudOffer, chosen?: string | null): CloudOfferPlan {
-  return offer.plans.find(plan => plan.tier === chosen) ?? offer.plans.find(plan => plan.tier === offer.recommended) ?? offer.plans[0]!;
+  const plans = listedPlans(offer);
+  return plans.find(plan => plan.tier === chosen) ?? plans.find(plan => plan.tier === offer.recommended) ?? plans[0]!;
 }
 
 export function offerTrialDays(offer: CloudOffer | null | undefined): number | null {
-  if (!offer) return null;
-  return offerPlan(offer).trialDays ?? offer.plans.find(plan => plan.trialDays)?.trialDays ?? null;
+  const plans = listedPlans(offer);
+  if (!offer || !plans.length) return null;
+  return offerPlan(offer).trialDays ?? plans.find(plan => plan.trialDays)?.trialDays ?? null;
 }
 
 export function moneyBackLine(offer: CloudOffer | null | undefined): string | null {
@@ -246,7 +252,7 @@ export function trialTimeline(offer: CloudOffer, now: number): Array<{ when: str
 /** The plan picked before signing in costs and starts the same for this account (its session's own offer); otherwise
  * Choose shows the account's terms before any checkout, so "$0.00 today" is never said of a paid one. */
 export function sameTerms(shown: CloudOffer | null | undefined, mine: CloudOffer | null | undefined, tier: string): boolean {
-  const before = shown?.plans.find(plan => plan.tier === tier), now = mine?.plans.find(plan => plan.tier === tier);
+  const before = listedPlans(shown).find(plan => plan.tier === tier), now = listedPlans(mine).find(plan => plan.tier === tier);
   return Boolean(before && now && before.amount === now.amount && (before.trialDays ?? 0) === (now.trialDays ?? 0));
 }
 
@@ -284,7 +290,7 @@ export interface CloudStarted { tier: string | null; trial: CloudTrial | null; c
 /** The Cloud being set up sleeps when idle: its own power, or the plan the offer showed for it says so. */
 export function startedSleeps(started: CloudStarted, offer: CloudOffer | null | undefined): boolean {
   const tier = started.tier ?? started.trial?.tier;
-  return started.sleeps === true || Boolean(tier && offer?.plans.find(plan => plan.tier === tier)?.allowances?.sleeps);
+  return started.sleeps === true || Boolean(tier && listedPlans(offer).find(plan => plan.tier === tier)?.allowances?.sleeps);
 }
 
 export type CloudAddView =

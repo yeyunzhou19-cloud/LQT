@@ -57,8 +57,9 @@ export function whatsNewView(account: CloudAccountState | null, offer: CloudOffe
   if (offer === undefined) return "loading";
   const wanted = whatsNewSlides(audience);
   const plans: WhatsNewView["plans"] = {};
+  const offered = Array.isArray(offer?.plans) ? offer.plans : [];
   for (const slide of wanted) {
-    const plan = offer?.plans.find(entry => entry.tier === slide);
+    const plan = offered.find(entry => entry.tier === slide);
     if (!plan) continue;
     const name = offerPlanLabel(plan), price = usd(plan.amount / 100);
     plans[slide] = { name, terms: slide === "team" && plan.trialDays ? trialTerms(plan.trialDays, price)
