@@ -152,6 +152,9 @@ jobs:
     name: typecheck + build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # GitHub's standard runner for a private repository has 7 GB; Node's default heap stops below what tsc needs here.
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -424,6 +427,9 @@ jobs:
     name: open-source edition builds without enterprise/
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # GitHub's standard runner for a private repository has 7 GB; Node's default heap stops below what tsc needs here.
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
@@ -641,6 +647,9 @@ jobs:
     name: package + smoke (Ubuntu 24.04 x64)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      # GitHub's standard runner for a private repository has 7 GB; Node's default heap stops below what tsc needs here.
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
