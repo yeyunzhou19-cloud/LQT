@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>帮助中心 — 灵启途</title>
+    <meta name="description" content="灵启途帮助中心：下载安装、邮箱注册和登录、套餐和额度、权限和批准、常见问题。" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="canonical" href="https://vgyryo.com/help/" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">跳到正文</a>
+    <header class="site-header">
+      <div class="container bar">
+        <a class="logo" href="/"><img src="/brand-64.png" alt="" width="28" height="28" />灵启途</a>
+        <nav class="nav" aria-label="主导航">
+          <a href="/#features">能做什么</a>
+          <a href="/#pricing">套餐</a>
+          <a href="/help/" aria-current="page">帮助</a>
+          <a href="/app/">网页端</a>
+          <a class="btn btn-primary btn-sm" href="/#client">下载</a>
+        </nav>
+        <details class="menu">
+          <summary class="btn btn-secondary btn-sm">菜单</summary>
+          <nav class="menu-list" aria-label="主导航">
+            <a href="/">首页</a>
+            <a href="/#pricing">套餐</a>
+            <a href="/#client">下载</a>
+            <a href="/app/">网页端</a>
+            <a href="/feedback/">反馈</a>
+          </nav>
+        </details>
+      </div>
+    </header>
+
+    <main id="main" class="page">
+      <div class="container">
+        <div class="page-head">
+          <p class="eyebrow">帮助中心</p>
+          <h1>有什么能帮你的？</h1>
+          <p class="lead">从下载安装到购买套餐，常见的问题都在这里。没找到答案，<a href="/feedback/">告诉我们</a>。</p>
+        </div>
+
+        <div class="doc">
+          <nav class="toc" aria-label="本页目录">
+            <a href="#install">下载和安装</a>
+            <a href="#account">注册和登录</a>
+            <a href="#pricing">套餐和额度</a>
+            <a href="#approvals">权限和批准</a>
+            <a href="#passkeys">通行密钥</a>
+            <a href="#web">网页端</a>
+            <a href="#faq">常见问题</a>
+          </nav>
+
+          <div class="doc-body">
+            <section id="install" aria-labelledby="install-title">
+              <h2 id="install-title">下载和安装</h2>
+              <p>灵启途目前提供 Windows 64 位安装包，在<a href="/#client">首页的下载区</a>下载。</p>
+              <ol>
+                <li>下载 lingqitu-0.1.151-setup.exe，双击打开。</li>
+                <li>安装包还没有数字签名，Windows 可能提示“Windows 已保护你的电脑”或“未知发布者”。确认文件是从 vgyryo.com 下载的，点“更多信息”，再点“仍要运行”。</li>
+                <li>装好后打开灵启途，用邮箱注册或登录。</li>
+              </ol>
+              <h3>怎么确认安装包没被改过</h3>
+              <p>在下载区展开“校验安装包”，可以看到文件大小和 SHA256。在 PowerShell 里运行 <code>Get-FileHash .\lingqitu-0.1.151-setup.exe</code>，结果和页面上的 SHA256 一致，说明文件完整。</p>
+            </section>
+
+            <section id="account" aria-labelledby="account-title">
+              <h2 id="account-title">注册和登录</h2>
+              <p>灵启途用邮箱注册，应用和网页端是同一个账号。</p>
+              <ol>
+                <li>填写邮箱，点“发送验证码”。</li>
+                <li>到邮箱里找一封标题为“灵启途注册验证码”的邮件，把 6 位验证码填进去。</li>
+                <li>设一个至少 8 位的密码，完成注册。</li>
+              </ol>
+              <p>验证码 10 分钟内有效，只能用一次。同一个邮箱 1 分钟内只能发一次验证码。</p>
+              <h3>忘记密码</h3>
+              <p>在登录页点“忘记密码”，用邮件验证码设一个新密码。设好后，其他设备上的登录会全部退出，需要用新密码重新登录。</p>
+            </section>
+
+            <section id="pricing" aria-labelledby="pricing-title">
+              <h2 id="pricing-title">套餐和额度</h2>
+              <p>注册免费。对话按次数计，先买套餐：70、99、140、700 元，多少元就是多少次对话。</p>
+              <ul>
+                <li>你每交代一件事，灵启途从开始做到给出答复算一次对话，不管中间用了几步。</li>
+                <li>在网页端登录后，或在应用的“设置 → 通用 → 灵启途账户”里购买，用支付宝付款。</li>
+                <li>付完款回到网页端或应用，额度会自动更新；没变的话，点“查看是否已支付”。</li>
+              </ul>
+            </section>
+
+            <section id="approvals" aria-labelledby="approvals-title">
+              <h2 id="approvals-title">权限和批准</h2>
+              <p>每个队友、每段对话都可以设权限，决定灵启途在你的电脑上动手前要不要先问你。在对话输入框旁边的权限按钮里切换。</p>
+              <ul>
+                <li><b>请求批准</b>：执行命令、改动文件之前都先问你，你点“批准”才继续。</li>
+                <li><b>完全访问</b>：直接动手，不再逐条询问。新队友默认是这一档。遇到真正需要你回答的问题，或者缺少登录信息，它仍会停下来问你。</li>
+              </ul>
+              <p>代你对外发送（邮件、消息等）另有一项设置“代你发送内容”，可以设成每次都询问。</p>
+              <p>拿不准的时候，先用“请求批准”，看熟了再放开。</p>
+            </section>
+
+            <section id="passkeys" aria-labelledby="passkeys-title">
+              <h2 id="passkeys-title">通行密钥</h2>
+              <p>有些网站登录时会要一个“通行密钥”，它保存在你的手机或电脑上。灵启途用的浏览器拿不到它，所以这一步没法在那里完成。可以这样办：</p>
+              <ul>
+                <li>如果是 Google 或 Microsoft 的邮箱、日历、网盘，把它作为应用连接，之后就不用在浏览器里登录。</li>
+                <li>仍想在那里登录：在登录页选“尝试其他方式”或“其他登录方式”，改用密码加验证码。</li>
+              </ul>
+            </section>
+
+            <section id="web" aria-labelledby="web-title">
+              <h2 id="web-title">网页端</h2>
+              <p>不方便装应用时，打开 <a href="/app/">vgyryo.com/app/</a>，用同一个邮箱登录，就能和灵启途对话、查看额度、购买套餐。手机浏览器也能用。</p>
+              <p>网页端不能操作你的电脑；要在电脑上办事，请用桌面应用。</p>
+            </section>
+
+            <section id="faq" aria-labelledby="faq-title">
+              <h2 id="faq-title">常见问题</h2>
+              <h3>收不到验证码</h3>
+              <p>先看看垃圾邮件文件夹。还没有的话，确认邮箱地址拼写正确，1 分钟后再点“发送验证码”。同一个邮箱 1 小时内最多发 5 次。</p>
+              <h3>付了钱，额度没变</h3>
+              <p>回到网页端或应用，点“查看是否已支付”。支付宝通知到账可能要等一会儿；过了 10 分钟还没变，请<a href="/feedback/">反馈</a>，写上付款时间。</p>
+              <h3>提示“额度已用完”</h3>
+              <p>这次对话没有扣额度。购买套餐后，再发一次就好。</p>
+              <h3>关掉之后，之前的对话还在吗？</h3>
+              <p>在。关掉、重启或意外退出后，再打开灵启途，上次的对话都还在。</p>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <p>© 2026 灵启途 · <a href="https://beian.miit.gov.cn/" rel="noreferrer">滇ICP备2026015337号-1</a></p>
+        <nav aria-label="页脚">
+          <a href="/help/">帮助</a>
+          <a href="/feedback/">反馈</a>
+          <a href="/app/">网页端</a>
+          <a href="/#client">下载</a>
+          <a href="/terms/">用户协议</a>
+          <a href="/privacy/">隐私政策</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

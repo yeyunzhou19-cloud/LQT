@@ -3,161 +3,218 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>灵启途</title>
-    <meta name="description" content="灵启途网页端。登录后看看板，跟灵启途说一句。" />
-    <meta name="theme-color" content="#f3f3f5" />
+    <title>网页端 — 灵启途</title>
+    <meta name="description" content="灵启途网页端：用邮箱登录，和灵启途对话、查看额度、购买套餐。" />
+    <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <style>
       :root {
         color-scheme: light;
-        --bg: #f3f3f5;
-        --panel: #ffffff;
-        --ink: #1a1a1d;
-        --muted: #8b8c94;
-        --line: rgba(26, 26, 29, 0.08);
-        --gray: #f1f1f3;
-        --shadow: 0 1px 1px rgba(22, 23, 28, 0.04), 0 8px 24px rgba(22, 23, 28, 0.05);
-        font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Source Han Sans SC", "WenQuanYi Micro Hei", sans-serif;
+        --indigo-600: #615fda;
+        --indigo-700: #4b49c4;
+        --indigo-100: #e4e3fa;
+        --indigo-50: #f3f3fd;
+        --blush: #fec1c9;
+        --ink: #1d1d29;
+        --text: #4a4b5c;
+        --muted: #6b6d7c;
+        --bg: #ffffff;
+        --bg-soft: #f7f7fb;
+        --line: #e6e6ef;
+        --danger: #b4233a;
+        font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+        color: var(--ink);
       }
       * { box-sizing: border-box; }
       html, body { margin: 0; }
-      body { min-height: 100vh; background: var(--bg); color: var(--ink); }
+      body { min-height: 100vh; background: var(--bg-soft); font-size: 16px; line-height: 1.7; -webkit-font-smoothing: antialiased; }
       button, input, textarea { font: inherit; color: inherit; }
       button { cursor: pointer; }
-      :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-      a { color: inherit; }
-      .column { width: min(440px, calc(100% - 32px)); margin: 0 auto; padding: 20px 0 48px; }
-      .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-      .word { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 560; }
-      .word img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
-      .text { border: 0; background: transparent; color: var(--ink); font-size: 14px; font-weight: 560; padding: 0; }
-      .card, .lane, .bubble, .composer {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        box-shadow: var(--shadow);
-      }
-      .card { margin-top: 28px; padding: 22px; border-radius: 28px; }
-      h1 { margin: 8px 0 0; font-size: 32px; font-weight: 640; }
-      .quiet { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
-      label { display: block; margin-top: 16px; color: var(--muted); font-size: 13px; }
-      input, textarea {
-        width: 100%;
-        margin-top: 6px;
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        background: var(--gray);
-        padding: 10px 12px;
-      }
-      textarea { min-height: 72px; resize: vertical; }
-      .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-      .btn, .ghost {
-        min-height: 40px;
-        padding: 0 16px;
-        border-radius: 999px;
-        border: 0;
-        font-size: 14px;
-        font-weight: 560;
-      }
-      .btn { background: var(--ink); color: #fff; }
-      .ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
-      .note { min-height: 1.4em; margin: 12px 0 0; color: #8c3a3a; font-size: 13px; }
-      #package-list { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 12px; }
-      #package-list .ghost { text-align: left; }
-      #pay-note { color: var(--muted); }
-      #pay-note.error { color: #8c3a3a; }
-      .board { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
-      .lane { padding: 14px 16px 16px; border-radius: 22px; }
-      .lane h2 { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 600; }
-      .task { width: 100%; text-align: left; border: 0; background: var(--gray); border-radius: 14px; padding: 10px 12px; margin-top: 8px; }
-      .task strong { display: block; font-weight: 560; }
-      .task em { color: var(--muted); font-style: normal; font-size: 12px; }
-      .detail { margin: 8px 2px 0; color: var(--ink); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
-      .log { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
-      .turn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+      :focus-visible { outline: 2px solid var(--indigo-600); outline-offset: 2px; }
+      a { color: var(--indigo-700); }
+      [hidden] { display: none !important; }
+      .top { position: sticky; top: 0; z-index: 2; border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, 0.94); }
+      .top-in { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(720px, calc(100% - 32px)); height: 60px; margin: 0 auto; }
+      .word { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-size: 17px; font-weight: 700; text-decoration: none; }
+      .word img { width: 28px; height: 28px; border-radius: 50%; }
+      .top-links { display: flex; align-items: center; gap: 16px; font-size: 15px; }
+      .top-links a { color: var(--text); text-decoration: none; }
+      .text { padding: 0; border: 0; background: transparent; color: var(--text); font-size: 15px; }
+      .column { width: min(720px, calc(100% - 32px)); margin: 0 auto; padding: 32px 0 64px; }
+      .card { padding: 28px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg); }
+      .gate { max-width: 440px; margin: 24px auto 0; }
+      .gate-head { text-align: center; }
+      .gate-head img { width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; }
+      h1 { margin: 12px 0 0; font-size: 26px; font-weight: 700; }
+      h2 { margin: 0; font-size: 18px; font-weight: 700; }
+      .quiet { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+      .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 24px; padding: 4px; border-radius: 999px; background: var(--bg-soft); }
+      .tabs button { min-height: 40px; border: 0; border-radius: 999px; background: transparent; color: var(--text); font-size: 15px; }
+      .tabs button[aria-selected="true"] { background: var(--bg); color: var(--indigo-700); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+      .stage-title { margin: 24px 0 0; font-size: 17px; font-weight: 700; }
+      label { display: block; margin-top: 16px; color: var(--ink); font-size: 14px; font-weight: 600; }
+      input, textarea { display: block; width: 100%; min-height: 48px; margin-top: 6px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); font-size: 16px; font-weight: 400; }
+      input:focus, textarea:focus { border-color: var(--indigo-600); outline: none; box-shadow: 0 0 0 3px var(--indigo-100); }
+      .with-button { display: flex; gap: 8px; margin-top: 6px; }
+      .with-button input { margin-top: 0; }
+      .with-button button { flex: none; min-width: 112px; }
+      .btn, .ghost { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 1px solid transparent; border-radius: 999px; font-size: 15px; font-weight: 600; text-decoration: none; }
+      .btn { background: var(--indigo-600); color: #fff; }
+      .btn:hover { background: var(--indigo-700); }
+      .ghost { border-color: var(--indigo-100); background: var(--bg); color: var(--indigo-700); }
+      .ghost:hover { border-color: var(--indigo-600); }
+      .btn:disabled, .ghost:disabled { opacity: 0.55; cursor: default; }
+      .wide { width: 100%; margin-top: 24px; min-height: 48px; }
+      label.agree { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; color: var(--text); line-height: 1.6; }
+      label.agree input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; accent-color: var(--indigo); }
+      label.agree a { color: var(--indigo-700); }
+      .links { display: flex; justify-content: center; gap: 20px; margin-top: 16px; font-size: 14px; }
+      .links button { padding: 0; border: 0; background: transparent; color: var(--indigo-700); }
+      .note { min-height: 1.5em; margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+      .note.error { color: var(--danger); }
+      .balance { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+      .big { margin: 4px 0 0; font-size: 36px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+      .big small { margin-left: 4px; color: var(--muted); font-size: 16px; font-weight: 600; }
+      .empty-quota { margin-top: 16px; padding: 12px 14px; border-left: 3px solid var(--blush); border-radius: 0 12px 12px 0; background: var(--bg-soft); color: var(--text); font-size: 15px; }
+      #package-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 20px; }
+      .plan { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); text-align: left; }
+      .plan:hover { border-color: var(--indigo-600); }
+      .plan b { font-size: 22px; font-variant-numeric: tabular-nums; }
+      .plan span { color: var(--muted); font-size: 14px; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+      .section { margin-top: 16px; }
+      .chat { display: flex; flex-direction: column; min-height: 320px; padding: 0; overflow: hidden; }
+      .log { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 20px; }
+      .hello { margin: auto; color: var(--muted); font-size: 15px; text-align: center; }
+      .turn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
       .turn.mine { align-items: flex-end; }
       .who { margin: 0; color: var(--muted); font-size: 12px; }
-      .bubble { max-width: 100%; margin: 0; padding: 10px 16px; border-radius: 18px; background: var(--gray); font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
-      .turn.mine .bubble { background: var(--ink); color: #f5f5f6; border-color: transparent; }
-      .composer { margin-top: 12px; padding: 12px; border-radius: 24px; }
-      .empty { margin: 0; color: var(--muted); font-size: 13px; }
+      .bubble { max-width: 86%; margin: 0; padding: 10px 16px; border-radius: 16px; background: var(--bg-soft); font-size: 15px; line-height: 1.65; white-space: pre-wrap; }
+      .turn.mine .bubble { background: var(--indigo-600); color: #fff; }
+      .composer { padding: 16px 20px 20px; border-top: 1px solid var(--line); }
+      .composer label { margin-top: 0; }
+      .composer textarea { min-height: 88px; resize: vertical; }
+      @media (max-width: 640px) {
+        .column { padding-top: 20px; }
+        .card { padding: 20px; }
+        .gate { margin-top: 8px; }
+        #package-list { grid-template-columns: 1fr 1fr; }
+        .row .btn, .row .ghost { flex: 1 1 auto; min-height: 48px; }
+      }
     </style>
   </head>
   <body>
-    <div class="column">
-      <header class="top">
-        <a class="word" href="/">
-          <img src="/brand.png" alt="" width="36" height="36" />
-          灵启途
-        </a>
-        <button class="text" id="logout" type="button" hidden>退出</button>
-      </header>
+    <header class="top">
+      <div class="top-in">
+        <a class="word" href="/"><img src="/brand-64.png" alt="" width="28" height="28" />灵启途</a>
+        <nav class="top-links" aria-label="网页端">
+          <a href="/help/">帮助</a>
+          <button class="text" id="logout" type="button" hidden>退出</button>
+        </nav>
+      </div>
+    </header>
 
-      <section class="card" id="gate">
-        <p class="quiet">网页端</p>
-        <h1>灵启途</h1>
-        <p class="quiet">用邮箱登录。看板记在账户上，这句话交给云端接着说。</p>
-        <p class="quiet">套餐 70、99、140、700 元，对话次数与金额相同。未购买时有 3 次对话，额度 total 是 0。</p>
-        <p class="quiet">这页能登录和看看板。桌面队友要能在场、办事、连续。能进不等于已经成熟。</p>
-        <form id="login">
+    <main class="column">
+      <section class="card gate" id="gate" aria-labelledby="gate-title">
+        <div class="gate-head">
+          <img src="/brand-128.png" alt="" width="56" height="56" />
+          <h1 id="gate-title">灵启途网页端</h1>
+          <p class="quiet">和桌面应用是同一个账号。</p>
+        </div>
+        <div class="tabs" role="tablist" aria-label="登录或注册" id="tabs">
+          <button type="button" role="tab" id="tab-login" aria-selected="true" data-stage="login">登录</button>
+          <button type="button" role="tab" id="tab-register" aria-selected="false" data-stage="register">注册</button>
+        </div>
+        <h2 class="stage-title" id="reset-title" hidden>重设密码</h2>
+        <form id="auth" novalidate>
           <label>邮箱<input name="email" type="email" autocomplete="username" required /></label>
-          <label>密码<input name="password" type="password" autocomplete="current-password" required /></label>
-          <div class="row"><button class="btn" type="submit">进入</button></div>
+          <label id="code-field" hidden>邮件验证码
+            <span class="with-button">
+              <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" />
+              <button class="ghost" id="send-code" type="button">发送验证码</button>
+            </span>
+          </label>
+          <label><span id="password-label">密码</span><input name="password" type="password" autocomplete="current-password" required /></label>
+          <label class="agree" id="agree-field" hidden><input name="agreed" type="checkbox" /><span>我已阅读并同意<a href="/terms/" target="_blank" rel="noopener">用户协议</a>和<a href="/privacy/" target="_blank" rel="noopener">隐私政策</a>，知道对话内容在美国的服务器上处理。</span></label>
+          <button class="btn wide" id="submit" type="submit">登录</button>
           <p class="note" id="login-note" role="status"></p>
         </form>
+        <div class="links">
+          <button type="button" id="to-reset">忘记密码</button>
+          <button type="button" id="to-login" hidden>返回登录</button>
+        </div>
       </section>
 
       <section id="desk" hidden>
-        <section class="lane" id="packages" aria-label="套餐">
-          <h2>套餐</h2>
-          <p class="quiet">套餐 70、99、140、700 元，对话次数与金额相同。</p>
-          <p class="quiet" id="quota"></p>
-          <div id="package-list"></div>
-          <div class="row"><button class="ghost" id="refresh-pay" type="button">查看是否已支付</button></div>
+        <section class="card" id="packages" aria-labelledby="balance-title">
+          <div class="balance">
+            <div>
+              <h2 id="balance-title">额度</h2>
+              <p class="big" id="turns-left">–</p>
+              <p class="quiet" id="quota"></p>
+            </div>
+            <button class="ghost" id="refresh-pay" type="button">查看是否已支付</button>
+          </div>
+          <p class="empty-quota" id="empty-quota" hidden>还没有可用的对话次数。买一个套餐，就能开始对话。</p>
+          <div id="package-list" aria-label="套餐"></div>
           <p class="note" id="pay-note" role="status"></p>
         </section>
-        <div class="board" id="board" aria-label="看板"></div>
-        <div class="log" id="log" aria-live="polite"></div>
-        <form class="composer" id="composer">
-          <label class="quiet" for="draft">跟我说一件就好</label>
-          <textarea id="draft" name="draft" placeholder="跟我说一件就好"></textarea>
-          <div class="row">
-            <button class="btn" type="submit">发送</button>
-            <button class="ghost" id="handoff" type="button">放在云端</button>
+
+        <section class="card chat section" aria-label="对话">
+          <div class="log" id="log" aria-live="polite">
+            <p class="hello" id="hello">跟灵启途说一件事就好。</p>
           </div>
-          <p class="note" id="chat-note" role="status"></p>
-        </form>
+          <form class="composer" id="composer">
+            <label for="draft">要办什么？</label>
+            <textarea id="draft" name="draft" placeholder="例如：帮我把这周要做的事排个先后"></textarea>
+            <div class="row">
+              <button class="btn" type="submit">发送</button>
+            </div>
+            <p class="note" id="chat-note" role="status"></p>
+          </form>
+        </section>
       </section>
-    </div>
+    </main>
     <script type="module">
-      import { chatUrl, cloudRunUrl, endpoints, packageTurns, publicNote, quotaLine, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
+      import { chatUrl, endpoints, packageTurns, publicNote, quotaLine, quotaOf, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
+      const EMAIL_KEY = "lingqitu.email"
+      const RESEND_SECONDS = 60
+      const PAY_WATCH_MS = 10 * 60 * 1000
+      const SUBMIT = { login: "/api/auth/login", register: "/api/auth/register", reset: "/api/auth/reset" }
+      const LABEL = { login: "登录", register: "注册", reset: "重设密码并登录" }
       const ends = endpoints(location.hostname)
       const history = []
       let token = readToken()
       let userId = ""
-      let openId = ""
-      let timer = 0
+      let payTimer = 0
+      let resendTimer = 0
+      let stage = localStorage.getItem(EMAIL_KEY) ? "login" : "register"
 
       const gate = document.querySelector("#gate")
       const desk = document.querySelector("#desk")
       const logout = document.querySelector("#logout")
+      const auth = document.querySelector("#auth")
       const loginNote = document.querySelector("#login-note")
       const chatNote = document.querySelector("#chat-note")
-      const board = document.querySelector("#board")
       const log = document.querySelector("#log")
+      const sendCode = document.querySelector("#send-code")
 
-      document.querySelector("#login").addEventListener("submit", (event) => {
+      auth.email.value = localStorage.getItem(EMAIL_KEY) || ""
+      showStage(stage)
+
+      for (const tab of document.querySelectorAll("#tabs [role=tab]")) tab.addEventListener("click", () => showStage(tab.dataset.stage))
+      document.querySelector("#to-reset").addEventListener("click", () => showStage("reset"))
+      document.querySelector("#to-login").addEventListener("click", () => showStage("login"))
+      sendCode.addEventListener("click", () => { void askCode() })
+      auth.addEventListener("submit", (event) => {
         event.preventDefault()
-        const form = event.currentTarget
-        void signIn(form.email.value, form.password.value)
+        void submitAuth()
       })
       document.querySelector("#composer").addEventListener("submit", (event) => {
         event.preventDefault()
-        void sendDraft(false)
-      })
-      document.querySelector("#handoff").addEventListener("click", () => {
-        void sendDraft(true)
+        void sendDraft()
       })
       document.querySelector("#refresh-pay").addEventListener("click", () => {
         void refreshPay()
@@ -173,16 +230,76 @@
         return /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : ""
       }
 
-      async function signIn(email, password) {
+      function showStage(next) {
+        stage = next
+        for (const tab of document.querySelectorAll("#tabs [role=tab]")) tab.setAttribute("aria-selected", String(tab.dataset.stage === next))
+        document.querySelector("#tabs").hidden = next === "reset"
+        document.querySelector("#reset-title").hidden = next !== "reset"
+        document.querySelector("#code-field").hidden = next === "login"
+        document.querySelector("#agree-field").hidden = next !== "register"
+        auth.code.required = next !== "login"
+        auth.password.autocomplete = next === "login" ? "current-password" : "new-password"
+        auth.password.minLength = next === "login" ? 0 : 8
+        document.querySelector("#password-label").textContent = next === "reset" ? "新密码（至少 8 位）" : next === "register" ? "设置密码（至少 8 位）" : "密码"
+        document.querySelector("#submit").textContent = LABEL[next]
+        document.querySelector("#to-reset").hidden = next !== "login"
+        document.querySelector("#to-login").hidden = next !== "reset"
+        auth.code.value = ""
         loginNote.textContent = ""
-        const result = await postJson(ends.pay + "/api/auth/login", { email, password })
+        loginNote.classList.remove("error")
+      }
+
+      function sayLogin(text, failed) {
+        loginNote.textContent = text
+        loginNote.classList.toggle("error", Boolean(failed))
+      }
+
+      async function askCode() {
+        const email = auth.email.value.trim()
+        if (!auth.email.checkValidity() || !email) return sayLogin("先填写正确的邮箱", true)
+        sendCode.disabled = true
+        const result = await postJson(ends.pay + "/api/auth/email-code", { email, purpose: stage })
+        if (!result || result.ok !== true) {
+          sendCode.disabled = false
+          return sayLogin(messageOf(result), true)
+        }
+        sayLogin("验证码已发出，请查收邮件（也看看垃圾邮件）。", false)
+        let left = RESEND_SECONDS
+        window.clearInterval(resendTimer)
+        sendCode.textContent = left + " 秒后重发"
+        resendTimer = window.setInterval(() => {
+          left -= 1
+          if (left > 0) {
+            sendCode.textContent = left + " 秒后重发"
+            return
+          }
+          window.clearInterval(resendTimer)
+          sendCode.textContent = "重新发送"
+          sendCode.disabled = false
+        }, 1000)
+      }
+
+      async function submitAuth() {
+        const email = auth.email.value.trim()
+        const password = auth.password.value
+        const code = auth.code.value.trim()
+        if (!email || !auth.email.checkValidity()) return sayLogin("先填写正确的邮箱", true)
+        if (stage !== "login" && !/^\d{6}$/.test(code)) return sayLogin("请填写邮件里的 6 位验证码", true)
+        if (stage !== "login" && password.length < 8) return sayLogin("密码至少 8 位", true)
+        if (!password) return sayLogin("请填写密码", true)
+        if (stage === "register" && !auth.agreed.checked) return sayLogin("请先勾选同意用户协议和隐私政策", true)
+        sayLogin("", false)
+        const body = stage === "login" ? { email, password } : stage === "register" ? { email, password, code, agreed: true } : { email, password, code }
+        const result = await postJson(ends.pay + SUBMIT[stage], body)
         if (!result || result.ok !== true || typeof result.token !== "string") {
-          loginNote.textContent = messageOf(result)
+          sayLogin(stage === "login" && result && result.ok === false ? "邮箱或密码不对" : messageOf(result), true)
           return
         }
+        localStorage.setItem(EMAIL_KEY, email)
         token = result.token.toLowerCase()
         userId = userIdOf(result)
         localStorage.setItem(SESSION_KEY, token)
+        auth.password.value = ""
         await enter()
       }
 
@@ -192,10 +309,11 @@
         sessionStorage.removeItem(ORDER_KEY)
         token = ""
         userId = ""
-        window.clearInterval(timer)
+        window.clearInterval(payTimer)
         gate.hidden = false
         desk.hidden = true
         logout.hidden = true
+        showStage("login")
       }
 
       async function enter() {
@@ -205,9 +323,7 @@
         await loadMe()
         await loadPackages()
         await refreshPay()
-        await refreshBoard()
-        window.clearInterval(timer)
-        timer = window.setInterval(() => void refreshBoard(), 4000)
+        await refreshQuota()
       }
 
       async function loadMe() {
@@ -225,9 +341,13 @@
           const turns = packageTurns(item.amount)
           const button = document.createElement("button")
           button.type = "button"
-          button.className = "ghost"
-          const count = turns === null ? "" : " · " + turns + " 次"
-          button.textContent = String(item.title || item.id) + " · " + String(item.currency || "") + " " + String(item.amount || "") + count
+          button.className = "plan"
+          const price = document.createElement("b")
+          price.textContent = String(Number(item.amount) || item.amount || "") + " 元"
+          const count = document.createElement("span")
+          count.textContent = turns === null ? String(item.title || item.id) : turns + " 次对话"
+          button.append(price, count)
+          button.setAttribute("aria-label", "购买 " + price.textContent + "，" + count.textContent)
           button.addEventListener("click", () => { void buy(item.id) })
           list.append(button)
         }
@@ -248,8 +368,20 @@
           return
         }
         sessionStorage.setItem(ORDER_KEY, result.orderId)
-        setPayNote("待支付。", false)
+        setPayNote("已打开支付宝。付完回到这里，额度会自动更新。", false)
         window.open(result.payUrl, "_blank", "noopener,noreferrer")
+        watchPayment()
+      }
+
+      function watchPayment() {
+        const until = Date.now() + PAY_WATCH_MS
+        window.clearInterval(payTimer)
+        payTimer = window.setInterval(async () => {
+          if (Date.now() > until) return window.clearInterval(payTimer)
+          if (document.hidden) return
+          const paid = await refreshPay()
+          if (paid) window.clearInterval(payTimer)
+        }, 5000)
       }
 
       function storedOrderId() {
@@ -260,134 +392,74 @@
 
       async function refreshPay() {
         const orderId = storedOrderId()
-        if (!orderId || !token) return
+        if (!orderId || !token) return false
         const view = await readPayment(fetch, ends.pay, token, orderId)
-        setPayNote(view.note, !view.ok && view.status !== "pending")
+        if (view.ok) {
+          sessionStorage.removeItem(ORDER_KEY)
+          setPayNote("已到账，可以接着对话了。", false)
+          await refreshQuota()
+          return true
+        }
+        setPayNote(view.note, view.status !== "pending")
+        return false
       }
 
-      async function refreshBoard() {
+      async function refreshQuota() {
         const result = await getJson(ends.pay + "/api/board", token)
-        if (!result || result.ok !== true || !Array.isArray(result.tasks)) {
+        if (!result || result.ok !== true) {
           if (result && result.ok === false) chatNote.textContent = messageOf(result)
           return
         }
-        const quota = document.querySelector("#quota")
-        if (quota) quota.textContent = quotaLine(result)
-        paintBoard(result.tasks)
+        paintQuota(result)
       }
 
-      function paintBoard(tasks) {
-        board.replaceChildren()
-        for (const lane of [
-          ["running", "进行中"],
-          ["review", "待审批"],
-          ["done", "已完成"],
-        ]) {
-          const box = document.createElement("section")
-          box.className = "lane"
-          const title = document.createElement("h2")
-          title.textContent = lane[1]
-          box.append(title)
-          const rows = tasks.filter((task) => task && task.status === lane[0])
-          if (rows.length === 0) {
-            const empty = document.createElement("p")
-            empty.className = "empty"
-            empty.textContent = "还没有。"
-            box.append(empty)
-          }
-          for (const task of rows) box.append(taskCard(task, lane[1]))
-          board.append(box)
-        }
+      function paintQuota(result) {
+        const { turns } = quotaOf(result)
+        const big = document.querySelector("#turns-left")
+        big.textContent = turns === undefined ? "–" : String(turns)
+        const unit = document.createElement("small")
+        unit.textContent = "次对话"
+        if (turns !== undefined) big.append(unit)
+        document.querySelector("#quota").textContent = quotaLine(result)
+        document.querySelector("#empty-quota").hidden = turns !== 0
       }
 
-      function taskCard(task, label) {
-        const wrap = document.createElement("div")
-        const button = document.createElement("button")
-        button.type = "button"
-        button.className = "task"
-        const name = document.createElement("strong")
-        name.textContent = String(task.title || "")
-        const meta = document.createElement("em")
-        meta.textContent = label
-        button.append(name, meta)
-        button.addEventListener("click", () => {
-          openId = openId === task.id ? "" : task.id
-          void refreshBoard()
-        })
-        wrap.append(button)
-        if (openId === task.id) {
-          const detail = document.createElement("p")
-          detail.className = "detail"
-          detail.textContent = String(task.body || "还没有进度。")
-          wrap.append(detail)
-          if (task.status === "review") {
-            const row = document.createElement("div")
-            row.className = "row"
-            row.append(actionButton("批准", () => review(task.id, "approve")), actionButton("先不", () => review(task.id, "deny")))
-            wrap.append(row)
-          }
-        }
-        return wrap
-      }
-
-      function actionButton(label, onClick) {
-        const button = document.createElement("button")
-        button.type = "button"
-        button.className = "ghost"
-        button.textContent = label
-        button.addEventListener("click", onClick)
-        return button
-      }
-
-      async function review(id, decision) {
-        chatNote.textContent = ""
-        const result = await postJson(ends.pay + "/api/tasks/" + id + "/" + decision, {}, token)
-        if (!result || result.ok !== true) chatNote.textContent = messageOf(result)
-        await refreshBoard()
-      }
-
-      async function sendDraft(durable) {
+      async function sendDraft() {
         const draft = document.querySelector("#draft")
         const text = draft.value.trim()
         if (!text || !token) return
         chatNote.textContent = ""
         draft.value = ""
         const messages = history.concat([{ role: "user", content: text }]).slice(-20)
-        const opened = await postJson(ends.pay + "/api/cloud/tasks", { messages }, token)
+        const opened = await postJson(ends.pay + "/api/cloud/tasks", {}, token)
         if (!opened || opened.ok !== true || !opened.task || !opened.task.id) {
-          chatNote.textContent = messageOf(opened)
           draft.value = text
+          if (opened && opened.ok === false && quotaOf(opened).turns === 0) {
+            chatNote.textContent = "还没有可用的对话次数，这次没有扣额度。买一个套餐再发。"
+            await refreshQuota()
+            document.querySelector("#packages").scrollIntoView({ behavior: "smooth", block: "start" })
+            return
+          }
+          chatNote.textContent = messageOf(opened)
           return
         }
         history.push({ role: "user", content: text })
         appendTurn("我", text, true)
         const taskId = opened.task.id
-        await refreshBoard()
-        if (durable) {
-          const node = appendTurn("灵启途", "已交给云端。这页关掉也会继续。", false)
-          const handed = await postJson(cloudRunUrl(ends.us), { payOrigin: ends.pay, token, taskId, messages })
-          if (!handed || handed.ok !== true) {
-            node.textContent = messageOf(handed)
-            await postJson(ends.pay + "/api/cloud/tasks/" + taskId + "/settle", { error: "网络错误，稍后重试" }, token)
-            await refreshBoard()
-            return
-          }
-          await watch(taskId, node)
-          return
-        }
+        await refreshQuota()
         const node = appendTurn("灵启途", "", false)
-        const spoken = await streamReply(messages, node, taskId)
+        const spoken = await streamReply(messages, node, taskId, opened.pass)
         const settle = await postJson(
           ends.pay + "/api/cloud/tasks/" + taskId + "/settle",
-          spoken ? { text: spoken } : { error: "网络错误，稍后重试" },
+          spoken ? {} : { error: "网络错误，稍后重试" },
           token,
         )
         if (!spoken) node.textContent = messageOf(settle)
         else history.push({ role: "assistant", content: spoken })
-        await refreshBoard()
+        await refreshQuota()
       }
 
-      async function streamReply(messages, node, taskId) {
+      async function streamReply(messages, node, taskId, pass) {
         let response
         try {
           response = await fetch(chatUrl(ends.us), {
@@ -395,9 +467,8 @@
             headers: {
               "content-type": "application/json",
               accept: "text/event-stream, application/json",
-              authorization: "Bearer " + token,
             },
-            body: JSON.stringify({ messages, token, taskId }),
+            body: JSON.stringify({ messages, pass, taskId }),
           })
         } catch {
           return ""
@@ -424,23 +495,8 @@
         return node.textContent.trim()
       }
 
-      async function watch(taskId, node) {
-        for (let i = 0; i < 80; i += 1) {
-          await sleep(750)
-          const view = await getJson(ends.pay + "/api/cloud/tasks/" + taskId, token)
-          const task = view && view.task
-          if (task && task.status === "done") {
-            node.textContent = String(task.body || "已完成。")
-            if (task.body) history.push({ role: "assistant", content: String(task.body) })
-            await refreshBoard()
-            return
-          }
-        }
-        chatNote.textContent = "还在云端做。过一会儿再看看板。"
-        await refreshBoard()
-      }
-
       function appendTurn(who, text, mine) {
+        document.querySelector("#hello").hidden = true
         const turn = document.createElement("div")
         turn.className = mine ? "turn mine" : "turn"
         const name = document.createElement("p")

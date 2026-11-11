@@ -1,8 +1,21 @@
-/** Local Shenzhen account sidecar. It does not serve the model and does not
+/** Shenzhen account sidecar. It does not serve the model and does not
  * collect money: no Alipay credentials are read. Bind is 127.0.0.1:8787 unless
- * LINGQITU_PAY_PORT is set. */
+ * LINGQITU_PAY_PORT is set.
+ *
+ * Required settings:
+ * - LINGQITU_PAY_STATE: path of the state file; accounts, sessions, orders, tasks and holds survive a restart.
+ * - LINGQITU_PASS_SIGNING_KEY: Shenzhen's Ed25519 private key (`node commercial/keys.mjs`) that signs passes.
+ * - LINGQITU_USAGE_VERIFY_KEY: the US runtime's Ed25519 public key that its usage reports must verify against.
+ *
+ * Settings for sign-up and password reset codes; without them the server runs but sends no email:
+ * - LINGQITU_PAY_SMTP_URL: `smtps://user:password@host:465`, user and password URL-encoded.
+ * - LINGQITU_PAY_MAIL_FROM: the sender address the mail server allows for that user. */
 
+import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
+import { PASS_TTL_MS, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
+import { missingSettings, readState, writeState } from "../state.mjs";
 
 const PACKAGES = [
   { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70 },
@@ -10,13 +23,178 @@ const PACKAGES = [
   { id: "p140", title: "灵启途套餐 140", amount: "140.00", currency: "CNY", quota: 140 },
   { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700 },
 ];
-const FREE_TURNS = 3;
+const TASK_HOLD = 1;
+const REPORT_GRACE_MS = 10 * 60 * 1000;
+/** Model calls one turn may make: the desktop runtime stops a turn after 64 rounds too. */
+const MAX_TURN_CALLS = 64;
+/** Background helper calls (titles, memory upkeep, routing) are free but need a balance and are capped per day. */
+const HELPER_DAILY = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
+const EMAIL_CODE_RESEND_MS = 60 * 1000;
+const EMAIL_CODE_TRIES = 5;
+const EMAILS_PER_ADDRESS_HOURLY = 5;
+/** Keeps a scripted sign-up flood inside the mail service's daily allowance. */
+const EMAILS_HOURLY = 200;
+const PURPOSES = new Set(["register", "reset"]);
+const MAIL_SUBJECT = { register: "灵启途注册验证码", reset: "灵启途重设密码验证码", taken: "这个邮箱已经注册过灵启途" };
 
 const users = new Map();
+const usersById = new Map();
 const sessions = new Map();
 const tasks = new Map();
 const accounts = new Map();
 const orders = new Map();
+const feedback = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback };
+const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
+const FEEDBACK_MAX_CHARS = 2000;
+const FEEDBACK_KEPT = 5000;
+const FEEDBACK_HOURLY = 60;
+const feedbackTimes = [];
+/** Codes live only in memory and only as hashes: a restart voids the ones in flight. */
+const emailCodes = new Map();
+const emailsSent = [];
+
+export function loadPayState(file) {
+  const saved = readState(file);
+  for (const [name, table] of Object.entries(TABLES)) {
+    table.clear();
+    for (const [key, value] of saved?.[name] ?? []) table.set(key, value);
+  }
+  for (const task of tasks.values()) Object.assign(task, { title: task.kind === "helper" ? "" : "对话", body: "" });
+}
+
+export function savePayState(file) {
+  writeState(file, Object.fromEntries(Object.entries(TABLES).map(([name, table]) => [name, [...table]])));
+}
+
+export function payKeys(env = process.env) {
+  return { pass: privateKey(env.LINGQITU_PASS_SIGNING_KEY), usage: publicKey(env.LINGQITU_USAGE_VERIFY_KEY) };
+}
+
+/** Null when no mail server is set, so codes cannot be sent. */
+export function payMail(env = process.env) {
+  const settings = smtpSettings(env.LINGQITU_PAY_SMTP_URL);
+  const from = String(env.LINGQITU_PAY_MAIL_FROM ?? "").trim();
+  return settings && isMailAddress(from) ? { settings, from } : null;
+}
+
+export function payConfigProblems(env = process.env) {
+  const keys = payKeys(env);
+  const mailSet = Boolean(env.LINGQITU_PAY_SMTP_URL || env.LINGQITU_PAY_MAIL_FROM);
+  return missingSettings({
+    LINGQITU_PAY_STATE: Boolean(env.LINGQITU_PAY_STATE),
+    LINGQITU_PASS_SIGNING_KEY: Boolean(keys.pass),
+    LINGQITU_USAGE_VERIFY_KEY: Boolean(keys.usage),
+    LINGQITU_PAY_SMTP_URL: !mailSet || Boolean(smtpSettings(env.LINGQITU_PAY_SMTP_URL)),
+    LINGQITU_PAY_MAIL_FROM: !mailSet || isMailAddress(String(env.LINGQITU_PAY_MAIL_FROM ?? "").trim()),
+  });
+}
+
+const codeDigest = (key, code) => createHash("sha256").update(`${key}\n${code}`).digest("hex");
+
+function codeMail(purpose, email, code) {
+  const action = purpose === "register" ? "注册灵启途" : "重设灵启途的密码";
+  return {
+    to: email,
+    subject: MAIL_SUBJECT[purpose],
+    text: `你正在${action}。验证码：${code}\n\n10 分钟内有效，只能用一次。不是你本人操作的话，忽略这封邮件即可。\n\n灵启途 https://vgyryo.com/`,
+  };
+}
+
+function takenMail(email) {
+  return {
+    to: email,
+    subject: MAIL_SUBJECT.taken,
+    text: "有人用这个邮箱申请注册灵启途，但它已经有账户了。请直接登录；忘了密码可以在登录页点“忘记密码”。\n\n不是你本人操作的话，忽略这封邮件即可。\n\n灵启途 https://vgyryo.com/",
+  };
+}
+
+/** A code for an address that has no account (register) or has one (reset); the other case mails a notice or nothing,
+ * and answers the same, so the reply never tells whether an address is registered. */
+function issueEmailCode(body, now) {
+  const email = String(body.email ?? "").trim().toLowerCase();
+  const purpose = String(body.purpose ?? "");
+  if (!isMailAddress(email) || !PURPOSES.has(purpose)) return { status: 400, body: { ok: false, message: "邮箱格式不对" } };
+  const key = `${purpose}:${email}`;
+  const open = emailCodes.get(key);
+  if (open && now - open.sentAt < EMAIL_CODE_RESEND_MS) return { status: 429, body: { ok: false, message: "验证码刚发过，1 分钟后再试" } };
+  while (emailsSent.length && now - emailsSent[0].at >= HOUR_MS) emailsSent.shift();
+  if (emailsSent.length >= EMAILS_HOURLY || emailsSent.filter((sent) => sent.email === email).length >= EMAILS_PER_ADDRESS_HOURLY) {
+    return { status: 429, body: { ok: false, message: "发送太频繁，过一会儿再试" } };
+  }
+  emailsSent.push({ email, at: now });
+  const exists = users.has(email);
+  if (purpose === "register" && exists) return { status: 200, body: { ok: true }, mail: takenMail(email) };
+  if (purpose === "reset" && !exists) return { status: 200, body: { ok: true } };
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  emailCodes.set(key, { hash: codeDigest(key, code), sentAt: now, tries: 0 });
+  return { status: 200, body: { ok: true }, mail: { ...codeMail(purpose, email, code), codeKey: key } };
+}
+
+/** The server could not send the mail, so the code it held for it must not linger. */
+export function forgetEmailCode(key) {
+  emailCodes.delete(key);
+}
+
+function takeEmailCode(purpose, email, code, now) {
+  const key = `${purpose}:${email}`;
+  const open = emailCodes.get(key);
+  if (!open || now - open.sentAt >= EMAIL_CODE_TTL_MS || !/^\d{6}$/.test(code)) return false;
+  const left = Buffer.from(open.hash, "hex");
+  const right = Buffer.from(codeDigest(key, code), "hex");
+  if (timingSafeEqual(left, right)) {
+    emailCodes.delete(key);
+    return true;
+  }
+  open.tries += 1;
+  if (open.tries >= EMAIL_CODE_TRIES) emailCodes.delete(key);
+  return false;
+}
+
+/** Feedback is a short note and an optional reply address; the account is attached only when the sender is signed in. */
+function takeFeedback(body, authorization, now) {
+  const kind = String(body.kind ?? "");
+  const text = String(body.text ?? "").trim();
+  const contact = String(body.contact ?? "").trim().toLowerCase();
+  if (!FEEDBACK_KINDS.has(kind)) return { status: 400, body: { ok: false, message: "请选择反馈类型" } };
+  if (text.length < 4) return { status: 400, body: { ok: false, message: "多写几个字，说说遇到了什么" } };
+  if (text.length > FEEDBACK_MAX_CHARS) return { status: 400, body: { ok: false, message: `最多 ${FEEDBACK_MAX_CHARS} 字` } };
+  if (contact && !isMailAddress(contact)) return { status: 400, body: { ok: false, message: "邮箱格式不对" } };
+  while (feedbackTimes.length && now - feedbackTimes[0] >= HOUR_MS) feedbackTimes.shift();
+  if (feedbackTimes.length >= FEEDBACK_HOURLY) return { status: 429, body: { ok: false, message: "反馈的人有点多，过一会儿再试" } };
+  feedbackTimes.push(now);
+  const user = userFrom(authorization);
+  const row = { id: crypto.randomUUID(), kind, text, at: new Date(now).toISOString(), ...(contact ? { contact } : {}), ...(user ? { userId: user.id } : {}) };
+  feedback.set(row.id, row);
+  while (feedback.size > FEEDBACK_KEPT) feedback.delete(feedback.keys().next().value);
+  return { status: 200, body: { ok: true } };
+}
+
+function sessionKey(raw) {
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+function openSession(user) {
+  const session = token();
+  sessions.set(sessionKey(session), user.id);
+  return session;
+}
+
+function hashPassword(password) {
+  const salt = randomBytes(16).toString("hex");
+  return `${salt}:${scryptSync(password, salt, 32).toString("hex")}`;
+}
+
+function passwordMatches(stored, password) {
+  const [salt, hash] = String(stored).split(":");
+  if (!salt || !hash) return false;
+  const left = Buffer.from(hash, "hex");
+  const right = scryptSync(password, salt, 32);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 
 function token() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -24,43 +202,122 @@ function token() {
 
 function userFrom(authorization) {
   const raw = String(authorization ?? "").replace(/^Bearer /, "");
-  return sessions.get(raw) ?? null;
+  if (!raw) return null;
+  return usersById.get(sessions.get(sessionKey(raw))) ?? null;
 }
 
-export function handlePay(method, path, body, authorization) {
+/** The /terms/ and /privacy/ revision a new account agrees to; bump it whenever either page changes. */
+const TERMS_VERSION = "2026-11-11";
+
+function newUser(email, phone) {
+  const user = { id: crypto.randomUUID(), email, phone, createdAt: new Date().toISOString(), turns: 0, total: 0 };
+  usersById.set(user.id, user);
+  return user;
+}
+
+export function credit(userId, amount) {
+  const user = usersById.get(userId);
+  if (!user || !Number.isInteger(amount) || amount <= 0) return false;
+  user.turns += amount;
+  user.total += amount;
+  return true;
+}
+
+function release(task, charge) {
+  const user = usersById.get(task.userId);
+  if (user) user.turns += task.hold - charge;
+  task.charged = charge;
+  task.hold = 0;
+}
+
+function releaseStale(userId, now) {
+  for (const task of tasks.values()) {
+    if (task.userId === userId && task.hold > 0 && now > task.holdUntil) release(task, 0);
+  }
+}
+
+/** One report per issued pass. The first billable call charges the task; the rest only add tokens. */
+function settleUsage(report) {
+  const task = tasks.get(report.tid);
+  if (!task || task.userId !== report.uid || report.n >= (task.calls ?? 1)) return { status: 404, body: { ok: false } };
+  task.reported ??= [];
+  if (task.reported.includes(report.n)) return { status: 409, body: { ok: false } };
+  task.reported.push(report.n);
+  task.usage = {
+    prompt_tokens: (task.usage?.prompt_tokens ?? 0) + report.usage.prompt_tokens,
+    completion_tokens: (task.usage?.completion_tokens ?? 0) + report.usage.completion_tokens,
+  };
+  const billable = report.ok && report.usage.prompt_tokens + report.usage.completion_tokens > 0;
+  if (!billable || task.billed || task.kind === "helper") return { status: 200, body: { ok: true } };
+  task.billed = true;
+  if (task.hold > 0) {
+    release(task, task.hold);
+  } else {
+    const user = usersById.get(task.userId);
+    const late = Math.min(TASK_HOLD, Math.max(0, user?.turns ?? 0));
+    if (user) user.turns -= late;
+    task.charged = late;
+  }
+  return { status: 200, body: { ok: true } };
+}
+
+function helpersToday(userId, now) {
+  let count = 0;
+  for (const task of tasks.values()) if (task.userId === userId && task.kind === "helper" && now - task.openedAt < DAY_MS) count += 1;
+  return count;
+}
+
+/** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet.
+ * `mail` says a mail server is set; a reply carrying `mail` is answered only once that email has gone out. */
+export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false } = {}) {
+  if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: false } };
-  if (method === "POST" && path === "/api/auth/register") {
+  if (method === "POST" && path === "/api/feedback") return takeFeedback(body, authorization, now);
+  if (method === "POST" && path === "/api/auth/email-code") {
+    if (!mail) return { status: 503, body: { ok: false, message: "邮件验证暂时不可用，稍后再试" } };
+    return issueEmailCode(body, now);
+  }
+  if (method === "POST" && (path === "/api/auth/register" || path === "/api/auth/reset")) {
+    const registering = path === "/api/auth/register";
     const email = String(body.email ?? "").trim().toLowerCase();
     const password = String(body.password ?? "");
-    if (!email.includes("@") || password.length < 8) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    if (users.has(email)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const user = { id: crypto.randomUUID(), email, phone: "", createdAt: new Date().toISOString(), turns: FREE_TURNS, total: 0 };
-    users.set(email, { password, user });
-    const session = token();
-    sessions.set(session, user);
-    return { status: 200, body: { ok: true, token: session, user } };
+    if (!isMailAddress(email)) return { status: 400, body: { ok: false, message: "邮箱格式不对" } };
+    if (password.length < 8) return { status: 400, body: { ok: false, message: "密码至少 8 位" } };
+    if (registering && body.agreed !== true) return { status: 400, body: { ok: false, message: "请先同意用户协议和隐私政策" } };
+    if (!takeEmailCode(registering ? "register" : "reset", email, String(body.code ?? "").trim(), now)) {
+      return { status: 400, body: { ok: false, message: "验证码不对或已过期" } };
+    }
+    const row = users.get(email);
+    if (registering) {
+      if (row) return { status: 400, body: { ok: false, message: "这个邮箱已经注册，请直接登录" } };
+      const user = newUser(email, "");
+      user.terms = { version: TERMS_VERSION, at: new Date(now).toISOString() };
+      users.set(email, { password: hashPassword(password), userId: user.id });
+      return { status: 200, body: { ok: true, token: openSession(user), user } };
+    }
+    const user = row ? usersById.get(row.userId) : null;
+    if (!user) return { status: 400, body: { ok: false, message: "验证码不对或已过期" } };
+    row.password = hashPassword(password);
+    for (const [key, userId] of sessions) if (userId === user.id) sessions.delete(key);
+    return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
   if (method === "POST" && path === "/api/auth/login") {
     const email = String(body.email ?? "").trim().toLowerCase();
     const row = users.get(email);
-    if (!row || row.password !== String(body.password ?? "")) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const session = token();
-    sessions.set(session, row.user);
-    return { status: 200, body: { ok: true, token: session, user: row.user } };
+    const user = row && passwordMatches(row.password, String(body.password ?? "")) ? usersById.get(row.userId) : null;
+    if (!user) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
-  // Local sidecar only. The published web app signs in with email and password; this body is not a production contract.
-  if (method === "POST" && path === "/api/auth/code") {
+  if (method === "POST" && path === "/api/auth/code" && testPhoneCodes) {
     const phone = String(body.phone ?? "");
     const code = String(body.code ?? "");
     if (!/^1\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const user = { id: crypto.randomUUID(), email: "", phone, createdAt: new Date().toISOString(), turns: FREE_TURNS, total: 0 };
-    const session = token();
-    sessions.set(session, user);
-    return { status: 200, body: { ok: true, token: session, user } };
+    const user = newUser("", phone);
+    return { status: 200, body: { ok: true, token: openSession(user), user } };
   }
   if (method === "POST" && path === "/api/auth/logout") {
     const raw = String(authorization ?? "").replace(/^Bearer /, "");
-    sessions.delete(raw);
+    if (raw) sessions.delete(sessionKey(raw));
     return { status: 200, body: { ok: true } };
   }
   // Unsigned Alipay callbacks stay failure and do not change an order.
@@ -118,48 +375,99 @@ export function handlePay(method, path, body, authorization) {
   if (method === "GET" && path === "/api/board") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    const mine = [...tasks.values()].filter((task) => task.userId === user.id);
+    releaseStale(user.id, now);
+    const mine = [...tasks.values()].filter((task) => task.userId === user.id && task.kind !== "helper").map(({ id, title, body: text, status }) => ({ id, title, body: text, status }));
     return { status: 200, body: { ok: true, tasks: mine, turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/tasks") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    if (user.turns <= 0) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
-    const first = Array.isArray(body.messages) ? body.messages.find((row) => row && row.role === "user" && typeof row.content === "string") : null;
-    user.turns -= 1;
+    releaseStale(user.id, now);
+    if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
+    const key = payKeys().pass;
+    if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+    const helper = body.kind === "helper";
+    if (helper && helpersToday(user.id, now) >= HELPER_DAILY) return { status: 429, body: { ok: false, message: "网络错误，稍后重试" } };
+    const hold = helper ? 0 : TASK_HOLD;
     const task = {
       id: crypto.randomUUID(),
       userId: user.id,
-      title: String(first?.content ?? "").slice(0, 80),
+      kind: helper ? "helper" : "turn",
+      title: helper ? "" : "对话",
       body: "",
       status: "running",
+      openedAt: now,
+      hold,
+      holdUntil: now + PASS_TTL_MS + REPORT_GRACE_MS,
+      charged: 0,
+      billed: false,
+      calls: 1,
+      reported: [],
+      usage: null,
     };
+    user.turns -= hold;
     tasks.set(task.id, task);
-    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, turns: user.turns, total: user.total } };
+    const pass = signPass(key, { uid: user.id, tid: task.id }, now);
+    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
   }
-  const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle))?$/);
+  if (method === "POST" && path === "/api/cloud/usage") {
+    const report = readUsage(payKeys().usage, body.report);
+    if (!report) return { status: 401, body: { ok: false } };
+    return settleUsage(report);
+  }
+  const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle|pass))?$/);
   if (taskMatch) {
     const user = userFrom(authorization);
     const task = tasks.get(decodeURIComponent(taskMatch[1]));
     if (!user || !task || task.userId !== user.id) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const view = () => ({ id: task.id, title: task.title, body: task.body, status: task.status });
+    if (method === "POST" && taskMatch[2] === "pass") {
+      const key = payKeys().pass;
+      if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+      const limit = task.kind === "helper" ? 1 : MAX_TURN_CALLS;
+      if (task.status !== "running") return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
+      if (task.calls >= limit) return { status: 429, body: { ok: false, message: "这一轮的步骤太多，已经停下。" } };
+      const n = task.calls;
+      task.calls += 1;
+      task.holdUntil = Math.max(task.holdUntil, now + PASS_TTL_MS + REPORT_GRACE_MS);
+      return { status: 200, body: { ok: true, pass: signPass(key, { uid: user.id, tid: task.id, n }, now) } };
+    }
     if (method === "POST" && taskMatch[2] === "settle") {
       task.status = "done";
-      task.body = typeof body.text === "string" ? body.text : typeof body.error === "string" ? body.error : task.body;
-      return { status: 200, body: { ok: true, task } };
+      if (task.hold > 0 && !task.billed) release(task, 0);
+      return { status: 200, body: { ok: true, task: view() } };
     }
-    if (method === "GET") return { status: 200, body: { ok: true, task } };
+    if (method === "GET") return { status: 200, body: { ok: true, task: view() } };
   }
   return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
 }
 
 export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787)) {
+  const problems = payConfigProblems();
+  if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
+  const file = process.env.LINGQITU_PAY_STATE;
+  const testPhoneCodes = process.env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
+  const mailer = payMail();
+  loadPayState(file);
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     let body = {};
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    const result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization);
+    let result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), { testPhoneCodes, mail: Boolean(mailer) });
+    savePayState(file);
+    if (result.mail && mailer) {
+      const { codeKey, ...message } = result.mail;
+      const sent = await sendMail(mailer.settings, { ...message, from: mailer.from, fromName: "灵启途" }).then(() => true, (error) => {
+        console.error(`lingqitu-pay: mail not sent: ${error instanceof Error ? error.message : "unknown error"}`);
+        return false;
+      });
+      if (!sent) {
+        if (codeKey) forgetEmailCode(codeKey);
+        result = { status: 503, body: { ok: false, message: "验证邮件暂时发不出去，稍后再试" } };
+      }
+    }
     const text = result.type === "text";
     response.writeHead(result.status, { "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
     response.end(text ? String(result.body) : JSON.stringify(result.body));

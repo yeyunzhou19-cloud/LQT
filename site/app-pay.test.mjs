@@ -19,6 +19,10 @@ import {
 
 const home = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const app = readFileSync(new URL("./public/app/index.html", import.meta.url), "utf8");
+const help = readFileSync(new URL("./help/index.html", import.meta.url), "utf8");
+const feedbackPage = readFileSync(new URL("./feedback/index.html", import.meta.url), "utf8");
+const terms = readFileSync(new URL("./terms/index.html", import.meta.url), "utf8");
+const privacy = readFileSync(new URL("./privacy/index.html", import.meta.url), "utf8");
 const token = "ab".repeat(32);
 
 function payFetch(input, init) {
@@ -35,39 +39,62 @@ function payFetch(input, init) {
 
 test("the homepage publishes one Windows x64 installer", () => {
   assert.match(home, /href="https:\/\/downloads\.vgyryo\.com\/desktop\/lingqitu-0\.1\.151-setup\.exe"/);
-  assert.match(home, /安装包 lingqitu-0\.1\.151-setup\.exe/);
-  assert.match(home, /268536186 字节。SHA256 36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436/);
+  assert.match(home, /<dt>大小<\/dt><dd>268536186 字节<\/dd>/);
+  assert.match(home, /<code>36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436<\/code>/);
+  assert.match(home, /<code>cad2b8c5ffae2c60075b14fd1c0f6281b8d74068<\/code>/);
+  assert.match(home, /安装包还没有数字签名，Windows 可能提示“未知发布者”。/);
   assert.equal(home.includes("portable"), false);
   assert.equal(home.includes("lingqitu-0.1.0"), false);
   assert.equal(home.includes("92a27ecb"), false);
-  assert.match(home, /cad2b8c5ffae2c60075b14fd1c0f6281b8d74068/);
-  assert.match(home, /只认这一份 Windows x64 安装包。源码 <code>cad2b8c5ffae2c60075b14fd1c0f6281b8d74068<\/code>。由宿主 BZ-20250825URGL 从这一份 main 打出。/);
-  assert.match(home, /未做 Authenticode 签名。Windows 可能提示未知发布者。打开前请核对上面的 SHA256。/);
-  assert.equal(home.includes("两份都未做"), false);
-  assert.equal(home.includes("付费公测"), false);
   assert.equal(home.includes("公测"), false);
-  assert.match(home, /https:\/\/github.com\/yeyunzhou19-cloud\/LQT\/issues/);
-  assert.equal(home.includes("lingqitu/issues"), false);
   assert.equal(home.includes("真支付暂不开放"), false);
-  assert.equal(home.includes("公测期暂不开放真支付"), false);
   assert.match(home, /\.\/styles\.css/);
   assert.match(readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8"), /appId: com\.lingqitu\.app/);
 });
 
-test("the web app chats on the US host and buys with the signed-in order call", () => {
+test("every site page links help, feedback and the ICP filing, and nothing upstream or legal-only", () => {
+  for (const [name, page] of Object.entries({ home, help, feedbackPage, terms, privacy, app })) {
+    if (name !== "app") {
+      assert.match(page, /href="\/terms\/"/, name);
+      assert.match(page, /href="\/privacy\/"/, name);
+      assert.match(page, /href="\/help\/"/, name);
+      assert.match(page, /href="\/feedback\/"/, name);
+      assert.match(page, /<a href="https:\/\/beian\.miit\.gov\.cn\/" rel="noreferrer">滇ICP备2026015337号-1<\/a>/, name);
+    }
+    assert.equal(/openmaus|milind|github\.com|LICENSE|NOTICE|发布说明|发行说明|许可证|total 是/i.test(page), false, name);
+    assert.equal(/成熟|宿主|BZ-2025/.test(page), false, name);
+  }
+  for (const anchor of ["install", "account", "pricing", "approvals", "passkeys", "web", "faq"]) assert.match(help, new RegExp(`id="${anchor}"`));
+  assert.match(home, /<section[^>]* id="client"/, "the app's download links land on /#client");
+  assert.match(feedbackPage, /payOrigin \+ "\/api\/feedback"/);
+});
+
+test("sign-up links the terms and privacy pages, which say where conversations are processed", () => {
+  assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>/);
+  assert.match(privacy, /深圳的服务器不接收、也不保存你和灵启途对话的内容/);
+  assert.match(privacy, /id="us"[\s\S]*美国/);
+  assert.match(terms, /不会自动续费/);
+});
+
+test("the web app chats on the US host, tells Shenzhen no words, and buys with the signed-in order call", () => {
   assert.match(app, /from "\.\/pay\.js"/);
   assert.match(app, /chatUrl\(ends\.us\)/);
-  assert.match(app, /cloudRunUrl\(ends\.us\)/);
-  assert.match(app, /ends\.pay \+ "\/api\/cloud\/tasks"/);
+  assert.match(app, /postJson\(ends\.pay \+ "\/api\/cloud\/tasks", \{\}, token\)/);
+  assert.match(app, /spoken \? \{\} : \{ error: "网络错误，稍后重试" \}/);
+  assert.equal(/ends\.pay[^\n]*(messages|text: spoken)/.test(app), false);
+  assert.equal(app.includes("放在云端做"), false);
   assert.equal(app.includes("vgyryo.com/api/chat"), false);
   assert.equal(app.includes("8787/api/chat"), false);
   assert.equal(app.includes("真支付暂不开放"), false);
   assert.equal(app.includes("公测期暂不开放真支付"), false);
   assert.equal(app.includes("付费公测"), false);
   assert.equal(app.includes("公测"), false);
-  assert.match(app, /套餐 70、99、140、700 元，对话次数与金额相同。未购买时有 3 次对话，额度 total 是 0。/);
+  assert.match(app, /SUBMIT = \{ login: "\/api\/auth\/login", register: "\/api\/auth\/register", reset: "\/api\/auth\/reset" \}/);
+  assert.match(app, /"\/api\/auth\/email-code", \{ email, purpose: stage \}/);
   assert.ok(app.indexOf("window.open(result.payUrl") > app.indexOf("if (!result.ok)"));
-  assert.match(app, /JSON\.stringify\(\{ messages, token, taskId \}\)/);
+  assert.match(app, /JSON\.stringify\(\{ messages, pass, taskId \}\)/);
+  assert.match(app, /register" \? \{ email, password, code, agreed: true \}/);
+  assert.equal(/ends\.us\)[^\n]*token/.test(app), false);
   assert.equal(/gpt-|claude|模型选择/.test(app), false);
 });
 
@@ -90,7 +117,9 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
   assert.equal(packageTurns("140.00"), 140);
   assert.equal(packageTurns("700.00"), 700);
   assert.equal(packageTurns("140"), null);
-  assert.equal(quotaLine({ turns: 3, total: 0 }), "未购买，还可对话 3 次。额度 total 是 0。");
+  assert.equal(quotaLine({ turns: 3, total: 0 }), "还可对话 3 次。");
+  assert.equal(quotaLine({ turns: 0, total: 0 }), "还没有购买套餐。");
+  assert.equal(quotaLine({ turns: 0, total: 70 }), "已购 70 次，还可对话 0 次。");
   assert.equal(quotaLine({ quota: { turns: 70, total: 70 } }), "已购 70 次，还可对话 70 次。");
   assert.equal(paymentNote({ status: "paid" }), "已支付。");
   assert.equal(paymentNote({ status: "pending" }), "待支付。");
@@ -99,8 +128,10 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
 });
 
 test("a local order and an unsigned notify stay unpaid", async () => {
-  const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough" }, "");
-  assert.equal(created.body.user.turns, 3);
+  const asked = handlePay("POST", "/api/auth/email-code", { email: "site-buyer@b.c", purpose: "register" }, "", Date.now(), { mail: true });
+  const code = asked.mail.text.match(/验证码：(\d{6})/)[1];
+  const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough", code, agreed: true }, "");
+  assert.equal(created.body.user.turns, 0);
   assert.equal(created.body.user.total, 0);
   const authorization = `Bearer ${created.body.token}`;
   const placed = handlePay("POST", "/api/orders", { accountId: created.body.user.id, packageId: "p70" }, authorization);
@@ -116,7 +147,7 @@ test("a local order and an unsigned notify stay unpaid", async () => {
   assert.equal(after.ok, false);
   assert.equal(after.status, "pending");
   const board = handlePay("GET", "/api/board", {}, authorization);
-  assert.equal(board.body.turns, 3);
+  assert.equal(board.body.turns, 0);
   assert.equal(board.body.total, 0);
 });
 

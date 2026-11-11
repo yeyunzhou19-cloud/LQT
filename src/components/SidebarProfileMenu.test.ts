@@ -198,13 +198,13 @@ describe("updateNoteworthy", () => {
 });
 
 describe("outward links", () => {
-  it("sends Help Center to the docs the website also links to", () => {
-    expect(HELP_CENTER_URL).toBe(DOCS_URL);
-    expect(DOCS_URL).toBe("https://github.com/yeyunzhou19-cloud/LQT/tree/main/docs");
+  it("sends Help Center to 灵启途's own help pages", () => {
+    expect(HELP_CENTER_URL).toBe("https://vgyryo.com/help/");
+    expect(DOCS_URL).toBe(HELP_CENTER_URL);
   });
 
-  it("sends Send Feedback to this repository", () => {
-    expect(FEEDBACK_URL).toBe("https://github.com/yeyunzhou19-cloud/LQT/issues");
+  it("sends Send Feedback to 灵启途's own feedback page", () => {
+    expect(FEEDBACK_URL).toBe("https://vgyryo.com/feedback/");
   });
 });
 

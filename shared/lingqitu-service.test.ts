@@ -76,12 +76,17 @@ describe("灵启途 hosts", () => {
 
   it("opens a Shenzhen task before posting the web app's chat body", async () => {
     const token = "ab".repeat(32);
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, task: { id: "task-9" } })));
-    await expect(openLingqituTask("https://vgyryo.com", token, [{ role: "user", content: "hi" }], fetchImpl)).resolves.toEqual({
-      ok: true, taskId: "task-9",
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, task: { id: "task-9" }, pass: "pass-9" })));
+    await expect(openLingqituTask("https://vgyryo.com", token, fetchImpl)).resolves.toEqual({
+      ok: true, taskId: "task-9", pass: "pass-9",
     });
-    expect(JSON.parse(lingqituChatBody(token, [{ role: "user", content: "hi" }], "task-9"))).toEqual({
-      messages: [{ role: "user", content: "hi" }], token, taskId: "task-9",
+    expect(fetchImpl.mock.calls[0]).toEqual([expect.any(String), expect.objectContaining({ body: "{}" })]);
+    const passless = vi.fn(async () => new Response(JSON.stringify({ ok: true, task: { id: "task-9" } })));
+    await expect(openLingqituTask("https://vgyryo.com", token, passless)).resolves.toEqual({
+      ok: false, message: "网络错误，稍后重试",
+    });
+    expect(JSON.parse(lingqituChatBody("pass-9", [{ role: "user", content: "hi" }], "task-9"))).toEqual({
+      messages: [{ role: "user", content: "hi" }], pass: "pass-9", taskId: "task-9",
     });
     expect(takeLingqituDelta('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n')).toBe("你好");
     expect(takeLingqituDelta("data: [DONE]")).toBe("");

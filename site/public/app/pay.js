@@ -83,12 +83,15 @@ function whole(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
-export function quotaLine(body) {
+export function quotaOf(body) {
   const record = body && typeof body === "object" ? body : {};
   const nested = record.quota && typeof record.quota === "object" ? record.quota : record;
-  const turns = whole(nested.turns);
-  const total = whole(nested.total);
-  if (total === 0 && turns !== undefined) return `未购买，还可对话 ${turns} 次。额度 total 是 0。`;
+  return { turns: whole(nested.turns), total: whole(nested.total) };
+}
+
+export function quotaLine(body) {
+  const { turns, total } = quotaOf(body);
+  if (total === 0 && turns !== undefined) return turns > 0 ? `还可对话 ${turns} 次。` : "还没有购买套餐。";
   if (total !== undefined && total > 0) return `已购 ${total} 次，还可对话 ${turns ?? 0} 次。`;
   if (turns !== undefined) return `还可对话 ${turns} 次。`;
   return "";

@@ -17,6 +17,8 @@ export const LINGQITU_DESKTOP_DOWNLOADS = `${LINGQITU_DOWNLOADS_ORIGIN}/desktop/
 /** https://vgyryo.com/app/ answers. Alipay must not be given the custom scheme. */
 export const LINGQITU_ALIPAY_RETURN_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_PAY_SUCCESS_LINK = "lingqitu://pay/success";
+/** A turn Shenzhen refused for an empty balance fails with exactly this line; nothing was charged. */
+export const LINGQITU_QUOTA_SPENT = "额度用完了，这次没有扣额度。";
 
 export const LINGQITU_WEB_APP_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_CLIENT_URL = `${LINGQITU_SITE_ORIGIN}/#client`;
@@ -307,15 +309,17 @@ export interface LingqituChatTurn {
 export interface LingqituOpenedTask {
   ok: boolean;
   taskId?: string;
+  /** Shenzhen's short-lived proof for this one task; the US host accepts nothing else. */
+  pass?: string;
   message?: string;
   quota?: LingqituQuota;
 }
 
 /** Shenzhen opens a task before the US gateway will answer. A refused task is the quota gate. */
+/** Opens the quota task a call spends from. Shenzhen is sent no words of the conversation. */
 export async function openLingqituTask(
   payOrigin: string,
   token: string,
-  messages: readonly LingqituChatTurn[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<LingqituOpenedTask> {
   const session = lingqituSessionToken(token);
@@ -327,15 +331,17 @@ export async function openLingqituTask(
       "content-type": "application/json",
       authorization: `Bearer ${session}`,
     },
-    body: JSON.stringify({ messages }),
+    body: "{}",
   });
   const body: unknown = await readJson(response);
   if (!body || typeof body !== "object") return { ok: false, message: "网络错误，稍后重试" };
-  const record = body as { ok?: unknown; message?: unknown; task?: { id?: unknown } };
+  const record = body as { ok?: unknown; message?: unknown; pass?: unknown; task?: { id?: unknown } };
   const taskId = typeof record.task?.id === "string" ? record.task.id : "";
+  const pass = typeof record.pass === "string" ? record.pass : "";
   const quota = readLingqituQuota(body);
   const withQuota = Object.keys(quota).length ? { quota } : {};
-  if (record.ok === true && taskId) return { ok: true, taskId, ...withQuota };
+  if (record.ok === true && taskId && pass) return { ok: true, taskId, pass, ...withQuota };
+  if (record.ok === true) return { ok: false, message: "网络错误，稍后重试", ...withQuota };
   return { ok: false, message: publicHostError(typeof record.message === "string" ? record.message : ""), ...withQuota };
 }
 
@@ -393,8 +399,8 @@ export async function reviewLingqituTask(
 }
 
 /** The body the published web app posts to POST /api/chat. */
-export function lingqituChatBody(token: string, messages: readonly LingqituChatTurn[], taskId: string): string {
-  return JSON.stringify({ messages, token: lingqituSessionToken(token), taskId });
+export function lingqituChatBody(pass: string, messages: readonly LingqituChatTurn[], taskId: string): string {
+  return JSON.stringify({ messages, pass, taskId });
 }
 
 export { takeChatCompletionDelta as takeLingqituDelta } from "./chat-completion-text.ts";

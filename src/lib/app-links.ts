@@ -1,10 +1,10 @@
 export const APP_NAME = "灵启途";
 export const APP_REPOSITORY = "https://github.com/yeyunzhou19-cloud/LQT";
-export const DOCS_URL = `${APP_REPOSITORY}/tree/main/docs`;
-export const HELP_CENTER_URL = DOCS_URL;
-export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
-export const PASSKEY_HELP_URL = DOCS_URL;
-export const FEEDBACK_URL = `${APP_REPOSITORY}/issues`;
+export const HELP_CENTER_URL = "https://vgyryo.com/help/";
+export const DOCS_URL = HELP_CENTER_URL;
+export const APPROVAL_LEVELS_URL = `${HELP_CENTER_URL}#approvals`;
+export const PASSKEY_HELP_URL = `${HELP_CENTER_URL}#passkeys`;
+export const FEEDBACK_URL = "https://vgyryo.com/feedback/";
 export const PRICING_URL = "https://vgyryo.com";
 export const CLOUD_PLAN_URL = "https://vgyryo.com/app/";
 export function withSource(url: string, source: string): string {

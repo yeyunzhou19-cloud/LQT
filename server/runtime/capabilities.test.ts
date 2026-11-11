@@ -36,6 +36,7 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   mistral: chat,
   cerebras: chat,
   groq: chat,
+  lingqitu: chat,
   greenference: chat,
   meta: chat,
 };

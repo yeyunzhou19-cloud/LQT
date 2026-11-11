@@ -40,7 +40,7 @@
     "build": "tsc -b && tsc -p tsconfig.server.json && vite build",
     "typecheck": "tsc -b && tsc -p tsconfig.server.json",
     "test": "vitest run && pnpm broker:test && pnpm test:electron && pnpm test:packaged-server && pnpm test:site",
-    "test:site": "node --test site/app-pay.test.mjs commercial/pay/server.test.mjs",
+    "test:site": "node --test site/app-pay.test.mjs commercial/mail.test.mjs commercial/pass.test.mjs commercial/pay/server.test.mjs commercial/us/server.test.mjs",
     "test:electron": "node --test \"electron/*.node-test.mjs\"",
     "bench:observation": "node --experimental-strip-types scripts/bench-observation.ts",
     "bench:persistence": "node --experimental-strip-types scripts/bench-persistence.ts",
