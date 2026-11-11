@@ -12,7 +12,7 @@ export function baseOptions(): BaseLayoutProps {
     links: [
       { text: 'Website', url: 'https://vgyryo.com', external: true },
       { text: 'Changelog', url: '/docs/changelog' },
-      { type: 'button', text: 'Download', url: 'https://github.com/yeyunzhou19-cloud/LQT/releases/latest', external: true },
+      { type: 'button', text: 'Download', url: '/docs/getting-started/installation' },
     ],
     githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
   };

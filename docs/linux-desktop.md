@@ -32,12 +32,12 @@ CUA supply-chain work is tracked in [issue #113](https://github.com/milind-soni/
 
 Choose one Ubuntu 24.04 x86_64 package from the latest release:
 
-- [Debian package (`lingqitu-amd64.deb`)](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu-amd64.deb) — recommended; APT installs its desktop dependencies and configures the bundled bot browser's sandbox.
-- [Portable AppImage (`lingqitu.AppImage`)](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu.AppImage) — does not install system files.
-- [SHA-256 checksums](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/SHA256SUMS-ubuntu-x64.txt)
+- [Debian package (`lingqitu-amd64.deb`)](https://downloads.vgyryo.com/desktop/lingqitu-amd64.deb) — recommended; APT installs its desktop dependencies and configures the bundled bot browser's sandbox.
+- [Portable AppImage (`lingqitu.AppImage`)](https://downloads.vgyryo.com/desktop/lingqitu.AppImage) — does not install system files.
+- [SHA-256 checksums](https://downloads.vgyryo.com/desktop/SHA256SUMS-ubuntu-x64.txt)
 
-Versioned packages and previous releases remain available on the
-[releases page](https://github.com/yeyunzhou19-cloud/LQT/releases).
+Versioned packages stay at `https://downloads.vgyryo.com/desktop/lingqitu-<version>-amd64.deb` and
+`lingqitu-<version>-x86_64.AppImage`.
 
 ## Build packages
 

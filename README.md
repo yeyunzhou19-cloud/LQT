@@ -254,14 +254,14 @@ See [Run lingqitu from scripts and CI](docs/headless-cli.md).
 
 ## Quick start
 
-**Released builds ([latest release](https://github.com/yeyunzhou19-cloud/LQT/releases/latest)):** the harness server is embedded, so no separate server setup is required.
+**Released builds:** the harness server is embedded, so no separate server setup is required.
 
 | | Download | Install |
 |---|---|---|
-| **macOS** (Apple silicon) | [lingqitu.dmg](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu.dmg) | Drag it to Applications, open it. Signed & notarized. |
-| **macOS** (Intel) | [lingqitu-intel.dmg](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu-intel.dmg) | Same app, built for Intel Macs. Signed & notarized. |
-| **Windows** (x64) | [lingqitu-setup.exe](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu-setup.exe) | Run it — one-click, per-user, no admin rights. The installer isn't code-signed yet, so SmartScreen shows "unknown publisher": **More info → Run anyway**. |
-| **Ubuntu 24.04** (x64) | [lingqitu-amd64.deb](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu-amd64.deb) · [lingqitu.AppImage](https://github.com/yeyunzhou19-cloud/LQT/releases/latest/download/lingqitu.AppImage) | Install the `.deb` with APT (recommended), or make the AppImage executable and run it. Beta; GNOME is the supported desktop. |
+| **macOS** (Apple silicon) | [lingqitu.dmg](https://downloads.vgyryo.com/desktop/lingqitu.dmg) | Drag it to Applications, open it. Signed & notarized. |
+| **macOS** (Intel) | [lingqitu-intel.dmg](https://downloads.vgyryo.com/desktop/lingqitu-intel.dmg) | Same app, built for Intel Macs. Signed & notarized. |
+| **Windows** (x64) | [lingqitu-setup.exe](https://downloads.vgyryo.com/desktop/lingqitu-setup.exe) | Run it — one-click, per-user, no admin rights. The installer isn't code-signed yet, so SmartScreen shows "unknown publisher": **More info → Run anyway**. |
+| **Ubuntu 24.04** (x64) | [lingqitu-amd64.deb](https://downloads.vgyryo.com/desktop/lingqitu-amd64.deb) · [lingqitu.AppImage](https://downloads.vgyryo.com/desktop/lingqitu.AppImage) | Install the `.deb` with APT (recommended), or make the AppImage executable and run it. Beta; GNOME is the supported desktop. |
 
 See the [Ubuntu Desktop guide](docs/linux-desktop.md) for installation, capabilities, and troubleshooting.
 Any desktop build can also pair as a client to another Windows, macOS, or Ubuntu host over Tailscale; see [desktop-to-desktop companion mode](docs/desktop-companion.md).

@@ -6,7 +6,9 @@ description: Build and verify the Windows desktop build (NSIS installer + latest
 # Windows release
 
 Ships `lingqitu-<version>-setup.exe` and its update feed to
-[yeyunzhou19-cloud/LQT](https://github.com/yeyunzhou19-cloud/LQT/releases).
+`https://downloads.vgyryo.com/desktop/`, which serves the `desktop/` prefix of the
+Shenzhen OSS bucket `yryo-desktop-releases-1022983831283838`. The source
+repository is private, so its GitHub releases are not reachable by users.
 
 **Scope: Windows only.** The macOS build is a separate flow (dmg + notarytool +
 staple) that must run on a Mac. This skill never touches mac artifacts — but see
@@ -23,8 +25,8 @@ staple) that must run on a Mac. This skill never touches mac artifacts — but s
 
 ## 1. Version
 
-Bump `version` in `package.json`. It must match the tag on the GitHub release you
-upload to, and it becomes the version electron-updater compares against.
+Bump `version` in `package.json` and tag that commit `v<version>`. It becomes
+the version electron-updater compares against.
 
 ## 2. Build
 
@@ -59,7 +61,8 @@ Get-Content release\win-unpacked\resources\app-update.yml  # feed config
 - Missing `server/index.js` → `utilityProcess.fork` fails → the 🐭 "Couldn't start
   the bot server" page.
 - Missing `ui/index.html` → server has nothing to serve → black window.
-- `app-update.yml` must point at `yeyunzhou19-cloud/LQT` and, while the
+- `app-update.yml` must say `provider: generic` and
+  `url: https://downloads.vgyryo.com/desktop/` and, while the
   build is unsigned, **must not contain `publisherName`** — electron-updater would
   reject every update as untrusted.
 
@@ -75,27 +78,38 @@ Then smoke-test the installer itself. Run it, and confirm:
 
 ## 4. Publish
 
-Upload to the **same tag** as the macOS release for that version, so one release
-carries both platforms.
+Upload with `ossutil` (v2) under a RAM user that may only write `desktop/*`.
+Its AccessKey is entered on this machine with `ossutil config`; never paste it
+into a chat or a command line. Upload `latest.yml` **last**, so no installed app
+sees a feed whose installer is not there yet, and mark the feed and the stable
+copy uncacheable so the CDN or browser never serves a stale one:
 
 ```powershell
+$b = "oss://yryo-desktop-releases-1022983831283838/desktop"
 Copy-Item release/lingqitu-<version>-setup.exe release/lingqitu-setup.exe
-gh release upload v<version> --repo yeyunzhou19-cloud/LQT `
-  release/lingqitu-<version>-setup.exe `
-  release/lingqitu-setup.exe `
-  release/lingqitu-<version>-setup.exe.blockmap `
-  release/latest.yml
+ossutil cp release/lingqitu-<version>-setup.exe "$b/"
+ossutil cp release/lingqitu-<version>-setup.exe.blockmap "$b/"
+ossutil cp release/lingqitu-setup.exe "$b/" -f --cache-control no-cache
+ossutil cp release/latest.yml "$b/" -f --cache-control no-cache
 ```
 
-Prefer the repository's **Release** workflow, which builds all platforms from
-one pinned commit. Never replace the bytes of an already-published asset.
+Then confirm, from a machine that is not logged in to anything:
+
+```powershell
+curl.exe -sI https://downloads.vgyryo.com/desktop/latest.yml          # 200
+curl.exe -s  https://downloads.vgyryo.com/desktop/latest.yml          # version: <version>
+curl.exe -sI https://downloads.vgyryo.com/desktop/lingqitu-<version>-setup.exe  # 200
+```
+
+Never replace the bytes of an already-published versioned file; only
+`latest.yml` and `lingqitu-setup.exe` are overwritten.
 
 Both names are required, for different consumers:
 
 - **`lingqitu-<version>-setup.exe`** is what `latest.yml` references by name and
   sha512. The auto-updater downloads exactly this.
 - **`lingqitu-setup.exe`** is a byte-identical copy that gives the README's
-  `/releases/latest/download/lingqitu-setup.exe` button a stable URL. This
+  download button a stable URL. This
   mirrors `lingqitu.dmg` sitting beside `lingqitu-<version>.dmg`.
 
 ### latest.yml is not optional
@@ -109,7 +123,7 @@ update, which looks like "updates silently do nothing".
 
 ## Every release ships both
 
-A version that exists on macOS but not on this release is a Windows user stuck on
+A version that exists on macOS but not on Windows is a Windows user stuck on
 old code with no signal that anything is wrong — the updater reports "up to date"
 because `latest.yml` still describes the older build.
 
@@ -117,8 +131,8 @@ So: **whenever a new version goes out, this flow runs too.** If Windows can't sh
 for some reason, don't publish the mac-only release under a new version tag either
 — or accept that Windows is knowingly frozen and say so in the release notes.
 
-Because the two builds must run on two machines, the tag is the join point: cut the
-release, attach mac artifacts from the Mac, attach Windows artifacts from here.
+Because the two builds must run on two machines, the tagged commit is the join
+point: both build from it and upload into the same `desktop/` prefix.
 
 ## Known: the build is unsigned
 

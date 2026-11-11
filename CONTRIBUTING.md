@@ -64,8 +64,8 @@ and produces one release artifact containing:
 - `SHA256SUMS-ubuntu-x64.txt` covering both versioned and stable names.
 
 Before publishing, confirm that `package.json` has the release version and dispatch the workflow against the same
-commit used for the other platforms. Attach all five Ubuntu files to the matching release in the separate
-[lingqitu releases](https://github.com/yeyunzhou19-cloud/LQT/releases). Then verify the checksum
+commit used for the other platforms. Upload all five Ubuntu files to
+`https://downloads.vgyryo.com/desktop/` beside the other platforms' files. Then verify the checksum
 file and install the `.deb` plus launch the AppImage in a clean Ubuntu 24.04 x86_64 GNOME environment. Never combine
 packages built from different commits under one version.
 

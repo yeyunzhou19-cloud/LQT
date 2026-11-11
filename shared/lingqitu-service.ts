@@ -10,6 +10,10 @@ export const LINGQITU_PRODUCT_NAME = "灵启途";
 export const LINGQITU_SITE_ORIGIN = "https://vgyryo.com";
 export const LINGQITU_US_ORIGIN = "https://us.vgyryo.com";
 export const LINGQITU_REPOSITORY = "https://github.com/yeyunzhou19-cloud/LQT";
+/** Public installers and pinned downloads. The source repository is private, so nothing a user's machine fetches may point at its releases. */
+export const LINGQITU_DOWNLOADS_ORIGIN = "https://downloads.vgyryo.com";
+/** Desktop installers and electron-updater's feed (latest.yml, latest-mac.yml, latest-linux.yml). */
+export const LINGQITU_DESKTOP_DOWNLOADS = `${LINGQITU_DOWNLOADS_ORIGIN}/desktop/`;
 /** https://vgyryo.com/app/ answers. Alipay must not be given the custom scheme. */
 export const LINGQITU_ALIPAY_RETURN_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_PAY_SUCCESS_LINK = "lingqitu://pay/success";

@@ -34,7 +34,7 @@ function payFetch(input, init) {
 }
 
 test("the homepage publishes one Windows x64 installer", () => {
-  assert.match(home, /href="\/packages\/lingqitu-0\.1\.151-setup\.exe"/);
+  assert.match(home, /href="https:\/\/downloads\.vgyryo\.com\/desktop\/lingqitu-0\.1\.151-setup\.exe"/);
   assert.match(home, /安装包 lingqitu-0\.1\.151-setup\.exe/);
   assert.match(home, /268536186 字节。SHA256 36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436/);
   assert.equal(home.includes("portable"), false);

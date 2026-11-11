@@ -2,7 +2,9 @@
 import { existsSync } from "node:fs";
 import { join, sep } from "node:path";
 
-export const LATEST_RELEASE_URL = "https://api.github.com/repos/yeyunzhou19-cloud/LQT/releases/latest";
+import { LINGQITU_DESKTOP_DOWNLOADS } from "../shared/lingqitu-service.ts";
+
+export const LATEST_RELEASE_URL = `${LINGQITU_DESKTOP_DOWNLOADS}latest.yml`;
 const CACHE_MS = 60 * 60_000;
 
 /** "managed" is a hosted or Cloud server that is updated for its owner. */
@@ -59,6 +61,11 @@ export function isNewerVersion(latest: string, current: string): boolean {
   return false;
 }
 
+/** The top-level `version:` of an electron-builder feed file. */
+export function feedVersion(yml: string): string | undefined {
+  return /^version:\s*['"]?([^'"\s]+)['"]?\s*$/m.exec(yml)?.[1]?.replace(/^v/, "");
+}
+
 export interface UpdateCheck {
   current: string;
   install: InstallKind;
@@ -69,7 +76,7 @@ export interface UpdateCheck {
   restart?: boolean;
 }
 
-/** One cached GitHub lookup an hour, shared by every caller. */
+/** One cached feed lookup an hour, shared by every caller. */
 export function createUpdateChecker(options: {
   current: string;
   install: InstallKind;
@@ -93,19 +100,13 @@ export function createUpdateChecker(options: {
     inflight ??= (async () => {
       try {
         const response = await fetchRelease(LATEST_RELEASE_URL, {
-          headers: { accept: "application/vnd.github+json", "user-agent": "lingqitu-update-check" },
+          headers: { "user-agent": "lingqitu-update-check" },
           signal: AbortSignal.timeout(8_000),
         });
-        if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-        const release = await response.json() as { tag_name?: unknown; html_url?: unknown };
-        if (typeof release.tag_name !== "string") throw new Error("GitHub sent no release tag");
-        const latest = release.tag_name.replace(/^v/, "");
-        const result: UpdateCheck = {
-          ...base(),
-          latest,
-          available: isNewerVersion(latest, options.current),
-          ...(typeof release.html_url === "string" ? { releaseUrl: release.html_url } : {}),
-        };
+        if (!response.ok) throw new Error(`The release feed answered ${response.status}`);
+        const latest = feedVersion(await response.text());
+        if (!latest) throw new Error("The release feed names no version");
+        const result: UpdateCheck = { ...base(), latest, available: isNewerVersion(latest, options.current) };
         cached = { at: now(), result };
         return result;
       } finally {

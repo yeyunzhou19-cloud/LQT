@@ -6,17 +6,14 @@ protocols:
   - name: 灵启途 package install
     schemes: [lingqitu]
 
-# In-app auto-update reads latest-mac.yml + the .zip (macOS) or latest.yml +
-# the NSIS .exe (Windows) from the PUBLIC releases in this source repo.
-# Public → no token on users' machines. Baked into
-# app-update.yml; both metadata files are emitted here even with
-# --publish never, and must be uploaded to the GitHub release alongside the
-# artifacts — a release missing latest.yml leaves every Windows install
-# stranded on its installed version.
+# In-app auto-update reads latest-mac.yml + the .zip (macOS), latest.yml +
+# the NSIS .exe (Windows) or latest-linux.yml from this public URL with no
+# token. Baked into app-update.yml; the metadata files are emitted even with
+# --publish never and must be uploaded beside the artifacts — a missing
+# latest.yml leaves every Windows install stranded on its installed version.
 publish:
-  - provider: github
-    owner: yeyunzhou19-cloud
-    repo: LQT
+  - provider: generic
+    url: https://downloads.vgyryo.com/desktop/
 
 directories:
   buildResources: build

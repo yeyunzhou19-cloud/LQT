@@ -1,12 +1,27 @@
+import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { createUpdateChecker, installKind, isNewerVersion, LATEST_RELEASE_URL } from "./update-check.ts";
+import { LINGQITU_DESKTOP_DOWNLOADS } from "../shared/lingqitu-service.ts";
+import { createUpdateChecker, feedVersion, installKind, isNewerVersion, LATEST_RELEASE_URL } from "./update-check.ts";
 
-const release = (tag: string) =>
-  ({ ok: true, status: 200, json: async () => ({ tag_name: tag, html_url: `https://github.com/yeyunzhou19-cloud/LQT/releases/tag/${tag}` }) }) as Response;
+const release = (version: string) =>
+  ({ ok: true, status: 200, text: async () => `version: ${version}\nfiles:\n  - url: lingqitu-${version}-setup.exe\n` }) as Response;
 
 describe("server update check", () => {
+  it("reads the feed the desktop app is built to update from", () => {
+    expect(LATEST_RELEASE_URL).toBe(`${LINGQITU_DESKTOP_DOWNLOADS}latest.yml`);
+    const builder = readFileSync(join(import.meta.dirname, "..", "electron-builder.yml"), "utf8");
+    expect(builder).toMatch(new RegExp(`^\\s+url: ${LINGQITU_DESKTOP_DOWNLOADS.replaceAll(".", "\\.")}$`, "m"));
+  });
+
+  it("takes the version from an electron-builder feed and nothing else", () => {
+    expect(feedVersion("version: 0.1.93\npath: x.exe\n")).toBe("0.1.93");
+    expect(feedVersion("version: '0.1.93'\n")).toBe("0.1.93");
+    expect(feedVersion("files:\n  - version: 9.9.9\n")).toBeUndefined();
+    expect(feedVersion("<html>not found</html>")).toBeUndefined();
+  });
+
   it("tells how this server was installed", () => {
     const none = () => false;
     const root = ["", "srv", "lingqitu", "server"].join(sep);
@@ -39,23 +54,22 @@ describe("server update check", () => {
   });
 
   it("reports a newer release with the update command for this install", async () => {
-    const fetch = vi.fn(async () => release("v0.1.93"));
+    const fetch = vi.fn(async () => release("0.1.93"));
     const check = createUpdateChecker({ current: "0.1.92", install: "docker", fetch });
     expect(await check()).toEqual({
       current: "0.1.92",
       install: "docker",
       latest: "0.1.93",
       available: true,
-      releaseUrl: "https://github.com/yeyunzhou19-cloud/LQT/releases/tag/v0.1.93",
       command: "docker compose pull lingqitu && docker compose up -d",
       restart: false,
     });
     expect(fetch).toHaveBeenCalledWith(LATEST_RELEASE_URL, expect.anything());
   });
 
-  it("says up to date, and asks GitHub at most once an hour", async () => {
+  it("says up to date, and asks the feed at most once an hour", async () => {
     let now = 0;
-    const fetch = vi.fn(async () => release("v0.1.92"));
+    const fetch = vi.fn(async () => release("0.1.92"));
     const check = createUpdateChecker({ current: "0.1.92", install: "npm", fetch, now: () => now });
     expect(await check()).toMatchObject({ available: false, latest: "0.1.92", command: "npm install -g lingqitu@latest", restart: true });
     now = 59 * 60_000;
@@ -74,11 +88,11 @@ describe("server update check", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("fails clearly when GitHub cannot be reached, and tries again next time", async () => {
-    const fetch = vi.fn(async () => ({ ok: false, status: 403, json: async () => ({}) }) as Response);
+  it("fails clearly when the feed cannot be reached, and tries again next time", async () => {
+    const fetch = vi.fn(async () => ({ ok: false, status: 403, text: async () => "" }) as Response);
     const check = createUpdateChecker({ current: "0.1.92", install: "git", fetch });
-    await expect(check()).rejects.toThrow("GitHub answered 403");
-    fetch.mockImplementation(async () => release("v0.1.93"));
+    await expect(check()).rejects.toThrow("The release feed answered 403");
+    fetch.mockImplementation(async () => release("0.1.93"));
     expect(await check()).toMatchObject({ available: true, command: "git pull && pnpm install", restart: true });
   });
 });
