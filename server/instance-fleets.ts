@@ -1,6 +1,25 @@
 // The engine instances a fresh install starts with, and the ones an existing product fleet gains.
 // instanceConfigs (config.ts) copies every entry before it changes one.
+import { LINGQITU_HOSTED_INSTANCE_ID, LINGQITU_PRODUCT_NAME } from "../shared/lingqitu-service.ts";
 import type { InstanceConfigMap } from "./contracts.ts";
+
+const LINGQITU_HOSTED_FLEET: InstanceConfigMap = {
+  [LINGQITU_HOSTED_INSTANCE_ID]: { driver: "lingqitu", displayName: LINGQITU_PRODUCT_NAME, access: "api" },
+};
+
+/** Every fleet has the product's one runtime, saved or fresh, and an entry under its id runs nothing else. */
+export function withLingqituHosted(map: InstanceConfigMap): InstanceConfigMap {
+  for (const [id, entry] of Object.entries(LINGQITU_HOSTED_FLEET)) {
+    if (map[id]?.driver !== entry.driver) map[id] = { ...entry };
+  }
+  return map;
+}
+
+/** The runtime is rebuilt on every load, so config.json holds it only when the person saved settings for it. */
+export function withoutUnsavedLingqituHosted(map: InstanceConfigMap, saved: InstanceConfigMap | undefined): InstanceConfigMap {
+  for (const id of Object.keys(LINGQITU_HOSTED_FLEET)) if (!saved?.[id] || saved[id].driver !== LINGQITU_HOSTED_FLEET[id].driver) delete map[id];
+  return map;
+}
 
 export const OPENAI_API_INSTANCE = "openai";
 export const OPENROUTER_API_INSTANCE = "openrouter";

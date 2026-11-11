@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botThreadLimitText, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
+import type { InstanceConfigMap } from "./contracts.ts";
 import type { JsonValue } from "./schema.ts";
 import { imageSlots } from "./image-generation.ts";
 
@@ -1180,9 +1181,17 @@ describe("default fleet", () => {
     expect(map.openaiCompat?.driver).toBe("openai-compat");
   });
 
-  it("does not expand a one-off shadow fleet", () => {
+  it("does not expand a one-off shadow fleet beyond the 灵启途 runtime", () => {
     const map = instanceConfigs({ instances: { ghost: { driver: "not-a-real-driver" } } });
-    expect(Object.keys(map)).toEqual(["ghost"]);
+    expect(Object.keys(map)).toEqual(["ghost", "lingqitu-us"]);
+  });
+
+  it("gives every fleet the 灵启途 runtime without saving it", () => {
+    const fleets: Array<InstanceConfigMap | undefined> = [undefined, { claude: { driver: "claudeAgent" } }, { "lingqitu-us": { driver: "groq" } }];
+    for (const instances of fleets) {
+      expect(instanceConfigs({ instances })["lingqitu-us"]).toMatchObject({ driver: "lingqitu" });
+    }
+    expect(persistableInstanceConfigs({ instances: { claude: { driver: "claudeAgent" } } })).not.toHaveProperty("lingqitu-us");
   });
 });
 
