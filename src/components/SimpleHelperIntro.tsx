@@ -7,6 +7,8 @@ import { detectSetupWithin, localSetupImport, setupImportApi } from "@/lib/setup
 import { api, useStore, type Bot, type InstanceInfo, type Message } from "@/state/store";
 import { useTeamPeople, type TeamPeople } from "@/state/team-people";
 import { freeFallback } from "../../shared/ai-ranking";
+import { readLingqituSession } from "@/lib/lingqitu-chat";
+import { LINGQITU_HOSTED_INSTANCE_ID } from "../../shared/lingqitu-service";
 import { greetingName } from "../../shared/greeting-name";
 import { followupText, type HelperFollowupFacts } from "../../shared/helper-followup";
 import { BotAvatar } from "./Avatar";
@@ -42,10 +44,11 @@ export function followupLine(facts: HelperFollowupFacts): string {
 
 /** Who a User reads connects the AI, once the team's people are known; nothing for someone who can connect one themselves. */
 export function whoConnectsAi(team: Pick<TeamPeople, "people" | "admin"> | null): string | undefined {
-  return team && !team.admin ? team.people.find((person) => person.role === "owner")?.name ?? "" : undefined;
+  return team && !team.admin ? (team.people ?? []).find((person) => person.role === "owner")?.name ?? "" : undefined;
 }
 
 function thinksWith(bot: Bot | undefined, instances: readonly InstanceInfo[]): HelperFollowupFacts["ai"] {
+  if (readLingqituSession() || bot?.modelSelection.instanceId === LINGQITU_HOSTED_INSTANCE_ID) return "own";
   const works = (instance: InstanceInfo) => engineReady(instance) && !freeFallback(instance);
   if (instances.some((instance) => instance.instanceId === bot?.modelSelection.instanceId && works(instance)) || instances.some(works)) return "own";
   return instances.some((instance) => engineReady(instance) && freeFallback(instance)) ? "backup" : "none";

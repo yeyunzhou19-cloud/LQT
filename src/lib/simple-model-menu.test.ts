@@ -299,3 +299,11 @@ describe("custom Claude endpoint", () => {
     expect(rows(menu([endpoint]), 0)).toEqual(["deepseek-chat", "deepseek-reasoner"]);
   });
 });
+
+describe("a catalog with no options list", () => {
+  it("names the model id and does not throw", () => {
+    const broken = { ...claude(), models: { default: "" } } as InstanceInfo;
+    expect(modelName(broken, "sonnet-5")).toBe("sonnet-5");
+    expect(modelName(undefined, "sonnet-5")).toBe("sonnet-5");
+  });
+});

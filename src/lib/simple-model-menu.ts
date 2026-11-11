@@ -1,7 +1,7 @@
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { needsCli, needsSignIn } from "@/components/EngineSetup";
 import { t } from "./i18n";
-import { modelOptionLabel } from "./model-label";
+import { catalogOptions, modelOptionLabel } from "./model-label";
 import { filterCustomModels, partitionCustomModels, suggestedModels } from "./custom-models";
 import { engineDisplayName, isCustomOnly, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail } from "./engine-rail";
 import { localModelDetail } from "./local-model";
@@ -95,7 +95,7 @@ export function providerName(instance: InstanceInfo): string {
 }
 
 export function variantSuffix(instance: InstanceInfo | undefined, model: string, variant?: string): string {
-  const option = instance?.models.options.find((candidate) => candidate.id === model);
+  const option = catalogOptions(instance).find((candidate) => candidate.id === model);
   if (!instance || !option || variant === undefined) return "";
   const listed = modelChoices(instance, [option]).some((choice) => choiceIsSelected(choice, { instanceId: instance.instanceId, model, variant }));
   const label = listed ? option.variants?.find((candidate) => candidate.id === variant)?.label : undefined;
@@ -103,7 +103,7 @@ export function variantSuffix(instance: InstanceInfo | undefined, model: string,
 }
 
 export function modelName(instance: InstanceInfo | undefined, model: string, variant?: string): string {
-  const option = instance?.models.options.find((candidate) => candidate.id === model);
+  const option = catalogOptions(instance).find((candidate) => candidate.id === model);
   if (!instance || !option) return model;
   return displayModelLabel(modelOptionLabel(option), providerName(instance), option.custom) + variantSuffix(instance, model, variant);
 }
@@ -117,8 +117,9 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
 
 function listedModels(instance: InstanceInfo) {
   const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
-  const own = isCustomOnly(instance) || signedOut ? [] : modelChoices(instance, instance.models.options.filter((option) => !option.custom));
-  const local = partitionCustomModels(instance.models.options.filter((option) => option.custom));
+  const options = catalogOptions(instance);
+  const own = isCustomOnly(instance) || signedOut ? [] : modelChoices(instance, options.filter((option) => !option.custom));
+  const local = partitionCustomModels(options.filter((option) => option.custom));
   return { signedOut, own, all: [...own, ...local.pinned, ...local.rest] };
 }
 
@@ -141,7 +142,7 @@ function heading(instance: InstanceInfo, listed: readonly InstanceInfo[]): Pick<
 function currentRow(input: SimpleMenuInput): MenuCurrent {
   const { instances, selection, bot, loading } = input;
   const active = instances.find((instance) => instance.instanceId === selection.instanceId);
-  const option = active?.models.options.find((candidate) => candidate.id === selection.model);
+  const option = catalogOptions(active).find((candidate) => candidate.id === selection.model);
   const name = option ? modelOptionLabel(option) : selection.model;
   const detail = localModelDetail(option?.local);
   const row = { instance: active, label: modelName(active, selection.model, selection.variant), title: `${active ? `${engineDisplayName(active)} · ${name}${variantSuffix(active, selection.model, selection.variant)}` : name}${detail ? ` · ${detail}` : ""}`, warning: false, pending: false };

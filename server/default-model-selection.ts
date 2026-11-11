@@ -1,4 +1,5 @@
 import { freeFallback, rankAis } from "../shared/ai-ranking.ts";
+import { LINGQITU_HOSTED_INSTANCE_ID } from "../shared/lingqitu-service.ts";
 import type { EffortLevel, EngineAccess, InstanceConfigMap, ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
 
 export interface SelectableInstance {
@@ -48,7 +49,22 @@ export function readyToRun(instance: SelectableInstance, context: DefaultSelecti
 
 const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
   ? instance.models.default
-  : instance.models.options.find((model) => model.id.trim())?.id ?? "";
+  : (instance.models.options ?? []).find((model) => model.id.trim())?.id ?? "";
+
+/** 灵启途's own US-hosted model, used when no local engine can run. */
+export function hostedLingqituSelection(): ModelSelection {
+  return { instanceId: LINGQITU_HOSTED_INSTANCE_ID, model: LINGQITU_HOSTED_INSTANCE_ID };
+}
+
+/** A default bot still waiting for an engine takes 灵启途's US model. A chosen engine, or a bot that already has one, stays. */
+export function selectionForEmptyDefaultBot(
+  bot: { defaultBot?: unknown; modelSelection: ModelSelection },
+  boot: ModelSelection,
+): ModelSelection | null {
+  if (boot.instanceId || boot.model || !bot.defaultBot) return null;
+  if (bot.modelSelection.instanceId || bot.modelSelection.model) return null;
+  return hostedLingqituSelection();
+}
 
 /** A saved choice is intentional: an unavailable provider sends new bots to setup, never silently to another provider. On
  * an enrolled desktop a working personal engine beats a Company one, so billing stays the person's choice. */
@@ -67,7 +83,7 @@ export function selectDefaultModelSelection(
       // A disallowed saved engine is unusable like an unavailable one: setup, never another provider.
       context.refusal?.(instance) !== undefined ||
       (preferred.variant !== undefined && !instance.capabilities?.modelVariants) ||
-      !(instance.models.default === preferred.model || instance.models.options.some((model) => model.id === preferred.model))
+      !(instance.models.default === preferred.model || (instance.models.options ?? []).some((model) => model.id === preferred.model))
     ) {
       return { instanceId: "", model: "" };
     }

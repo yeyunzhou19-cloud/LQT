@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { emailGateDone } from "@/lib/analytics";
+import { readLingqituSession } from "@/lib/lingqitu-chat";
 import { clearWelcomeDraft } from "@/lib/welcome-draft";
 import { hostedMember, LOCAL_VIEWER, welcomeDue, welcomeViewer, type WelcomeViewer } from "@/lib/onboarding";
 import { api, useStore } from "@/state/store";
@@ -56,6 +57,7 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
       />
     );
   }
+  if (readLingqituSession() && !state.welcomeOpen) return null;
   const due =
     !dismissed &&
     welcomeDue(state.config, {

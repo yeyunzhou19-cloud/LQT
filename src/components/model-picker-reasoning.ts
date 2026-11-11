@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import type { AppState, Bot, InstanceInfo, ModelSelection } from "@/state/store";
 import type { ModelVariantOption } from "../../shared/runtime-events";
 import { t } from "@/lib/i18n";
+import { catalogOptions } from "@/lib/model-label";
 
 export const variantLabel = (option: ModelVariantOption, driverKind?: string): string =>
   option.id === "default" && driverKind === "opencodeGo" ? t("model.variant.openCodeDefault") : option.label;
@@ -12,7 +13,7 @@ export function variantChoices(state: Pick<AppState, "instances" | "modelVariant
   if (!instance?.capabilities?.modelVariants) return null;
   const session = threadId === undefined ? undefined : state.modelVariantSessions[threadId];
   const reported = session?.instanceId === selection.instanceId && session.model === selection.model ? session.variants : undefined;
-  const options = reported?.options ?? instance.models.options.find((option) => option.id === selection.model)?.variants ?? [];
+  const options = reported?.options ?? catalogOptions(instance).find((option) => option.id === selection.model)?.variants ?? [];
   if (!options.length && selection.variant === undefined) return null;
   return { instance, reported, options };
 }

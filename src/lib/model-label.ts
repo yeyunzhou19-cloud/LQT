@@ -7,11 +7,16 @@ export function modelOptionLabel(option: Pick<ModelOption, "id" | "label">): str
   return option.id === "agent-default" && option.label === "Agent default" ? t("model.agentDefault") : option.label;
 }
 
+export function catalogOptions(instance: { models?: { options?: readonly ModelOption[] | null } } | null | undefined): readonly ModelOption[] {
+  const options = instance?.models?.options;
+  return Array.isArray(options) ? options : [];
+}
+
 export function modelLabel(instance: InstanceInfo | undefined, model: string): string {
-  const option = instance?.models.options.find((option) => option.id === model);
+  const option = catalogOptions(instance).find((option) => option.id === model);
   return option ? modelOptionLabel(option) : model;
 }
 
 export function modelProvider(instance: InstanceInfo | undefined, model: string): string | undefined {
-  return instance?.models.options.find((option) => option.id === model)?.provider;
+  return catalogOptions(instance).find((option) => option.id === model)?.provider;
 }

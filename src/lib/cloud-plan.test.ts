@@ -263,6 +263,8 @@ describe("what is for sale, as the Admin says", () => {
     expect(offerTrialDays({ ...OFFER, plans: [PLANS[0]!, { ...PLANS[1]!, trialDays: undefined }] })).toBe(7);
     expect(offerTrialDays(noTrial(OFFER))).toBeNull();
     expect(offerTrialDays(null)).toBeNull();
+    expect(offerTrialDays({} as CloudOffer)).toBeNull();
+    expect(sameTerms({ recommended: "pro" } as CloudOffer, OFFER, "pro")).toBe(false);
     expect(offerPlan(OFFER).tier).toBe("pro"); expect(offerPlan(OFFER, "max").tier).toBe("max"); expect(offerPlan(OFFER, "team").tier).toBe("pro");
     expect(moneyBackLine(OFFER)).toBe("14-day money-back on every plan.");
     expect(moneyBackLine({ ...OFFER, refundDays: undefined })).toBeNull();
