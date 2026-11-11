@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handlePay } from "./server.mjs";
-import { readPass } from "../pass.mjs";
+import { credit, handlePay } from "./server.mjs";
+import { readPass, signUsage } from "../pass.mjs";
+
+process.env.LINGQITU_PASS_SECRET = "test-pass-secret";
+const usageReport = (uid, tid, ok, tokens) => ({ report: signUsage("test-pass-secret", { uid, tid, ok, usage: { prompt_tokens: tokens, completion_tokens: 0 } }) });
 
 test("catalog stays the one-time packages and checkout stays closed", () => {
   const catalog = handlePay("GET", "/api/packages", {}, "");
@@ -58,7 +61,8 @@ test("an Alipay notify that does not verify is failure and does not add turns", 
 test("email register then login, and a China phone code, mint a session", () => {
   const created = handlePay("POST", "/api/auth/register", { email: "a@b.c", password: "long-enough" }, "");
   assert.equal(created.body.ok, true);
-  assert.equal(created.body.user.turns, 3);
+  assert.equal(created.body.user.turns, 0);
+  assert.equal(created.body.user.total, 0);
   const again = handlePay("POST", "/api/auth/login", { email: "a@b.c", password: "long-enough" }, "");
   assert.equal(again.body.ok, true);
   const phone = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
@@ -66,34 +70,56 @@ test("email register then login, and a China phone code, mint a session", () => 
   assert.equal(handlePay("POST", "/api/auth/code", { phone: "12", code: "1" }, "").status, 400);
 });
 
-test("a signed-in user gets three turns, then the quota gate closes", () => {
+test("a new account gets no quota and cannot open a task", () => {
   const created = handlePay("POST", "/api/auth/register", { email: "quota@b.c", password: "long-enough" }, "");
   const authorization = `Bearer ${created.body.token}`;
-  for (let i = 0; i < 3; i += 1) {
-    const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
-    assert.equal(opened.body.ok, true);
-    const settled = handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/settle`, { text: "ok" }, authorization);
-    assert.equal(settled.body.task.status, "done");
-  }
-  const refused = handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization);
+  const refused = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
   assert.equal(refused.body.ok, false);
-  assert.equal(refused.body.total, 0);
+  assert.equal(refused.body.pass, undefined);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
   const order = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization);
   assert.equal(order.body.order.status, "pending");
-  assert.equal(order.body.order.accountId, created.body.user.id);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.total, 0);
   assert.equal(handlePay("POST", "/api/chat", { messages: [] }, authorization).status, 404);
 });
 
-test("an opened task can carry a pass that does not include the phone", () => {
-  process.env.LINGQITU_PASS_SECRET = "test-pass-secret";
+test("opening a task freezes quota, and only a signed US report charges or refunds it", () => {
   const created = handlePay("POST", "/api/auth/code", { phone: "13800138000", code: "123456" }, "");
   const authorization = `Bearer ${created.body.token}`;
-  const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
-  assert.equal(opened.body.task.title, "hi");
-  const pass = readPass("test-pass-secret", opened.body.pass);
-  assert.equal(pass.uid, created.body.user.id);
-  assert.equal(pass.tid, opened.body.task.id);
-  assert.equal(opened.body.pass.includes("13800138000"), false);
+  const uid = created.body.user.id;
+  assert.equal(credit(uid, 2), true);
+  const open = () => handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
+  const turns = () => handlePay("GET", "/api/board", {}, authorization).body.turns;
+
+  const answered = open();
+  assert.equal(answered.body.task.title, "hi");
+  assert.equal(answered.body.turns, 1);
+  const pass = readPass("test-pass-secret", answered.body.pass);
+  assert.equal(pass.uid, uid);
+  assert.equal(pass.tid, answered.body.task.id);
+  assert.equal(answered.body.pass.includes("13800138000"), false);
+  assert.equal(handlePay("POST", `/api/cloud/tasks/${pass.tid}/settle`, { text: "好" }, authorization).body.task.status, "done");
+  assert.equal(turns(), 1);
+  assert.equal(handlePay("POST", "/api/cloud/usage", { report: "forged.sig" }, "").status, 401);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport("someone-else", pass.tid, true, 10), "").status, 404);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, pass.tid, true, 10), "").status, 200);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, pass.tid, false, 0), "").status, 409);
+  assert.equal(turns(), 1);
+
+  const failed = open();
+  assert.equal(failed.body.turns, 0);
+  assert.equal(open().body.ok, false);
+  handlePay("POST", "/api/cloud/usage", usageReport(uid, failed.body.task.id, false, 0), "");
+  assert.equal(turns(), 1);
+});
+
+test("a hold that the US never reports is released after the pass and its grace run out", () => {
+  const created = handlePay("POST", "/api/auth/register", { email: "stale@b.c", password: "long-enough" }, "");
+  const authorization = `Bearer ${created.body.token}`;
+  credit(created.body.user.id, 1);
+  const opened = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization, 0);
+  assert.equal(opened.body.turns, 0);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, 5 * 60 * 1000).body.turns, 0);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, 16 * 60 * 1000).body.turns, 1);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(created.body.user.id, opened.body.task.id, true, 10), "").status, 409);
 });

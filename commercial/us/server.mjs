@@ -1,10 +1,10 @@
 /** US runtime. The OpenAI key and the model name live only in this process.
- * The current page may still send its session token. A pass, when present, must match the task.
+ * Every run needs a Shenzhen pass, and one pass buys one run. The Shenzhen session token is never accepted here.
  * A caller-supplied model is refused. lk666 is called only for a job the model cannot do itself.
- * Nothing here is forwarded to Shenzhen. */
+ * Only the signed usage report goes back to Shenzhen. */
 
 import { createServer } from "node:http";
-import { passSecret, readPass } from "../pass.mjs";
+import { passSecret, readPass, signUsage } from "../pass.mjs";
 
 const ROLES = new Set(["system", "user", "assistant"]);
 const LK666_TOOL = {
@@ -56,16 +56,43 @@ async function callLk666(job, env, fetchImpl) {
   return typeof row?.result === "string" ? row.result : "unavailable";
 }
 
-export async function handleUs(method, path, body, complete) {
-  if (method !== "POST" || (path !== "/api/chat" && path !== "/api/cloud/run")) return { status: 404, body: { error: { message: "网络错误，稍后重试" } } };
+const spent = new Map();
+
+function spend(pass, now) {
+  for (const [tid, exp] of spent) if (exp <= now) spent.delete(tid);
+  if (spent.has(pass.tid)) return false;
+  spent.set(pass.tid, pass.exp);
+  return true;
+}
+
+export async function handleUs(method, path, body, { complete, report, now = Date.now() }) {
+  if (method !== "POST" || (path !== "/api/chat" && path !== "/api/cloud/run")) return refusal(404);
   if (body.model !== undefined) return refusal(400);
-  const pass = typeof body.pass === "string" ? readPass(passSecret(), body.pass) : null;
-  if (typeof body.pass === "string" && (!pass || pass.tid !== body.taskId)) return refusal(401);
-  if (!pass && (typeof body.token !== "string" || typeof body.taskId !== "string")) return refusal(401);
+  const pass = readPass(passSecret(), body.pass, now);
+  if (!pass || pass.tid !== body.taskId) return refusal(401);
   const messages = messagesOf(body);
   if (!messages.length) return refusal(400);
-  if (path === "/api/cloud/run") return { status: 200, body: { ok: true, taskId: pass?.tid ?? body.taskId } };
-  return complete(messages);
+  if (!spend(pass, now)) return refusal(409);
+  if (path === "/api/cloud/run") return { status: 200, body: { ok: true, taskId: pass.tid } };
+  let result;
+  try { result = await complete(messages); } catch { result = refusal(502); }
+  await report({ uid: pass.uid, tid: pass.tid, ok: result.status === 200, usage: result.usage });
+  return { status: result.status, body: result.body };
+}
+
+export async function reportUsage(row, env = process.env, fetchImpl = fetch) {
+  const report = signUsage(passSecret(env), row);
+  if (!env.LINGQITU_PAY_ORIGIN || !report) return false;
+  try {
+    const response = await fetchImpl(new URL("/api/cloud/usage", env.LINGQITU_PAY_ORIGIN), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ report }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function completeWithOpenAI(messages, env = process.env, fetchImpl = fetch) {
@@ -78,14 +105,14 @@ export async function completeWithOpenAI(messages, env = process.env, fetchImpl 
       headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
       body: JSON.stringify(runtimeBody(thread, env)),
     });
-    if (!response.ok) return refusal(response.status || 502);
+    if (!response.ok) return { ...refusal(response.status || 502), usage };
     const row = await response.json();
     usage.prompt_tokens += Number(row.usage?.prompt_tokens) || 0;
     usage.completion_tokens += Number(row.usage?.completion_tokens) || 0;
     const message = row.choices?.[0]?.message ?? {};
     const calls = Array.isArray(message.tool_calls) ? message.tool_calls.filter((call) => call?.function?.name === "lk666") : [];
     if (!calls.length) {
-      return { status: 200, body: { choices: [{ message: { content: typeof message.content === "string" ? message.content : "" } }], usage } };
+      return { status: 200, body: { choices: [{ message: { content: typeof message.content === "string" ? message.content : "" } }], usage }, usage };
     }
     thread.push({ role: "assistant", content: typeof message.content === "string" ? message.content : "", tool_calls: calls });
     for (const call of calls) {
@@ -95,7 +122,7 @@ export async function completeWithOpenAI(messages, env = process.env, fetchImpl 
       thread.push({ role: "tool", tool_call_id: call.id, content: result });
     }
   }
-  return refusal(502);
+  return { ...refusal(502), usage };
 }
 
 export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788), env = process.env) {
@@ -105,13 +132,10 @@ export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788
     let body = {};
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    const result = await handleUs(request.method ?? "GET", url.pathname, body, (messages) => completeWithOpenAI(messages, env));
-    if (result.type === "stream") {
-      response.writeHead(result.status, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" });
-      for await (const chunk of result.body) response.write(chunk);
-      response.end();
-      return;
-    }
+    const result = await handleUs(request.method ?? "GET", url.pathname, body, {
+      complete: (messages) => completeWithOpenAI(messages, env),
+      report: (row) => reportUsage(row, env),
+    });
     response.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
     response.end(JSON.stringify(result.body));
   });

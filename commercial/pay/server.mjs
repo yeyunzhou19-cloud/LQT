@@ -3,7 +3,7 @@
  * LINGQITU_PAY_PORT is set. */
 
 import { createServer } from "node:http";
-import { signPass, passSecret } from "../pass.mjs";
+import { PASS_TTL_MS, passSecret, readUsage, signPass } from "../pass.mjs";
 
 const PACKAGES = [
   { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70 },
@@ -11,9 +11,11 @@ const PACKAGES = [
   { id: "p140", title: "灵启途套餐 140", amount: "140.00", currency: "CNY", quota: 140 },
   { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700 },
 ];
-const FREE_TURNS = 3;
+const TASK_HOLD = 1;
+const REPORT_GRACE_MS = 10 * 60 * 1000;
 
 const users = new Map();
+const usersById = new Map();
 const sessions = new Map();
 const tasks = new Map();
 const accounts = new Map();
@@ -28,14 +30,51 @@ function userFrom(authorization) {
   return sessions.get(raw) ?? null;
 }
 
-export function handlePay(method, path, body, authorization) {
+function newUser(email, phone) {
+  const user = { id: crypto.randomUUID(), email, phone, createdAt: new Date().toISOString(), turns: 0, total: 0 };
+  usersById.set(user.id, user);
+  return user;
+}
+
+export function credit(userId, amount) {
+  const user = usersById.get(userId);
+  if (!user || !Number.isInteger(amount) || amount <= 0) return false;
+  user.turns += amount;
+  user.total += amount;
+  return true;
+}
+
+function release(task, charge) {
+  const user = usersById.get(task.userId);
+  if (user) user.turns += task.hold - charge;
+  task.charged = charge;
+  task.hold = 0;
+}
+
+function releaseStale(userId, now) {
+  for (const task of tasks.values()) {
+    if (task.userId === userId && task.hold > 0 && now > task.holdUntil) release(task, 0);
+  }
+}
+
+function settleUsage(report) {
+  const task = tasks.get(report.tid);
+  if (!task || task.userId !== report.uid) return { status: 404, body: { ok: false } };
+  if (task.hold === 0) return { status: 409, body: { ok: false } };
+  const used = report.usage.prompt_tokens + report.usage.completion_tokens > 0;
+  task.usage = report.usage;
+  release(task, report.ok && used ? task.hold : 0);
+  return { status: 200, body: { ok: true } };
+}
+
+export function handlePay(method, path, body, authorization, now = Date.now()) {
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: false } };
   if (method === "POST" && path === "/api/auth/register") {
     const email = String(body.email ?? "").trim().toLowerCase();
     const password = String(body.password ?? "");
     if (!email.includes("@") || password.length < 8) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     if (users.has(email)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const user = { id: crypto.randomUUID(), email, phone: "", createdAt: new Date().toISOString(), turns: FREE_TURNS, total: 0 };
+    const user = newUser(email, "");
     users.set(email, { password, user });
     const session = token();
     sessions.set(session, user);
@@ -54,7 +93,7 @@ export function handlePay(method, path, body, authorization) {
     const phone = String(body.phone ?? "");
     const code = String(body.code ?? "");
     if (!/^1\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    const user = { id: crypto.randomUUID(), email: "", phone, createdAt: new Date().toISOString(), turns: FREE_TURNS, total: 0 };
+    const user = newUser("", phone);
     const session = token();
     sessions.set(session, user);
     return { status: 200, body: { ok: true, token: session, user } };
@@ -119,37 +158,51 @@ export function handlePay(method, path, body, authorization) {
   if (method === "GET" && path === "/api/board") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    const mine = [...tasks.values()].filter((task) => task.userId === user.id);
+    releaseStale(user.id, now);
+    const mine = [...tasks.values()].filter((task) => task.userId === user.id).map(({ id, title, body: text, status }) => ({ id, title, body: text, status }));
     return { status: 200, body: { ok: true, tasks: mine, turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/tasks") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    if (user.turns <= 0) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
+    releaseStale(user.id, now);
+    if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
+    const secret = passSecret();
+    if (!secret) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     const first = Array.isArray(body.messages) ? body.messages.find((row) => row && row.role === "user" && typeof row.content === "string") : null;
-    user.turns -= 1;
     const task = {
       id: crypto.randomUUID(),
       userId: user.id,
       title: String(first?.content ?? "").slice(0, 80),
       body: "",
       status: "running",
+      hold: TASK_HOLD,
+      holdUntil: now + PASS_TTL_MS + REPORT_GRACE_MS,
+      charged: 0,
+      usage: null,
     };
+    user.turns -= TASK_HOLD;
     tasks.set(task.id, task);
-    const pass = signPass(passSecret(), { uid: user.id, tid: task.id });
-    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, ...(pass ? { pass } : {}), turns: user.turns, total: user.total } };
+    const pass = signPass(secret, { uid: user.id, tid: task.id }, now);
+    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
+  }
+  if (method === "POST" && path === "/api/cloud/usage") {
+    const report = readUsage(passSecret(), body.report);
+    if (!report) return { status: 401, body: { ok: false } };
+    return settleUsage(report);
   }
   const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle))?$/);
   if (taskMatch) {
     const user = userFrom(authorization);
     const task = tasks.get(decodeURIComponent(taskMatch[1]));
     if (!user || !task || task.userId !== user.id) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const view = () => ({ id: task.id, title: task.title, body: task.body, status: task.status });
     if (method === "POST" && taskMatch[2] === "settle") {
       task.status = "done";
       task.body = typeof body.text === "string" ? body.text : typeof body.error === "string" ? body.error : task.body;
-      return { status: 200, body: { ok: true, task } };
+      return { status: 200, body: { ok: true, task: view() } };
     }
-    if (method === "GET") return { status: 200, body: { ok: true, task } };
+    if (method === "GET") return { status: 200, body: { ok: true, task: view() } };
   }
   return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
 }

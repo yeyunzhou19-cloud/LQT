@@ -67,7 +67,9 @@ test("the web app chats on the US host and buys with the signed-in order call", 
   assert.equal(app.includes("公测"), false);
   assert.match(app, /套餐 70、99、140、700 元，对话次数与金额相同。未购买时有 3 次对话，额度 total 是 0。/);
   assert.ok(app.indexOf("window.open(result.payUrl") > app.indexOf("if (!result.ok)"));
-  assert.match(app, /JSON\.stringify\(\{ messages, token, taskId \}\)/);
+  assert.match(app, /JSON\.stringify\(\{ messages, pass, taskId \}\)/);
+  assert.match(app, /postJson\(cloudRunUrl\(ends\.us\), \{ pass: opened\.pass, taskId, messages \}\)/);
+  assert.equal(/ends\.us\)[^\n]*token/.test(app), false);
   assert.equal(/gpt-|claude|模型选择/.test(app), false);
 });
 
@@ -100,7 +102,7 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
 
 test("a local order and an unsigned notify stay unpaid", async () => {
   const created = handlePay("POST", "/api/auth/register", { email: "site-buyer@b.c", password: "long-enough" }, "");
-  assert.equal(created.body.user.turns, 3);
+  assert.equal(created.body.user.turns, 0);
   assert.equal(created.body.user.total, 0);
   const authorization = `Bearer ${created.body.token}`;
   const placed = handlePay("POST", "/api/orders", { accountId: created.body.user.id, packageId: "p70" }, authorization);
@@ -116,7 +118,7 @@ test("a local order and an unsigned notify stay unpaid", async () => {
   assert.equal(after.ok, false);
   assert.equal(after.status, "pending");
   const board = handlePay("GET", "/api/board", {}, authorization);
-  assert.equal(board.body.turns, 3);
+  assert.equal(board.body.turns, 0);
   assert.equal(board.body.total, 0);
 });
 

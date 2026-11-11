@@ -365,7 +365,7 @@
         await refreshBoard()
         if (durable) {
           const node = appendTurn("灵启途", "已交给云端。这页关掉也会继续。", false)
-          const handed = await postJson(cloudRunUrl(ends.us), { payOrigin: ends.pay, token, taskId, messages })
+          const handed = await postJson(cloudRunUrl(ends.us), { pass: opened.pass, taskId, messages })
           if (!handed || handed.ok !== true) {
             node.textContent = messageOf(handed)
             await postJson(ends.pay + "/api/cloud/tasks/" + taskId + "/settle", { error: "网络错误，稍后重试" }, token)
@@ -376,7 +376,7 @@
           return
         }
         const node = appendTurn("灵启途", "", false)
-        const spoken = await streamReply(messages, node, taskId)
+        const spoken = await streamReply(messages, node, taskId, opened.pass)
         const settle = await postJson(
           ends.pay + "/api/cloud/tasks/" + taskId + "/settle",
           spoken ? { text: spoken } : { error: "网络错误，稍后重试" },
@@ -387,7 +387,7 @@
         await refreshBoard()
       }
 
-      async function streamReply(messages, node, taskId) {
+      async function streamReply(messages, node, taskId, pass) {
         let response
         try {
           response = await fetch(chatUrl(ends.us), {
@@ -395,9 +395,8 @@
             headers: {
               "content-type": "application/json",
               accept: "text/event-stream, application/json",
-              authorization: "Bearer " + token,
             },
-            body: JSON.stringify({ messages, token, taskId }),
+            body: JSON.stringify({ messages, pass, taskId }),
           })
         } catch {
           return ""
