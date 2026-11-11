@@ -115,7 +115,7 @@ describe("灵启途 hosts", () => {
     await expect(startLingqituCheckout("https://vgyryo.com", "p99", { token }, omitted)).resolves.toMatchObject({ ok: true, orderId: "o2" });
     const read = vi.fn(async (url: unknown, init?: RequestInit) => {
       expect(String(url)).toBe("https://vgyryo.com/api/orders/o1");
-      expect((init?.headers as { authorization?: string }).authorization).toBe(`Bearer ${token}`);
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
       return new Response(JSON.stringify({ ok: true, order: { id: "o1", packageId: "p70", status: "pending" } }));
     });
     await expect(fetchLingqituOrder("https://vgyryo.com", "o1", token, read)).resolves.toMatchObject({ ok: true, order: { status: "pending" } });
@@ -130,7 +130,7 @@ describe("灵启途 hosts", () => {
       const path = String(url);
       if (path.endsWith("/api/accounts")) return new Response(JSON.stringify({ ok: true, account: { id: "acc-1", createdAt: "2026-11-10T00:00:00.000Z" } }));
       expect(JSON.parse(String(init?.body))).toEqual({ accountId: "acc-1", packageId: "p70" });
-      expect((init?.headers as { authorization?: string }).authorization).toBeUndefined();
+      expect(new Headers(init?.headers).get("authorization")).toBeNull();
       return new Response(JSON.stringify({
         ok: true,
         order: { id: "o1", accountId: "acc-1", packageId: "p70", status: "pending" },

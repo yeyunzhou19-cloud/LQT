@@ -306,20 +306,18 @@ export function phoneMenuItems({
   onConnect: (destination: PhoneDestination) => void;
   onGetApp: () => void;
 }): SidebarMenuItem[] {
-  return [
-    ...destinations.map((destination) => ({
-      key: destination.id === "cloud" ? "connect-phone-cloud" : "connect-phone",
-      label: t("sidebar.menu.connectPhone"),
-      subtitle: destination.team ? t("sidebar.menu.connectPhone.team", { team: destination.team }) : t(destination.subtitleKey),
-      ...(destination.noteKey ? { note: t(destination.noteKey) } : {}),
-      icon: <Smartphone size={18} />,
-      trailing:
-        destination.id === "here" && destination.target === "computer" && connected ? (
-          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
-        ) : undefined,
-      onSelect: () => onConnect(destination),
-    } satisfies SidebarMenuItem)),
-  ];
+  return destinations.map((destination) => ({
+    key: destination.id === "cloud" ? "connect-phone-cloud" : "connect-phone",
+    label: t("sidebar.menu.connectPhone"),
+    subtitle: destination.team ? t("sidebar.menu.connectPhone.team", { team: destination.team }) : t(destination.subtitleKey),
+    ...(destination.noteKey ? { note: t(destination.noteKey) } : {}),
+    icon: <Smartphone size={18} />,
+    trailing:
+      destination.id === "here" && destination.target === "computer" && connected ? (
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
+      ) : undefined,
+    onSelect: () => onConnect(destination),
+  } satisfies SidebarMenuItem));
 }
 
 export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onFiles, archived }: {
