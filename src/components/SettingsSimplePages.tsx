@@ -70,6 +70,7 @@ export function SimpleGeneralPage({ has, peopleOpen, onLooks, onMore }: { has: H
           <SettingsRows>
             {has("general") && <ProfileSummaryRow />}
             {has("general") && <CloudPlanRow place="account" />}
+            {has("general") && <AdminOnly><DefaultBotSettings /></AdminOnly>}
             {has("people") && <div data-settings-block="people" className="scroll-mt-4"><PeopleSection simple startOpen={peopleOpen} /></div>}
           </SettingsRows>
         </SettingsGroup>

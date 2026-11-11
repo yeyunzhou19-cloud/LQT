@@ -60,12 +60,9 @@ describe("Preset bots in the real renderer", () => {
       HTMLAnchorElement.prototype.click = function () { window.__presetDownload = this.download; };
       return true;
     })()`);
-
-    await expect.poll(snapshot, { timeout: 10_000 }).toContain('button "You"');
     await click("You");
     await click("Settings");
-    // New bot defaults sit on the AI page.
-    await expect.poll(() => evaluate("(() => { document.querySelector('[data-settings-page=\"ai\"]')?.click(); return Boolean(document.querySelector('[data-new-bot-share]')); })()"), { timeout: 10_000 }).toBe(true);
+    await expect.poll(snapshot, { timeout: 10_000 }).toContain('button "Share as preset…"');
     await click("Share as preset…");
     await expect.poll(snapshot, { timeout: 20_000 }).toContain("What's in the file");
     let dialog = await snapshot();
