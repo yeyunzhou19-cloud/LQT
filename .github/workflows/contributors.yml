@@ -42,7 +42,7 @@ jobs:
           path-to-signatures: '.github/cla-signatures.json'
           path-to-document: 'https://github.com/yeyunzhou19-cloud/LQT/blob/main/CLA.md'
           branch: 'cla-signatures'
-          allowlist: 'milind-soni,dependabot[bot],renovate[bot],github-actions[bot]'
+          allowlist: 'yeyunzhou19-cloud,dependabot[bot],renovate[bot],github-actions[bot]'
           custom-notsigned-prcomment: >-
             This pull request changes files under `enterprise/`, which is under the
             lingqitu Enterprise License (see LICENSING.md). Before it can be merged,

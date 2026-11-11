@@ -1,4 +1,4 @@
-// A stand-in for cloudflare/control-plane for `lingqitu login` and `serve --tunnel` tests: the routes
+// A stand-in control plane for `lingqitu login` and `serve --tunnel` tests: the routes
 // the desktop's client uses, accepting only credentials it issued, recording every call.
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";

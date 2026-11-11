@@ -18,7 +18,8 @@ import { ShareTeamDialog } from "./ShareTeamDialog";
 import { OrgLibraryTab } from "./TeamLibraryPanelOrg";
 import { MAX_TEAM_BACKUP_BYTES } from "../../shared/team-backup";
 import { takeImportName } from "../../shared/import-name";
-const COMMUNITY_TEAMS_REPOSITORY = "https://github.com/milind-soni/openmausbot-teams";
+import { LINGQITU_SITE_ORIGIN } from "../../shared/lingqitu-service";
+const COMMUNITY_TEAMS_REPOSITORY = `${LINGQITU_SITE_ORIGIN}/teams/`;
 
 export { TeamImportDetails };
 

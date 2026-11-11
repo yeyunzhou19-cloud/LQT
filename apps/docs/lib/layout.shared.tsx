@@ -10,7 +10,7 @@ export function baseOptions(): BaseLayoutProps {
       transparentMode: 'none',
     },
     links: [
-      { text: 'Website', url: 'https://lingqitu.com', external: true },
+      { text: 'Website', url: 'https://vgyryo.com', external: true },
       { text: 'Changelog', url: '/docs/changelog' },
       { type: 'button', text: 'Download', url: 'https://github.com/yeyunzhou19-cloud/LQT/releases/latest', external: true },
     ],

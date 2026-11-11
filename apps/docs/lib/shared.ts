@@ -2,10 +2,10 @@ export const docsRoute = '/docs';
 export const docsImageRoute = '/og/docs';
 export const docsContentRoute = '/llms.mdx/docs';
 export const appName = 'lingqitu Docs';
-export const siteUrl = 'https://docs.openmausbot.com';
+export const siteUrl = 'https://vgyryo.com';
 
 export const gitConfig = {
-  user: 'milind-soni',
-  repo: 'lingqitu',
+  user: 'yeyunzhou19-cloud',
+  repo: 'LQT',
   branch: 'main',
 };

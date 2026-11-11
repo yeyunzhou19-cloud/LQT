@@ -20,7 +20,7 @@ const WORK = mkdtempSync(join(tmpdir(), "lingqitu-rail-"));
 const POLL_MS = 150_000;
 const DEBUG_PORT = 9333;
 
-const ADMIN_HOST = "cloud.openmausbot.com", AWAKE_HOST = "lingqitu-u-aaaaaaaaaaaa.fly.dev", ASLEEP_HOST = "lingqitu-u-bbbbbbbbbbbb.fly.dev";
+const ADMIN_HOST = "cloud.vgyryo.com", AWAKE_HOST = "lingqitu-u-aaaaaaaaaaaa.fly.dev", ASLEEP_HOST = "lingqitu-u-bbbbbbbbbbbb.fly.dev";
 const BLOCKED = ["us.i.posthog.com", "us-assets.i.posthog.com", "app.posthog.com"];
 const TOKEN = `omc_${"T".repeat(43)}`, COOKIE = "lingqitu_session_fixture";
 const results = [];
