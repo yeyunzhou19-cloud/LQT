@@ -1,4 +1,4 @@
-import * as boat from "../boat.ts";
+import * as boat from "../aliyun-computer.ts";
 import type { AppConfig } from "../config.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import type { RemoteComputerProvider } from "./config.ts";

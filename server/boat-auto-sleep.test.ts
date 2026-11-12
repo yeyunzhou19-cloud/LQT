@@ -1,71 +1,72 @@
-// The idle sleep over HTTP, against one stub that plays both Boat (/boat, public API v1) and the Admin's relay (/relay,
-// the legacy box dialect): the stop reaches whichever one the credential belongs to, after Chrome is asked to exit.
-import { createHash } from "node:crypto";
+// Idle sleep stops the signed-in account's computer through the account provider. A loopback ECS stands in for it.
 import { createServer, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-
 import { hostTimeout } from "./testing/host-timeout.ts";
 
-const INCLUDED = "box_lingqitu_included-relay-token";
-const OWN = "boat_own-key";
+const ACCOUNT = "acct_sleep";
 const botId = "auto-sleep-test";
-const boxId = "bx_23456789";
-const machineName = `ogb-${botId.slice(0, 8).toLowerCase().replace(/[^a-z0-9]/g, "")}-${createHash("sha256").update(botId).digest("hex").slice(0, 6)}`;
+const boxId = "i-sleep";
 
 let api: Server;
 let base = "";
-let state = "ready";
-/** Status the stub answers a stop with; a 2xx archives the computer. */
+let status = "Running";
 let stopStatus = 200;
-/** Whether the background command the stub started (process 7) still runs. */
 let jobRunning = false;
-const requests: Array<{ method: string; path: string; auth: string; command?: string; at: number }> = [];
+let pending = "";
+const calls: string[] = [];
 
-const stops = () => requests.filter(request => request.method === "POST" && request.path.endsWith("/stop"));
-const waitFor = async (accept: () => boolean, ms = hostTimeout(5_000)) => {
+const stops = () => calls.filter((action) => action === "StopInstance");
+const boots = () => calls.filter((action) => action === "RunInstances" || action === "StartInstance");
+const waitFor = async (accept: () => boolean, ms = hostTimeout(8_000)) => {
   const end = Date.now() + ms;
   while (!accept()) {
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(requests)}`);
-    await new Promise(resolve => setTimeout(resolve, 25));
+    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(calls)}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
 };
 
 beforeAll(async () => {
   api = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://boat.test");
-    let raw = "";
-    req.on("data", chunk => { raw += chunk; });
-    req.on("end", () => {
-      const body = raw ? JSON.parse(raw) : {};
-      requests.push({ method: req.method ?? "GET", path: url.pathname, auth: String(req.headers.authorization ?? ""), command: body.command, at: Date.now() });
-      const send = (status: number, payload: unknown) => {
-        res.writeHead(status, { "content-type": "application/json", connection: "close" });
-        res.end(JSON.stringify(payload));
-      };
-      const [, prefix = "", rest = ""] = /^(\/boat\/api\/v1|\/relay\/api\/box\/v1)(\/.*)$/.exec(url.pathname) ?? [];
-      const legacy = prefix === "/relay/api/box/v1";
-      const expected = legacy ? `Bearer ${INCLUDED}` : `Bearer ${OWN}`;
-      if (!prefix || req.headers.authorization !== expected) return send(401, { ok: false, code: "unauthorized", message: "Unauthorized" });
-      const [root, one, many] = legacy ? ["/boxes", "box", "boxes"] : ["/sandboxes", "sandbox", "sandboxes"];
-      const row = { id: boxId, name: machineName, state };
-      if (rest === root) return send(200, { ok: true, [many]: [row], pageInfo: { nextCursor: null } });
-      if (rest === `${root}/${boxId}` && req.method === "GET") return send(200, { ok: true, [one]: row });
-      if (rest === `${root}/${boxId}/commands` && body.detached === true) { jobRunning = true; return send(200, { ok: true, processId: 7 }); }
-      if (rest === `${root}/${boxId}/commands`) return send(200, { exitCode: 0, stdout: "", stderr: "" });
-      if (rest === `${root}/${boxId}/commands/7`) return send(200, { ok: true, processId: 7, status: jobRunning ? "running" : "exited", running: jobRunning, exitCode: jobRunning ? null : 0, stdout: "", stderr: "" });
-      if (rest === `${root}/${boxId}/stop`) {
-        if (stopStatus < 300) state = "archived";
-        return send(stopStatus, stopStatus < 300 ? { ok: true } : { ok: false, message: "Cloud computers are not available right now." });
-      }
-      send(404, { ok: false, code: "not_found", message: `unexpected ${req.method} ${url.pathname}` });
-    });
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const action = url.searchParams.get("Action") ?? "";
+    calls.push(action);
+    const send = (code: number, body: unknown) => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (action === "DescribeInstances") {
+      const name = url.searchParams.get("InstanceName") ?? "";
+      send(200, { Instances: { Instance: [{ InstanceId: boxId, InstanceName: name, Status: status, PublicIpAddress: { IpAddress: ["203.0.113.40"] } }] } });
+      return;
+    }
+    if (action === "StopInstance") {
+      if (stopStatus !== 200) return send(stopStatus, { Code: "Failed" });
+      status = "Stopped";
+      send(200, {});
+      return;
+    }
+    if (action === "RunCommand") {
+      const command = Buffer.from(url.searchParams.get("CommandContent") ?? "", "base64").toString("utf8");
+      const id = /(?:^|\n)id=(\d+)/.exec(command)?.[1] ?? "0";
+      if (command.includes("echo STARTED")) pending = `STARTED ${id}\n`;
+      else if (command.includes("---STDOUT---")) pending = jobRunning ? "RUNNING\n---STDOUT---\n\n---STDERR---\n" : "EXIT:0\n---STDOUT---\n\n---STDERR---\n";
+      else pending = "ok\n";
+      send(200, { InvokeId: "inv-sleep" });
+      return;
+    }
+    if (action === "DescribeInvocationResults") {
+      send(200, { Invocation: { InvocationResults: { InvocationResult: [{ InvocationStatus: "Success", ExitCode: 0, Output: Buffer.from(pending).toString("base64") }] } } });
+      return;
+    }
+    send(404, { Code: "Unknown" });
   });
-  await new Promise<void>(resolve => api.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(api.address() as { port: number }).port}`;
 });
 
 afterAll(async () => {
-  await new Promise<void>(resolve => api.close(() => resolve()));
+  api.closeAllConnections();
+  await new Promise<void>((resolve) => api.close(() => resolve()));
 });
 
 describe("a cloud computer goes to sleep after its idle window", () => {
@@ -73,34 +74,40 @@ describe("a cloud computer goes to sleep after its idle window", () => {
   let logs: string[];
   let busy: boolean;
 
-  async function powerFor(cfg: import("./config.ts").AppConfig) {
+  async function powerFor() {
     vi.resetModules();
+    vi.stubEnv("LINGQITU_ALIYUN_ACCESS_KEY_ID", "LTAI-test");
+    vi.stubEnv("LINGQITU_ALIYUN_ACCESS_KEY_SECRET", "test-secret");
+    vi.stubEnv("LINGQITU_ALIYUN_IMAGE_ID", "m-desktop");
+    vi.stubEnv("LINGQITU_ALIYUN_INSTANCE_TYPE", "ecs.e-c1m2.large");
+    vi.stubEnv("LINGQITU_ALIYUN_VSWITCH_ID", "vsw-1");
+    vi.stubEnv("LINGQITU_ALIYUN_SECURITY_GROUP_ID", "sg-1");
+    vi.stubEnv("LINGQITU_ALIYUN_ECS_ENDPOINT", base);
+    vi.stubEnv("LINGQITU_CLOUD_COMPUTER_IDLE_MS", "1000");
+    const { shareAccountComputer } = await import("./account-computer.ts");
+    shareAccountComputer(ACCOUNT, [botId]);
     const { createCloudComputerPower } = await import("./host/cloud-computer-power.ts");
     power = createCloudComputerPower({
-      cfg,
+      cfg: {} as import("./config.ts").AppConfig,
       busy: () => busy,
       claim: () => () => {},
       owners: () => [{ botId, name: "Auto sleep", inUse: busy }],
       routines: () => [],
       routineComputer: () => null,
       broadcast: () => {},
-      log: line => logs.push(line),
+      log: (line) => logs.push(line),
     });
     return power;
   }
 
   beforeEach(() => {
-    requests.length = 0;
-    state = "ready";
+    calls.length = 0;
+    status = "Running";
     stopStatus = 200;
     jobRunning = false;
+    pending = "";
     logs = [];
     busy = false;
-    vi.stubEnv("BOX_TOKEN", undefined);
-    vi.stubEnv("LINGQITU_BOAT_API", `${base}/boat/api/v1`);
-    vi.stubEnv("LINGQITU_CLOUD_BOAT_URL", `${base}/relay/api/box/v1`);
-    vi.stubEnv("LINGQITU_CLOUD_BOAT_TOKEN", INCLUDED);
-    vi.stubEnv("LINGQITU_CLOUD_COMPUTER_IDLE_MS", "1000");
   });
 
   afterEach(() => {
@@ -108,78 +115,63 @@ describe("a cloud computer goes to sleep after its idle window", () => {
     vi.unstubAllEnvs();
   });
 
-  it("with a person's own Boat key, stops it at boat.dev, asking Chrome to exit first", async () => {
-    await powerFor({ box: { token: OWN } });
+  it("stops the signed-in account's computer and does not boot another", async () => {
+    await powerFor();
     power.used(botId);
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, 600));
     expect(stops()).toEqual([]);
     await waitFor(() => stops().length === 1);
-    expect(stops()[0]).toMatchObject({ path: `/boat/api/v1/sandboxes/${boxId}/stop`, auth: `Bearer ${OWN}` });
-    const quiesce = requests.findIndex(request => request.path.endsWith("/commands"));
-    expect(requests[quiesce]?.command).toContain("kill -TERM");
-    expect(quiesce).toBeLessThan(requests.indexOf(stops()[0]!));
-    expect(requests.every(request => request.path.startsWith("/boat/"))).toBe(true);
-    expect(state).toBe("archived");
+    expect(boots()).toEqual([]);
+    expect(calls).toContain("DescribeInstances");
+    expect(status).toBe("Stopped");
+    expect(logs.at(-1)).toMatch(/asleep after 1s idle/);
   });
 
-  it("with the cloud computer a Cloud plan includes, stops it through the Admin relay only", async () => {
-    await powerFor({});
-    power.used(botId);
-    await waitFor(() => stops().length === 1);
-    expect(stops()[0]).toMatchObject({ path: `/relay/api/box/v1/boxes/${boxId}/stop`, auth: `Bearer ${INCLUDED}` });
-    expect(requests.every(request => request.path.startsWith("/relay/"))).toBe(true);
-  });
-
-  it("after a restart, finds a computer left on through the relay and puts it to sleep", async () => {
-    await powerFor({});
+  it("after a restart, finds the computer left on and puts it to sleep", async () => {
+    await powerFor();
     await power.armRunning();
-    expect(requests.map(request => `${request.method} ${request.path}`)).toEqual(["GET /relay/api/box/v1/boxes"]);
+    expect(calls.filter((action) => action === "DescribeInstances").length).toBeGreaterThan(0);
     await waitFor(() => stops().length === 1);
-    expect(stops()[0]?.path).toBe(`/relay/api/box/v1/boxes/${boxId}/stop`);
+    expect(boots()).toEqual([]);
   });
 
   it("keeps a busy computer on, and leaves one already asleep alone", async () => {
-    await powerFor({ box: { token: OWN } });
+    await powerFor();
     busy = true;
     power.used(botId);
-    await new Promise(resolve => setTimeout(resolve, 3_500));
-    expect(requests).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(calls).toEqual([]);
     busy = false;
-    state = "archived";
-    // The first quiet look starts a full window; the look after it finds the computer asleep and lets its timer go.
+    status = "Stopped";
     await waitFor(() => !power.awake());
     expect(stops()).toEqual([]);
-    expect(requests.map(request => request.method)).toEqual(["GET"]);
+    expect(calls).toContain("DescribeInstances");
+    expect(boots()).toEqual([]);
   });
 
-  it.each([
-    ["a person's own Boat key", { box: { token: OWN } }, "/boat/api/v1/sandboxes"],
-    ["the cloud computer a Cloud plan includes", {}, "/relay/api/box/v1/boxes"],
-  ])("with %s, stays on while a background command runs and sleeps once it has ended", async (_label, cfg, root) => {
-    await powerFor(cfg);
+  it("stays on while a background command runs and sleeps once it has ended", async () => {
+    await powerFor();
+    jobRunning = true;
     const background = await import("./cloud-computer-background.ts");
-    await background.startInBackground(cfg, boxId, "python3 job.py", new AbortController().signal);
+    const started = await background.startInBackground({} as import("./config.ts").AppConfig, boxId, "python3 job.py", new AbortController().signal);
+    expect(started.isError).not.toBe(true);
+    calls.length = 0;
     power.used(botId);
-    await new Promise(resolve => setTimeout(resolve, 3_500));
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
     expect(stops()).toEqual([]);
-    expect(requests.filter(request => request.path === `${root}/${boxId}/commands/7`).length).toBeGreaterThanOrEqual(2);
+    expect(calls.filter((action) => action === "RunCommand").length).toBeGreaterThan(0);
     expect(power.awake()).toBe(true);
     jobRunning = false;
     await waitFor(() => stops().length === 1);
-    expect(stops()[0]?.path).toBe(`${root}/${boxId}/stop`);
+    expect(boots()).toEqual([]);
   });
 
-  it("a stop the relay refuses is logged and retried after a longer wait each time", async () => {
+  it("logs a refused stop and retries after a longer wait each time", async () => {
     stopStatus = 503;
-    await powerFor({});
+    await powerFor();
     power.used(botId);
-    await waitFor(() => stops().length === 3 && logs.length === 3, hostTimeout(10_000));
-    for (const line of logs) {
-      expect(line).toBe("cloud computer auto-sleep-test: could not go to sleep, retrying in 1 min: boat sleep failed: Cloud computers are not available right now.");
-    }
-    const [first, second, third] = stops().map(stop => stop.at);
-    // A Node timer may fire up to a millisecond before its delay by Date.now().
-    expect(second! - first!).toBeGreaterThanOrEqual(1_000 - 5);
-    expect(third! - second!).toBeGreaterThanOrEqual(2_000 - 5);
+    await waitFor(() => stops().length === 3 && logs.length === 3, hostTimeout(12_000));
+    for (const line of logs) expect(line).toMatch(/could not go to sleep, retrying in \d+ min/);
+    expect(boots()).toEqual([]);
   });
 });

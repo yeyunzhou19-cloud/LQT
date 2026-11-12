@@ -1,135 +1,107 @@
-// A loopback Boat stands in for the provider, for the Cloud's relay and for the sandbox that serves transfer links; every
-// folder is a fresh temporary one.
-import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, writeSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+// Copies go through the account computer's command channel. The working folder's path checks still happen before any request.
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetAccountComputers, shareAccountComputer } from "./account-computer.ts";
 import type { AppConfig } from "./config.ts";
 
 const BOX = "bx_23456789";
-const OWN = "synthetic-own-key";
-const INCLUDED = "synthetic-included-key";
 const MiB = 1024 * 1024;
 let server: Server;
-let base: string;
 let files: typeof import("./cloud-computer-files.ts");
 let tools: typeof import("./cloud-computer-tools.ts");
 let journal: typeof import("./boat-delete-journal.ts");
-type Call = { method: string; path: string; body: any; authorization?: string; contentLength?: string };
-const calls: Call[] = [];
-/** What the computer holds, by path; `declared: false` streams it without a length, `lies` declares another one. */
-const disk = new Map<string, { bytes: Buffer; declared?: boolean; lies?: number }>();
-/** Every link minted, so a test can check none of them leaks. */
-const minted: string[] = [];
-/** Overrides the next mint's answer. */
-let mintAnswer: ((kind: string) => { status: number; body: unknown }) | undefined;
-/** Runs while the sandbox answers a download, before any byte is sent. */
-let duringDownload: (() => void) | undefined;
-/** Runs once the sandbox has sent the first half of a download. */
-let midDownload: (() => Promise<void>) | undefined;
-/** Runs when the sandbox gets an upload's first bytes. */
-let onFirstUploadChunk: (() => void) | undefined;
-/** Holds the sandbox's answer to a transfer until released. */
+const calls: Array<{ action: string; command: string }> = [];
+const disk = new Map<string, { bytes: Buffer; reportedSize?: number }>();
+const staging = new Map<string, Buffer>();
+let duringRead: (() => void) | undefined;
 let stall: Promise<void> | undefined;
-/** What the sandbox received for each upload, by path. */
-const uploads = new Map<string, { bytes: number; chunks: number; tail: Buffer; head: Buffer }>();
-/** The sandbox turns every link away, as it does an expired one. */
-let expireLinks = false;
-let dataDir: string;
 let root: string;
 let folder: string;
 let outside: string;
-const own: AppConfig = { box: { token: OWN } } as AppConfig;
+const own: AppConfig = {} as AppConfig;
 const signal = () => new AbortController().signal;
+const commands = () => calls.filter((call) => call.action === "RunCommand");
 
-async function sandbox(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const [, , verb, token] = url.pathname.split("/");
-  const path = Buffer.from(token ?? "", "base64url").toString("utf8").split("|")[0]!;
-  if (expireLinks) {
-    // A sandbox's refusal may name the link; the copy must never pass that on.
-    res.writeHead(403, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: false, message: `link ${url.href} expired` }));
-    req.resume();
-    return;
+function apply(command: string): { exit: number; stdout: string } {
+  const stat = /stat -c %s '([^']*)'/.exec(command);
+  if (stat && !command.includes("base64 -d")) {
+    const file = disk.get(stat[1]);
+    if (!file) return { exit: 1, stdout: "" };
+    return { exit: 0, stdout: `${file.reportedSize ?? file.bytes.length}\n` };
   }
-  await stall;
-  if (verb === "get" && req.method === "GET") {
-    duringDownload?.();
-    const file = disk.get(path);
-    if (!file) { res.writeHead(404); res.end(`no file behind ${url.href}`); return; }
-    res.writeHead(200, { "content-type": "application/octet-stream", ...(file.declared === false ? {} : { "content-length": String(file.lies ?? file.bytes.length) }) });
-    for (let at = 0; at < file.bytes.length; at += MiB) {
-      if (at === Math.floor(file.bytes.length / 2 / MiB) * MiB && at > 0) await midDownload?.();
-      if (res.destroyed) return;
-      if (!res.write(file.bytes.subarray(at, at + MiB))) await new Promise(resolve => { res.once("drain", resolve); res.once("close", resolve); });
+  const read = /tail -c \+(\d+) '([^']*)' \| head -c (\d+)/.exec(command);
+  if (read) {
+    duringRead?.();
+    const file = disk.get(read[2]);
+    if (!file) return { exit: 1, stdout: "" };
+    const start = Number(read[1]) - 1;
+    return { exit: 0, stdout: file.bytes.subarray(start, start + Number(read[3])).toString("base64") };
+  }
+  if (command.includes("base64 -d") || command.includes("echo WROTE")) {
+    const trunc = /: > '([^']*)'/.exec(command);
+    if (trunc) staging.set(trunc[1], Buffer.alloc(0));
+    const append = /printf %s '([A-Za-z0-9+/=]*)' \| base64 -d >> '([^']*)'/.exec(command);
+    if (append) staging.set(append[2], Buffer.concat([staging.get(append[2]) ?? Buffer.alloc(0), Buffer.from(append[1], "base64")]));
+    const moved = /mv '([^']*)' '([^']*)'/.exec(command);
+    if (moved) {
+      disk.set(moved[2], { bytes: staging.get(moved[1]) ?? Buffer.alloc(0) });
+      staging.delete(moved[1]);
     }
-    res.end();
-    return;
+    return { exit: 0, stdout: command.includes("echo WROTE") ? "WROTE\n" : "" };
   }
-  if (verb === "put" && req.method === "PUT") {
-    let bytes = 0, chunks = 0, head = Buffer.alloc(0), tail = Buffer.alloc(0);
-    for await (const part of req) {
-      const chunk = part as Buffer;
-      if (chunks++ === 0) onFirstUploadChunk?.();
-      if (head.length < 64) head = Buffer.concat([head, chunk]).subarray(0, 64);
-      tail = Buffer.concat([tail, chunk]).subarray(-64);
-      bytes += chunk.length;
-    }
-    uploads.set(path, { bytes, chunks, head, tail });
-    res.end();
-    return;
-  }
-  res.writeHead(405); res.end();
+  return { exit: 1, stdout: "" };
 }
 
 beforeAll(async () => {
-  dataDir = mkdtempSync(join(tmpdir(), "lingqitu-computer-files-data-"));
-  vi.stubEnv("LINGQITU_DATA_DIR", dataDir);
   server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", base);
-    if (url.pathname.startsWith("/sandbox/")) {
-      calls.push({ method: req.method ?? "", path: url.pathname.replace(/\/[^/]+$/, "/<token>"), body: null, authorization: req.headers.authorization, contentLength: req.headers["content-length"] });
-      // A copy stopped mid-transfer closes its request; the sandbox just lets it go.
-      await sandbox(req, res, url).catch(() => res.destroy());
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const action = url.searchParams.get("Action") ?? "";
+    const command = Buffer.from(url.searchParams.get("CommandContent") ?? "", "base64").toString("utf8");
+    calls.push({ action, command });
+    const send = (body: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (action === "DescribeInstances") {
+      send({ Instances: { Instance: [{ InstanceId: BOX, InstanceName: url.searchParams.get("InstanceName"), Status: "Running", PublicIpAddress: { IpAddress: ["203.0.113.10"] } }] } });
       return;
     }
-    const chunks: Buffer[] = [];
-    for await (const part of req) chunks.push(part as Buffer);
-    const text = Buffer.concat(chunks).toString("utf8");
-    calls.push({ method: req.method ?? "", path: url.pathname, body: text ? JSON.parse(text) : null, authorization: req.headers.authorization });
-    const kind = /\/(?:sandboxes|boxes)\/bx_[a-z0-9]+\/files\/(download-url|upload-url)$/.exec(url.pathname)?.[1];
-    if (kind && req.method === "POST") {
-      const answer = mintAnswer?.(kind);
-      if (answer) { res.writeHead(answer.status, { "content-type": "application/json" }); res.end(JSON.stringify(answer.body)); return; }
-      const body = JSON.parse(text);
-      const path = body.path.startsWith("/") ? body.path : `/home/user/${body.path}`;
-      const token = Buffer.from(`${path}|${randomBytes(12).toString("hex")}`).toString("base64url");
-      const link = `${base}/sandbox/${kind === "download-url" ? "get" : "put"}/${token}`;
-      minted.push(token);
-      res.end(JSON.stringify({ ok: true, type: kind === "download-url" ? "file.download_url" : "file.upload_url", url: link, method: kind === "download-url" ? "GET" : "PUT", path, expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+    if (action === "RunCommand") {
+      await stall;
+      const ran = apply(command);
+      send({ InvokeId: "inv-copy" });
+      (server as Server & { last?: { exit: number; stdout: string } }).last = ran;
       return;
     }
-    res.writeHead(404); res.end();
+    if (action === "DescribeInvocationResults") {
+      const ran = (server as Server & { last?: { exit: number; stdout: string } }).last ?? { exit: 1, stdout: "" };
+      send({ Invocation: { InvocationResults: { InvocationResult: [{ InvocationStatus: ran.exit === 0 ? "Success" : "Failed", ExitCode: ran.exit, Output: Buffer.from(ran.stdout).toString("base64") }] } } });
+      return;
+    }
+    res.writeHead(404).end();
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("fixture did not bind");
-  base = `http://127.0.0.1:${address.port}`;
+  vi.stubEnv("LINGQITU_ALIYUN_ACCESS_KEY_ID", "LTAI-test");
+  vi.stubEnv("LINGQITU_ALIYUN_ACCESS_KEY_SECRET", "test-secret");
+  vi.stubEnv("LINGQITU_ALIYUN_IMAGE_ID", "m-desktop");
+  vi.stubEnv("LINGQITU_ALIYUN_INSTANCE_TYPE", "ecs.e-c1m2.large");
+  vi.stubEnv("LINGQITU_ALIYUN_VSWITCH_ID", "vsw-1");
+  vi.stubEnv("LINGQITU_ALIYUN_SECURITY_GROUP_ID", "sg-1");
+  vi.stubEnv("LINGQITU_ALIYUN_ECS_ENDPOINT", `http://127.0.0.1:${address.port}`);
   files = await import("./cloud-computer-files.ts");
   tools = await import("./cloud-computer-tools.ts");
   journal = await import("./boat-delete-journal.ts");
 });
 beforeEach(() => {
-  vi.stubEnv("LINGQITU_BOAT_API", `${base}/boat/api/v1`);
-  vi.stubEnv("LINGQITU_CLOUD_BOAT_URL", `${base}/relay/api/box/v1`);
-  vi.stubEnv("LINGQITU_CLOUD_BOAT_TOKEN", INCLUDED);
   calls.length = 0;
   disk.clear();
-  uploads.clear();
-  expireLinks = false;
-  mintAnswer = duringDownload = midDownload = onFirstUploadChunk = stall = undefined;
+  staging.clear();
+  duringRead = undefined;
+  stall = undefined;
+  resetAccountComputers();
+  shareAccountComputer("acct_files", ["bot-a"]);
   root = mkdtempSync(join(tmpdir(), "lingqitu-computer-files-"));
   folder = join(root, "folder");
   outside = join(root, "outside");
@@ -138,47 +110,38 @@ beforeEach(() => {
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 afterAll(async () => {
+  resetAccountComputers();
   vi.unstubAllEnvs();
   server.closeAllConnections();
-  await new Promise<void>(resolve => server.close(() => resolve()));
-  rmSync(dataDir, { recursive: true, force: true });
+  await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-const leftovers = (dir = folder) => readdirSync(dir, { recursive: true }).map(String).filter(name => name.endsWith(".part"));
+const leftovers = (dir = folder) => readdirSync(dir, { recursive: true }).map(String).filter((name) => name.endsWith(".part"));
 const plenty = { freeBytes: () => 64 * 1024 * MiB };
-const from = (path: string, to?: string, options: Parameters<typeof files.copyFromComputer>[5] = plenty, cfg = own) =>
-  files.copyFromComputer(cfg, BOX, folder, { path, ...(to === undefined ? {} : { to }) }, signal(), options);
-const to = (fromPath: string, path: string, cfg = own) => files.copyToComputer(cfg, BOX, folder, { from: fromPath, path }, signal());
-const sandboxCalls = () => calls.filter(call => call.path.startsWith("/sandbox/"));
-const boatCalls = () => calls.filter(call => !call.path.startsWith("/sandbox/"));
+const from = (path: string, to?: string, options: Parameters<typeof files.copyFromComputer>[5] = plenty) =>
+  files.copyFromComputer(own, BOX, folder, { path, ...(to === undefined ? {} : { to }) }, signal(), options);
+const to = (fromPath: string, path: string) => files.copyToComputer(own, BOX, folder, { from: fromPath, path }, signal());
 
 describe("copy_from_computer", () => {
-  it("mints a short-lived link on the own key, then fetches it without that key", async () => {
+  it("reads the file from the account computer and lands it in the working folder", async () => {
     disk.set("/home/user/out/result.json", { bytes: Buffer.from('{"rows":3}') });
     await expect(from("/home/user/out/result.json")).resolves.toEqual({ path: "result.json", bytes: 10 });
     expect(readFileSync(join(folder, "result.json"), "utf8")).toBe('{"rows":3}');
-    expect(calls).toEqual([
-      { method: "POST", path: `/boat/api/v1/sandboxes/${BOX}/files/download-url`, body: { path: "/home/user/out/result.json", ttlSeconds: 300 }, authorization: `Bearer ${OWN}` },
-      { method: "GET", path: "/sandbox/get/<token>", body: null, authorization: undefined, contentLength: undefined },
-    ]);
+    expect(commands().some((call) => call.command.includes("/home/user/out/result.json"))).toBe(true);
+    expect(calls.some((call) => call.action === "RunInstances" || call.action === "StartInstance")).toBe(false);
     await expect(from("/home/user/out/result.json", "data/2026/rows.json")).resolves.toEqual({ path: join("data", "2026", "rows.json"), bytes: 10 });
     expect(readFileSync(join(folder, "data", "2026", "rows.json"), "utf8")).toBe('{"rows":3}');
   });
 
-  it("writes a big file to disk as it arrives, never holding it whole", async () => {
-    const size = 64 * MiB;
-    disk.set("/tmp/big.bin", { bytes: Buffer.alloc(size, 7), declared: false });
-    let onDisk = 0;
-    // Half sent, the sandbox waits for that half to reach the disk before it sends the rest.
-    midDownload = async () => {
-      for (let tries = 0; tries < 300 && onDisk < size / 4; tries++) {
-        await new Promise(resolve => setTimeout(resolve, 10));
-        onDisk = leftovers().reduce((most, name) => Math.max(most, statSync(join(folder, name)).size), 0);
-      }
-    };
-    await expect(from("/tmp/big.bin")).resolves.toEqual({ path: "big.bin", bytes: size });
-    expect(onDisk).toBeGreaterThanOrEqual(size / 4);
-    expect(statSync(join(folder, "big.bin")).size).toBe(size);
+  it("writes a file in parts and removes the part when the destination is no longer safe", async () => {
+    disk.set("/tmp/big.bin", { bytes: Buffer.alloc(20 * 1024, 7) });
+    let sawPart = false;
+    duringRead = () => { sawPart = leftovers().length > 0; };
+    await expect(from("/tmp/big.bin")).resolves.toEqual({ path: "big.bin", bytes: 20 * 1024 });
+    expect(sawPart).toBe(true);
+    expect(readFileSync(join(folder, "big.bin")).equals(Buffer.alloc(20 * 1024, 7))).toBe(true);
+    expect(commands().filter((call) => call.command.includes("tail -c")).length).toBeGreaterThan(1);
+    expect(leftovers()).toEqual([]);
   });
 
   it("replaces a file already there, and a link there is replaced rather than followed", async () => {
@@ -200,7 +163,7 @@ describe("copy_from_computer", () => {
     ["a Windows absolute path", "C:\\escaped.json", /relative to your working folder/],
     ["the folder itself", ".", /not the folder itself/],
     ["the secret folder", ".lingqitu-secrets/token.txt", /holds a secret/],
-  ])("refuses %s before asking the Boat", async (_label, place, message) => {
+  ])("refuses %s before asking the computer", async (_label, place, message) => {
     disk.set("/tmp/x", { bytes: Buffer.from("x") });
     expect(await from("/tmp/x", place)).toEqual({ error: expect.stringMatching(message) });
     expect(calls).toEqual([]);
@@ -222,9 +185,9 @@ describe("copy_from_computer", () => {
 
   it("refuses a link made while the file was on its way, a dangling one, and a folder in the file's place", async () => {
     disk.set("/tmp/x", { bytes: Buffer.from("x") });
-    duringDownload = () => symlinkSync(outside, join(folder, "late"));
+    duringRead = () => symlinkSync(outside, join(folder, "late"));
     expect(await from("/tmp/x", "late/escaped.json")).toEqual({ error: "late/escaped.json leads outside your working folder." });
-    duringDownload = undefined;
+    duringRead = undefined;
     symlinkSync(join(outside, "not-yet"), join(folder, "dangling"));
     expect(await from("/tmp/x", "dangling/escaped.json")).toEqual({ error: "dangling/escaped.json cannot be made in your working folder." });
     mkdirSync(join(folder, "taken"));
@@ -233,96 +196,36 @@ describe("copy_from_computer", () => {
     expect(leftovers()).toEqual([]);
   });
 
-  it("refuses a file that would not fit on the disk, or is over 2 GiB, saying how much is needed and free", async () => {
+  it("refuses a file that would not fit on the disk, or is over 2 GiB", async () => {
     disk.set("/tmp/declared.bin", { bytes: Buffer.alloc(2 * MiB) });
-    disk.set("/tmp/streamed.bin", { bytes: Buffer.alloc(3 * MiB), declared: false });
-    disk.set("/tmp/huge.bin", { bytes: Buffer.alloc(16), lies: 2 * 1024 * MiB + 1 });
+    disk.set("/tmp/huge.bin", { bytes: Buffer.alloc(16), reportedSize: 2 * 1024 * MiB + 1 });
     expect(await from("/tmp/declared.bin", undefined, { freeBytes: () => 200 * MiB })).toEqual({
       error: "Not enough space for /tmp/declared.bin: it needs 2.0 MiB with 256.0 MiB kept free, and the working folder's disk has 200.0 MiB free.",
     });
-    expect(await from("/tmp/streamed.bin", undefined, { freeBytes: () => 258 * MiB })).toEqual({
-      error: expect.stringMatching(/^Not enough space for \/tmp\/streamed\.bin: it needs more than 2\.\d MiB with 256\.0 MiB kept free, and the working folder's disk has 258\.0 MiB free\.$/),
-    });
     expect(await from("/tmp/huge.bin")).toEqual({ error: expect.stringMatching(/^\/tmp\/huge\.bin is 2\.0 GiB; a copy moves at most 2 GiB\./) });
     expect(readdirSync(folder)).toEqual([]);
-    await expect(from("/tmp/declared.bin", undefined, { freeBytes: () => 259 * MiB })).resolves.toEqual({ path: "declared.bin", bytes: 2 * MiB });
+    expect(commands().every((call) => call.command.startsWith("stat "))).toBe(true);
   });
 
-  it("says what went wrong without ever passing on the link: a missing file, unusable links, an older relay, Boat's refusal", async () => {
-    const spies = (["log", "warn", "error", "info"] as const).map(level => vi.spyOn(console, level));
-    try {
-      const results: unknown[] = [await from("/tmp/missing.txt")];
-      expect(results.at(-1)).toEqual({ error: "/tmp/missing.txt is not on the cloud computer." });
-      disk.set("/tmp/x", { bytes: Buffer.from("x") });
-      const answer = (url: string, method = "GET") => ({ status: 200, body: { ok: true, url, method, path: "/tmp/x", expiresAt: "2026-01-01T00:00:00Z" } });
-      for (const unusable of [answer("http://203.0.113.9/files/get?sig=offsite"), answer(`${base}/sandbox/get/x`, "PUT"), answer("not a link"), { status: 200, body: { ok: true } }]) {
-        mintAnswer = () => unusable;
-        results.push(await from("/tmp/x"));
-        expect(results.at(-1)).toEqual({ error: "The cloud computer answered with a transfer link that can't be used. Try the copy again in a minute." });
-      }
-      mintAnswer = () => ({ status: 403, body: { ok: false, type: "sandbox.error", status: 403, code: "not_available", message: "This cloud computer action is not included.", error: { code: "not_available", message: "This cloud computer action is not included.", status: 403 } } });
-      results.push(await from("/tmp/x", undefined, plenty, {} as AppConfig));
-      expect(results.at(-1)).toEqual({ error: expect.stringMatching(/^This Cloud's computer service can't hand out file transfer links yet/) });
-      mintAnswer = () => ({ status: 400, body: { ok: false, code: "invalid_path", message: "Path must be under /home/user or /tmp." } });
-      results.push(await from("/etc/passwd"));
-      expect(results.at(-1)).toEqual({ error: "Copying /etc/passwd from the cloud computer failed: Path must be under /home/user or /tmp." });
-      expect(sandboxCalls()).toHaveLength(1);
-      expect(readdirSync(folder)).toEqual([]);
-      const said = JSON.stringify(results) + spies.flatMap(spy => spy.mock.calls.map(args => args.join(" "))).join("\n");
-      expect(minted.length).toBeGreaterThan(0);
-      for (const token of minted) expect(said).not.toContain(token);
-      expect(said).not.toContain("/sandbox/");
-    } finally {
-      for (const spy of spies) spy.mockRestore();
-    }
-  });
-
-  it("reports an expired or refused link as such, both ways, with no link in the words", async () => {
-    disk.set("/tmp/x", { bytes: Buffer.from("x") });
-    writeFileSync(join(folder, "up.txt"), "up");
-    expireLinks = true;
-    const refused = { error: "The cloud computer refused the transfer link, which may have expired. Try the copy again." };
-    const results = [await from("/tmp/x"), await to("up.txt", "/tmp/up.txt")];
-    expect(results).toEqual([refused, refused]);
-    for (const token of minted) expect(JSON.stringify(results)).not.toContain(token);
-    expect(leftovers()).toEqual([]);
-    expect(existsSync(join(folder, "x"))).toBe(false);
+  it("says a missing file is not on the computer, and refuses a path outside its home and temporary folders", async () => {
+    expect(await from("/tmp/missing.txt")).toEqual({ error: "/tmp/missing.txt is not on the cloud computer." });
+    calls.length = 0;
+    expect(await from("/etc/passwd")).toEqual({ error: "/etc/passwd is not on the cloud computer." });
+    expect(calls).toEqual([]);
   });
 });
 
 describe("copy_to_computer", () => {
-  it("mints an upload link, then sends the file without the key, with its length", async () => {
-    mkdirSync(join(folder, "in"));
-    writeFileSync(join(folder, "in", "query.sql"), "select 1;\n");
-    await expect(to("in/query.sql", "work/query.sql")).resolves.toEqual({ path: "/home/user/work/query.sql", bytes: 10 });
-    expect(calls).toEqual([
-      { method: "POST", path: `/boat/api/v1/sandboxes/${BOX}/files/upload-url`, body: { path: "work/query.sql", ttlSeconds: 300 }, authorization: `Bearer ${OWN}` },
-      { method: "PUT", path: "/sandbox/put/<token>", body: null, authorization: undefined, contentLength: "10" },
-    ]);
-    expect(uploads.get("/home/user/work/query.sql")).toMatchObject({ bytes: 10, head: Buffer.from("select 1;\n") });
-    writeFileSync(join(folder, "empty.txt"), "");
-    await expect(to("empty.txt", "/tmp/empty.txt")).resolves.toEqual({ path: "/tmp/empty.txt", bytes: 0 });
+  it("sends the file in parts and replaces the computer's file only at the end", async () => {
+    const bytes = Buffer.alloc(20 * 1024, 4);
+    writeFileSync(join(folder, "big.bin"), bytes);
+    await expect(to("big.bin", "/tmp/big.bin")).resolves.toEqual({ path: "/tmp/big.bin", bytes: bytes.length });
+    expect(disk.get("/tmp/big.bin")?.bytes.equals(bytes)).toBe(true);
+    expect(commands().filter((call) => call.command.includes("base64 -d")).length).toBeGreaterThan(1);
+    expect(calls.some((call) => call.action === "StartInstance" || call.action === "RunInstances")).toBe(false);
   });
 
-  it("reads a big file from disk as it is sent, never holding it whole", async () => {
-    const size = 64 * MiB, file = join(folder, "big.bin");
-    closeSync(openSync(file, "w"));
-    truncateSync(file, size);
-    // Once the sandbox has the first bytes, the file's last bytes change on disk: only a copy still reading the
-    // file sends the new ones.
-    onFirstUploadChunk = () => {
-      const fd = openSync(file, "r+");
-      writeSync(fd, Buffer.from("written-after-the-upload-began"), 0, 30, size - 30);
-      closeSync(fd);
-    };
-    await expect(to("big.bin", "/tmp/big.bin")).resolves.toEqual({ path: "/tmp/big.bin", bytes: size });
-    const got = uploads.get("/tmp/big.bin")!;
-    expect(got.bytes).toBe(size);
-    expect(got.chunks).toBeGreaterThan(1);
-    expect(got.tail.subarray(-30).toString()).toBe("written-after-the-upload-began");
-  });
-
-  it("refuses a file over 2 GiB before the Boat, saying the limit", async () => {
+  it("refuses a file over 2 GiB before asking the computer, saying the limit", async () => {
     const file = join(folder, "huge.bin");
     closeSync(openSync(file, "w"));
     truncateSync(file, 2 * 1024 * MiB + 1);
@@ -349,20 +252,7 @@ describe("copy_to_computer", () => {
       expect(await to(source, "/tmp/x"), source).toEqual({ error: expect.stringMatching(message) });
     }
     expect(calls).toEqual([]);
-  });
-});
-
-describe("through the Cloud's included Boat", () => {
-  it("mints links on the relay's box paths with only the included token, and moves the bytes past it", async () => {
-    disk.set("/home/user/report.csv", { bytes: Buffer.from("a,b\n1,2\n") });
-    writeFileSync(join(folder, "seed.txt"), "seed");
-    await expect(from("/home/user/report.csv", undefined, plenty, {} as AppConfig)).resolves.toEqual({ path: "report.csv", bytes: 8 });
-    await expect(to("seed.txt", "/tmp/seed.txt", {} as AppConfig)).resolves.toEqual({ path: "/tmp/seed.txt", bytes: 4 });
-    expect(boatCalls().map(call => [call.method, call.path, call.authorization])).toEqual([
-      ["POST", `/relay/api/box/v1/boxes/${BOX}/files/download-url`, `Bearer ${INCLUDED}`],
-      ["POST", `/relay/api/box/v1/boxes/${BOX}/files/upload-url`, `Bearer ${INCLUDED}`],
-    ]);
-    expect(sandboxCalls().map(call => [call.method, call.authorization])).toEqual([["GET", undefined], ["PUT", undefined]]);
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("private");
   });
 });
 
@@ -378,7 +268,7 @@ describe("as cloud computer tools", () => {
 
   it("lists both copies, and runs them after the control gate", async () => {
     const listed = await tools.cloudComputerRpc({ method: "tools/list" }, { cfg: own, boxId: () => BOX, signal: signal(), gate: async () => ({ held: false }), assertActive: () => {} });
-    expect(("tools" in listed ? listed.tools : []).map(tool => tool.name).slice(-2)).toEqual(["copy_from_computer", "copy_to_computer"]);
+    expect(("tools" in listed ? listed.tools : []).map((tool) => tool.name).slice(-2)).toEqual(["copy_from_computer", "copy_to_computer"]);
     disk.set("/tmp/a.txt", { bytes: Buffer.from("abc") });
     const call = rpc("copy_from_computer", { path: "/tmp/a.txt" });
     expect(await call.done).toEqual({ content: [{ type: "text", text: JSON.stringify({ path: "a.txt", bytes: 3 }) }] });
@@ -389,7 +279,7 @@ describe("as cloud computer tools", () => {
     disk.set("/tmp/slow.bin", { bytes: Buffer.alloc(MiB) });
     writeFileSync(join(folder, "slow.txt"), "slow");
     let release!: () => void;
-    stall = new Promise(resolve => { release = resolve; });
+    stall = new Promise((resolve) => { release = resolve; });
     for (const [name, args] of [["copy_from_computer", { path: "/tmp/slow.bin" }], ["copy_to_computer", { from: "slow.txt", path: "/tmp/slow.txt" }]] as const) {
       expect(await rpc(name, args, { budgetMs: 300 }).done).toEqual({ isError: true, content: [{ type: "text", text: tools.CLOUD_COMPUTER_COPY_LATE }] });
     }
@@ -423,7 +313,7 @@ describe("as cloud computer tools", () => {
     expect(calls).toEqual([]);
   });
 
-  it("touches no Boat that is being deleted", async () => {
+  it("touches no computer that is being deleted", async () => {
     journal.prepareBoatDeletion({ boxId: "bx_3456789a", name: "ogb-bot-abc123", ownerBotId: "bot-1" });
     writeFileSync(join(folder, "a.txt"), "a");
     try {

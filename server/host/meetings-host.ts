@@ -1,7 +1,7 @@
 // Meeting notes on this server: the meetings, their tools' routes, the Leave button and the computer they keep awake.
 import { MEETING_ROUTINE } from "../../shared/meetings.ts";
 import type { WidgetAction } from "../../shared/widget.ts";
-import * as boat from "../boat.ts";
+import * as boat from "../aliyun-computer.ts";
 import { saveBotAttachment } from "../bot-attachment.ts";
 import { createAgentCard } from "../chat-widgets.ts";
 import { startInBackground } from "../cloud-computer-background.ts";
@@ -118,7 +118,7 @@ export function createMeetingsHost(deps: MeetingsHostDeps, routeDeps: () => Meet
     computerOwner(botId) {
       const bot = store.bot(botId);
       if (!bot) return { error: "The bot is gone." };
-      if (!boat.boatConfigured(cfg)) return { error: "Meeting notes run on a cloud computer, and none is set up here. Add a Boat key in Settings → Computers, or use lingqitu Cloud." };
+      if (!boat.boatConfigured(cfg)) return { error: "Meeting notes run on a cloud computer, and none is set up here." };
       return deps.computerOwner(bot);
     },
     createRoutine(botId, threadId) {

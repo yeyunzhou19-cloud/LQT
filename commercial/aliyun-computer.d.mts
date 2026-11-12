@@ -26,4 +26,13 @@ export function execOnComputer(accountId: string, command: string, opts?: {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
   now?: () => Date;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+export function commandOnInstance(instanceId: string, command: string, opts?: {
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+  now?: () => Date;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut?: boolean }>;

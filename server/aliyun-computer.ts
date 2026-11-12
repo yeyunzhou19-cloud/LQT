@@ -5,6 +5,7 @@
 import type { AppConfig } from "./config.ts";
 import { computerOwnerForBot } from "./account-computer.ts";
 import {
+  commandOnInstance,
   computerConfigured as aliyunConfigured,
   deleteComputer,
   execOnComputer,
@@ -14,11 +15,14 @@ import {
   sleepComputer,
 } from "../commercial/aliyun-computer.mjs";
 import {
+  assertBoatNotDeleting,
   isolatedRemoteCommand,
   MAX_REMOTE_COMMAND_LENGTH,
   panelShotCommand,
+  SLEEPING_BOAT_STATES,
   boatTurnLifecycleAction,
   type ManagedBoatInventory,
+  type ManagedBoatInventoryInstance,
   type ManagedBoatOwner,
 } from "./boat.ts";
 
@@ -131,20 +135,59 @@ export async function execOnBoat(_cfg: AppConfig, ownerId: string, command: stri
   return { exitCode: result.exitCode, stdout: result.stdout.slice(-4000), stderr: result.stderr.slice(-2000) };
 }
 
+async function runningInstance(ownerId: string, boxId?: string): Promise<ComputerView> {
+  const accountId = accountOf(ownerId);
+  if (!accountId) throw new Error("no computer for this bot yet");
+  const machine = await findComputer(accountId, { fetch: transport });
+  if (!machine || (boxId !== undefined && machine.id !== boxId)) throw new Error("no computer for this bot yet");
+  if (boatTurnLifecycleAction(machine.state) !== "attach") throw new Error(`the cloud computer is ${machine.state}`);
+  return machine;
+}
+
+export async function runCommand(
+  _cfg: AppConfig,
+  boxId: string,
+  command: string,
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+) {
+  opts.signal?.throwIfAborted();
+  if (boxId.startsWith("bx_")) assertBoatNotDeleting(boxId);
+  const machine = await runningInstance("", boxId);
+  const timeoutMs = opts.timeoutMs ?? 120_000;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  const result = await commandOnInstance(machine.id, command, { fetch: transport, signal, timeoutMs });
+  opts.signal?.throwIfAborted();
+  return {
+    ok: result.exitCode === 0 && result.timedOut !== true,
+    exitCode: result.exitCode,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+    ...(result.timedOut ? { timedOut: true as const } : {}),
+  };
+}
+
+export async function readFileBase64(cfg: AppConfig, boxId: string, path: string, signal?: AbortSignal): Promise<string | null> {
+  const quoted = `'${path.replace(/'/g, `'\\''`)}'`;
+  const result = await runCommand(cfg, boxId, `base64 -w 0 ${quoted}`, { signal, timeoutMs: 20_000 });
+  if (!result.ok) return null;
+  const data = result.stdout.replace(/\s/g, "");
+  if (!data) return null;
+  if (Buffer.byteLength(data, "base64") > MAX_FRAME_BYTES) throw new Error("the cloud computer's frame exceeds the 8 MB limit");
+  return data;
+}
+
 export async function screenshotBoat(
   _cfg: AppConfig,
   ownerId: string,
-  _knownBoatId?: string,
+  knownBoatId?: string,
   options?: { signal?: AbortSignal; nativeSize?: boolean },
 ) {
   options?.signal?.throwIfAborted();
-  const accountId = accountOf(ownerId);
-  const machine = await findComputer(accountId, { fetch: transport });
-  if (!machine) throw new Error("no computer for this bot yet");
-  if (boatTurnLifecycleAction(machine.state) !== "attach") throw new Error(`the cloud computer is ${machine.state}`);
+  const machine = await runningInstance(ownerId, knownBoatId);
   const framePath = options?.nativeSize ? `${FRAME_PATH}.model.jpg` : FRAME_PATH;
   const shot = panelShotCommand({ framePath, nativeSize: options?.nativeSize === true });
-  const result = await execOnComputer(accountId, `${shot} && base64 -w 0 "$f"`, { fetch: transport });
+  const result = await commandOnInstance(machine.id, `${shot} && base64 -w 0 "$f"`, { fetch: transport, signal: options?.signal });
   options?.signal?.throwIfAborted();
   if (!result.stdout.includes("captured")) {
     throw new Error(result.stderr.slice(0, 200) || "screen capture failed on the cloud computer");
@@ -193,19 +236,52 @@ export async function listManagedBoats(
   }
 }
 
-export async function deleteManagedBoat(cfg: AppConfig, owners: ManagedBoatOwner[], boxId: string, confirmName: string): Promise<{ ok: true; pending?: true }> {
+export async function sleepManagedBoat(
+  cfg: AppConfig,
+  owners: ManagedBoatOwner[],
+  boxId: string,
+  claim?: (instance: ManagedBoatInventoryInstance) => (() => void) | void,
+) {
+  if (boxId.startsWith("bx_")) assertBoatNotDeleting(boxId);
   const inventory = await listManagedBoats(cfg, owners);
-  if (!inventory.available) {
-    throw new Error(inventory.problem ?? "cloud computer inventory is unavailable");
+  if (!inventory.available) throw new Error(inventory.problem ?? "cloud computer inventory is unavailable");
+  const instance = inventory.instances.find((row) => row.boxId === boxId);
+  if (!instance) throw Object.assign(new Error("no computer for this bot"), { status: 404 });
+  if (instance.inUse) throw Object.assign(new Error("this cloud computer is in use — stop its bot's work first"), { status: 409 });
+  if (!SLEEPING_BOAT_STATES.has(instance.state) && boatTurnLifecycleAction(instance.state) !== "attach") {
+    throw Object.assign(new Error(`this cloud computer cannot sleep while it is ${instance.state}`), { status: 409 });
   }
+  const release = claim?.(instance);
+  try {
+    if (!SLEEPING_BOAT_STATES.has(instance.state)) await sleepComputer(accountOf(instance.ownerBotId ?? ""), { fetch: transport });
+    return { ok: true as const };
+  } finally {
+    release?.();
+  }
+}
+
+export async function deleteManagedBoat(
+  cfg: AppConfig,
+  owners: ManagedBoatOwner[],
+  boxId: string,
+  confirmName: string,
+  claim?: (instance: ManagedBoatInventoryInstance) => (() => void) | void,
+): Promise<{ ok: true; pending?: true }> {
+  const inventory = await listManagedBoats(cfg, owners);
+  if (!inventory.available) throw new Error(inventory.problem ?? "cloud computer inventory is unavailable");
   const instance = inventory.instances.find((row) => row.boxId === boxId);
   if (!instance) return { ok: true as const };
   if (instance.inUse) throw Object.assign(new Error("this cloud computer is in use — stop its bot's work first"), { status: 409 });
   if (confirmName !== instance.name) {
     throw Object.assign(new Error("cloud computer confirmation no longer matches — refresh and try again"), { status: 409 });
   }
-  await deleteComputer(accountOf(instance.ownerBotId ?? ""), { fetch: transport });
-  return { ok: true as const };
+  const release = claim?.(instance);
+  try {
+    await deleteComputer(accountOf(instance.ownerBotId ?? ""), { fetch: transport });
+    return { ok: true as const };
+  } finally {
+    release?.();
+  }
 }
 
 export function accountInstanceName(accountId: string): string {

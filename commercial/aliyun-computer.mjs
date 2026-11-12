@@ -82,18 +82,71 @@ function mappedState(status) {
   return "error";
 }
 
-async function call(settings, method, actionParams, fetchImpl, now) {
+async function call(settings, method, actionParams, fetchImpl, now, signal) {
   const query = signedQuery(method, { Action: actionParams.Action, RegionId: settings.region, ...actionParams }, {
     accessKeyId: settings.accessKeyId,
     accessKeySecret: settings.accessKeySecret,
     now,
   });
-  const response = await fetchImpl(`${settings.endpoint}/?${query}`, { method });
+  const response = await fetchImpl(`${settings.endpoint}/?${query}`, { method, signal });
   const body = await response.json().catch(() => null);
   if (!response.ok || (body && typeof body.Code === "string")) {
-    throw refuse("provider", "云端电脑暂时打不开");
+    throw Object.assign(refuse("provider", "云端电脑暂时打不开"), { status: response.status });
   }
   return body;
+}
+
+const COMMAND_FINISHED = new Set(["Success", "Failed", "Error", "Timeout", "Cancelled", "Stopped", "PartialFailed"]);
+
+function waitForCommand(signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, 200);
+    if (!signal) return;
+    if (signal.aborted) {
+      clearTimeout(timer);
+      reject(signal.reason);
+      return;
+    }
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }, { once: true });
+  });
+}
+
+export async function commandOnInstance(instanceId, command, opts = {}) {
+  if (!instanceId) throw refuse("missing", "云端电脑暂时打不开");
+  if (!computerConfigured(opts.env)) throw refuse("unconfigured", "云端电脑还没有镜像和机器配置。");
+  const settings = computerSettings(opts.env);
+  const fetchImpl = opts.fetch ?? fetch;
+  const now = opts.now ?? (() => new Date());
+  const timeoutMs = opts.timeoutMs ?? 60_000;
+  const started = await call(settings, "POST", {
+    Action: "RunCommand",
+    Type: "RunShellScript",
+    "InstanceId.1": instanceId,
+    ContentEncoding: "Base64",
+    CommandContent: Buffer.from(command).toString("base64"),
+    Timeout: String(Math.min(86_400, Math.max(10, Math.ceil(timeoutMs / 1000)))),
+  }, fetchImpl, now, opts.signal);
+  const invokeId = started?.InvokeId;
+  if (!invokeId) throw refuse("provider", "云端电脑暂时打不开");
+  let row;
+  for (;;) {
+    opts.signal?.throwIfAborted();
+    const result = await call(settings, "GET", { Action: "DescribeInvocationResults", InvokeId: invokeId }, fetchImpl, now, opts.signal);
+    row = result?.Invocation?.InvocationResults?.InvocationResult?.[0];
+    if (COMMAND_FINISHED.has(row?.InvocationStatus)) break;
+    await waitForCommand(opts.signal);
+  }
+  const output = typeof row?.Output === "string" ? Buffer.from(row.Output, "base64").toString("utf8") : "";
+  const status = row?.InvocationStatus;
+  return {
+    exitCode: row?.ExitCode ?? (status === "Success" ? 0 : 1),
+    stdout: output,
+    stderr: typeof row?.ErrorInfo === "string" ? row.ErrorInfo : "",
+    timedOut: status === "Timeout",
+  };
 }
 
 async function describeNamed(settings, name, fetchImpl, now) {
@@ -197,16 +250,6 @@ export async function execOnComputer(accountId, command, opts = {}) {
   const now = opts.now ?? (() => new Date());
   const instance = await describeNamed(settings, instanceNameFor(accountId), fetchImpl, now);
   if (!instance || mappedState(instance.Status) !== "idle") throw refuse("unavailable", "云端电脑还没就绪");
-  const started = await call(settings, "POST", {
-    Action: "RunCommand",
-    Type: "RunShellScript",
-    InstanceId: instance.InstanceId,
-    CommandContent: Buffer.from(command).toString("base64"),
-  }, fetchImpl, now);
-  const invokeId = started?.InvokeId;
-  if (!invokeId) throw refuse("provider", "云端电脑暂时打不开");
-  const result = await call(settings, "GET", { Action: "DescribeInvocationResults", InvokeId: invokeId }, fetchImpl, now);
-  const row = result?.Invocation?.InvocationResults?.InvocationResult?.[0];
-  const output = typeof row?.Output === "string" ? Buffer.from(row.Output, "base64").toString("utf8") : "";
-  return { exitCode: row?.ExitCode ?? (row?.InvocationStatus === "Success" ? 0 : 1), stdout: output, stderr: "" };
+  const result = await commandOnInstance(instance.InstanceId, command, opts);
+  return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
 }

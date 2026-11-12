@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
-import { computerConfigured, findComputer, instanceNameFor, openComputer, percentEncode, rpcSignature, sleepComputer } from "./aliyun-computer.mjs";
+import { commandOnInstance, computerConfigured, findComputer, instanceNameFor, openComputer, percentEncode, rpcSignature, sleepComputer } from "./aliyun-computer.mjs";
 
 const SECRET = "test-secret";
 const ENV = {
@@ -90,6 +90,49 @@ test("one account gets one computer, a second account gets another, and no quota
     await sleepComputer("acct-a", { env, fetch: fetchImpl });
     assert.equal(instances.get(first.name).Status, "Stopped");
     assert.equal(computerConfigured({}), false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("a command runs on that instance and is read again until it finishes", async () => {
+  let polls = 0;
+  const calls = [];
+  const server = await listen((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const params = Object.fromEntries(url.searchParams);
+    const signature = params.Signature;
+    delete params.Signature;
+    if (signature !== rpcSignature(req.method, params, SECRET)) {
+      res.writeHead(403).end(JSON.stringify({ Code: "SignatureDoesNotMatch" }));
+      return;
+    }
+    calls.push(params.Action);
+    if (params.Action === "RunCommand") {
+      assert.equal(params["InstanceId.1"], "i-1");
+      assert.equal(params.ContentEncoding, "Base64");
+      assert.equal(Buffer.from(params.CommandContent, "base64").toString("utf8"), "printf hello");
+      assert.equal(params.InstanceId, undefined);
+      res.writeHead(200).end(JSON.stringify({ InvokeId: "inv-1" }));
+      return;
+    }
+    if (params.Action === "DescribeInvocationResults") {
+      polls += 1;
+      const done = polls > 1;
+      res.writeHead(200).end(JSON.stringify({
+        Invocation: { InvocationResults: { InvocationResult: [{ InvocationStatus: done ? "Success" : "Running", ExitCode: 0, Output: done ? Buffer.from("hello\n").toString("base64") : "" }] } },
+      }));
+      return;
+    }
+    res.writeHead(400).end(JSON.stringify({ Code: "Unknown" }));
+  });
+  const port = server.address().port;
+  const env = { ...ENV, LINGQITU_ALIYUN_ECS_ENDPOINT: `http://127.0.0.1:${port}` };
+  try {
+    const result = await commandOnInstance("i-1", "printf hello", { env, fetch: (url, init) => fetch(url, init) });
+    assert.equal(result.stdout, "hello\n");
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(calls, ["RunCommand", "DescribeInvocationResults", "DescribeInvocationResults"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
