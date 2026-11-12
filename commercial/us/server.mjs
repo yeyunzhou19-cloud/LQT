@@ -33,6 +33,8 @@ import { openComputer } from "../aliyun-computer.mjs";
 import { handleComputerDesktop } from "./computer.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
+import { computerUseAction, computerUseRequest } from "./computer-use.mjs";
+import { accountRoutineSnapshot, handleAccountRoutines, readAccountRoutines } from "./routines.mjs";
 import { fetchVideo, submitVideo, videoJob } from "./video.mjs";
 import {
   chatAsResponsesBody, chatStreamTranslator, GENERIC_ERROR, hostedResponsesBody, hostedToolSettings, publicResponse,
@@ -66,6 +68,7 @@ const spent = new Map();
 const outbox = [];
 const videos = new Map();
 const videoSettling = new Set();
+const accountRoutines = new Map();
 
 function applyUsState(saved) {
   spent.clear();
@@ -74,10 +77,12 @@ function applyUsState(saved) {
   videos.clear();
   videoSettling.clear();
   for (const job of saved?.videos ?? []) if (job && typeof job.id === "string") videos.set(job.id, job);
+  accountRoutines.clear();
+  for (const [id, row] of readAccountRoutines(saved)) accountRoutines.set(id, row);
 }
 
 function usSnapshot() {
-  return { spent: [...spent], outbox, videos: [...videos.values()] };
+  return { spent: [...spent], outbox, videos: [...videos.values()], accountRoutines: accountRoutineSnapshot(accountRoutines) };
 }
 
 export function loadUsState(file) {
@@ -214,6 +219,24 @@ export async function handleResponses(authorization, body, { passKey, env, hoste
   if (!spend(pass, now)) return refusal(409);
   await saved();
   return relayCall(pass, payload, { upstream, report, chat: false });
+}
+
+/** One screen decision. The pass pays for the model call. The action goes back to the computer that asked; this host does not click. */
+export async function handleComputerUse(authorization, body, { passKey, env, upstream, report, saved = () => {}, now = Date.now() }) {
+  const pass = bearerPass(authorization, passKey, now);
+  if (!modelPass(pass)) return refusal(401);
+  const payload = computerUseRequest(env, body);
+  if (!payload) return refusal(400);
+  if (!spend(pass, now)) return refusal(409);
+  await saved();
+  const relayed = await relayCall(pass, payload, { upstream, report, chat: false });
+  if (relayed.status !== 200 || relayed.stream) {
+    if (relayed.stream) return refusal(502);
+    return relayed;
+  }
+  const action = computerUseAction(relayed.body);
+  if (!action) return refusal(502);
+  return { status: 200, body: { action } };
 }
 
 /** One model call from a desktop build that speaks Chat Completions, answered in that shape. */
@@ -416,7 +439,19 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
     const harness = request.method === "POST" ? harnessRoutes[url.pathname] : undefined;
     const video = url.pathname === "/api/video" || VIDEO_PATH.test(url.pathname);
     const desktop = url.pathname === "/v1/computer/desktop";
-    const result = desktop
+    const routines = url.pathname === "/api/account-routines";
+    const computerUse = request.method === "POST" && url.pathname === "/v1/computer-use";
+    const result = routines
+      ? await (async () => {
+        const answered = handleAccountRoutines(request.method ?? "GET", url, body, request.headers.authorization, accountRoutines, env);
+        if (answered.status === 200 && request.method === "PUT") await persist();
+        return answered;
+      })()
+      : computerUse
+      ? await handleComputerUse(request.headers.authorization, body, {
+        passKey: keys.pass, env, upstream: (payload) => openAIResponses(env)(payload, abort.signal), report, saved: persist,
+      })
+      : desktop
       ? await handleComputerDesktop(request.method ?? "GET", request.headers.authorization, {
         passKey: keys.pass,
         openComputer: (accountId) => openComputer(accountId, { allowed: true, env }),

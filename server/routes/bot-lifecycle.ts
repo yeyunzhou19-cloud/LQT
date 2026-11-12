@@ -1,4 +1,5 @@
 import type { ProviderRegistry } from "../harness/registry.ts";
+import { localComputerOperating, stopLocalComputerOperating } from "../local-computer-operating.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -24,10 +25,14 @@ export function createBotLifecycleRoutes(deps: BotLifecycleRouteDeps): RouteHand
   return async ({ req, res, path, method, json }) => {
     let m: RegExpMatchArray | null = null;
     const routines = deps.routines();
+    if (method === "GET" && path === "/api/local-computer/operating") {
+      return json(res, 200, { operating: localComputerOperating() });
+    }
     if (method === "POST" && path === "/api/local-computer/interrupt") {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
+      stopLocalComputerOperating();
       await Promise.allSettled(
         store.bots
           .filter((bot) => bot.computer === "local")

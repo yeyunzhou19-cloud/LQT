@@ -4,6 +4,7 @@
 import { fetchLingqituBoard, fetchLingqituMe, LINGQITU_SITE_ORIGIN } from "../shared/lingqitu-service.ts";
 import { resetAccountComputers, shareAccountComputer } from "./account-computer.ts";
 import { setComputerBootCheck, setComputerQuotaCheck } from "./aliyun-computer.ts";
+import { installComputerUseDecider } from "./computer-use-client.ts";
 import { onLingqituSessionChange } from "./lingqitu-session.ts";
 
 type Source = { token: string; botIds: readonly string[] };
@@ -68,5 +69,6 @@ export function installAccountComputerSync(source: () => Source, options?: { pay
   setComputerBootCheck(() => refreshAccountComputer().then(() => undefined));
   const stop = onLingqituSessionChange(() => { void refreshAccountComputer(); });
   void refreshAccountComputer();
+  installComputerUseDecider();
   return stop;
 }

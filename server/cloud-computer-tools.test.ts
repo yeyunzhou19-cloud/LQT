@@ -2,6 +2,7 @@
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAccountComputers, shareAccountComputer } from "./account-computer.ts";
+import { setComputerUseDecider } from "./computer-use.ts";
 import type { AppConfig } from "./config.ts";
 
 const jpeg = "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==";
@@ -83,10 +84,10 @@ const rpc = (request: unknown, gate: { held: boolean; reason?: "person"; blocked
 };
 
 describe("cloud computer tools", () => {
-  it("lists the same thirteen tools for every engine", async () => {
+  it("lists the same fourteen tools for every engine", async () => {
     const listed = await rpc({ method: "tools/list", params: {} }).done as { tools: Array<{ name: string; description: string; inputSchema: { properties: Record<string, { description?: string }> } }> };
     expect(listed.tools.map(tool => tool.name)).toEqual([
-      "screenshot", "get_screen_size", "click", "move", "drag", "type_text", "key_press", "scroll", "open_url", "exec", "exec_status",
+      "screenshot", "use_screen", "get_screen_size", "click", "move", "drag", "type_text", "key_press", "scroll", "open_url", "exec", "exec_status",
       "copy_from_computer", "copy_to_computer",
     ]);
     expect(calls).toEqual([]);
@@ -243,5 +244,49 @@ describe("cloud computer tools", () => {
     expect(Date.now() - started).toBeLessThan(1_500);
     expect(commands()).toHaveLength(1);
     server.closeAllConnections();
+  });
+
+  it("does not click when no screen decider is installed", async () => {
+    setComputerUseDecider(null);
+    const result = await rpc({ method: "tools/call", params: { name: "use_screen", arguments: { instruction: "open the mail" } } }).done as { isError?: boolean; content: Array<{ text?: string }> };
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("没有点击");
+    expect(commands()).toEqual([]);
+  });
+
+  it("clicks through the existing computer tool after one screen decision", async () => {
+    let step = 0;
+    setComputerUseDecider(async () => {
+      step += 1;
+      return step === 1
+        ? { type: "click", x: 3, y: 4, button: "left", password: false }
+        : { type: "done", summary: "pressed", password: false };
+    });
+    try {
+      const result = await rpc({ method: "tools/call", params: { name: "use_screen", arguments: { instruction: "press the button" } } }).done as { isError?: boolean; content: Array<{ text?: string }> };
+      expect(result.isError).not.toBe(true);
+      expect(result.content[0]?.text).toContain("pressed");
+      expect(commands().some((call) => call.command.includes("click"))).toBe(true);
+    } finally {
+      setComputerUseDecider(null);
+    }
+  });
+
+  it("does not type into a password box the decision marks", async () => {
+    setComputerUseDecider(async () => ({ type: "type_text", text: "secret", password: true }));
+    try {
+      const result = await rpc({ method: "tools/call", params: { name: "use_screen", arguments: { instruction: "sign in" } } }).done as { content: Array<{ text?: string }> };
+      expect(result.content[0]?.text).toContain("fill_login");
+      expect(commands().some((call) => call.command.includes("xclip"))).toBe(false);
+    } finally {
+      setComputerUseDecider(null);
+    }
+  });
+
+  it("does not run a delete on the cloud computer", async () => {
+    const result = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "rm -rf /tmp/notes" } } }).done as { isError?: boolean; content: Array<{ text?: string }> };
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("点头");
+    expect(commands()).toEqual([]);
   });
 });

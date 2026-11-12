@@ -3,6 +3,7 @@
 // except Full access ("Just do it"), which is the person's grant to act without asking. The answer covers that turn
 // only. Pending asks live in memory; a card left by a previous run is closed.
 import { newId } from "./contracts.ts";
+import { markLocalComputerOperating } from "./local-computer-operating.ts";
 import { optionCardsForTools } from "./message-db.ts";
 import { buildNotification, type Notification } from "./notify.ts";
 import type { BotRecord, Store } from "./store.ts";
@@ -19,6 +20,11 @@ import {
 export interface YourComputerBus {
   store: Store;
   notify?: (notification: Notification | null) => void;
+}
+
+export function releaseLocalComputerGate<T extends { held: boolean }>(state: T, computer: string | undefined): T {
+  if (!state.held && computer === "local") markLocalComputerOperating();
+  return state;
 }
 
 export const YOUR_COMPUTER_WAITING =

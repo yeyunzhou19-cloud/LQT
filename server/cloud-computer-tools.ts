@@ -9,18 +9,21 @@ import { copyFromComputer, copyToComputer } from "./cloud-computer-files.ts";
 import type { AppConfig } from "./config.ts";
 import { controlRefusal, type ControlState } from "./control-client.ts";
 import { COMPUTER_COPY_BUDGET_MS, HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
+import { computerUseDecider, runComputerUse } from "./computer-use.ts";
 import { compileToolSchema } from "./mcp-schema-validator.ts";
+import { nodCategory } from "./nod-scope.ts";
 
 const coordinate = { type: "integer", minimum: 0, maximum: 32767 };
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []) =>
   ({ name, description, inputSchema: { type: "object", properties, required, additionalProperties: false } });
 export const CLOUD_COMPUTER_TOOLS = [
   tool("screenshot", "See the assigned cloud desktop at native pixel resolution."),
+  tool("use_screen", "Look at the cloud desktop and carry out the instruction. Clicks and typing use the computer tools on this machine. A password box is refused; use fill_login in the browser.", { instruction: { type: "string", minLength: 1, maxLength: 2000 } }, ["instruction"]),
   tool("get_screen_size", "Get the cloud desktop width and height."),
   tool("click", "Click a point on the cloud desktop.", { x: coordinate, y: coordinate, button: { type: "string", enum: ["left", "middle", "right"] }, count: { type: "integer", minimum: 1, maximum: 3 } }, ["x", "y"]),
   tool("move", "Move the cloud mouse pointer.", { x: coordinate, y: coordinate }, ["x", "y"]),
   tool("drag", "Drag on the cloud desktop.", { x: coordinate, y: coordinate, to_x: coordinate, to_y: coordinate }, ["x", "y", "to_x", "to_y"]),
-  tool("type_text", "Type Unicode text into the focused cloud application.", { text: { type: "string", maxLength: 4000 } }, ["text"]),
+  tool("type_text", "Type Unicode text into the focused cloud application. Password fields are refused. Use fill_login in the browser for a password.", { text: { type: "string", maxLength: 4000 } }, ["text"]),
   tool("key_press", "Press an X11 key or shortcut.", { key: { type: "string", pattern: "^[A-Za-z0-9_+]+$", minLength: 1, maxLength: 100 } }, ["key"]),
   tool("scroll", "Scroll at a point on the cloud desktop.", { x: coordinate, y: coordinate, direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 30 } }, ["x", "y", "direction"]),
   tool("open_url", "Request opening an HTTP or HTTPS URL in the cloud desktop browser; inspect the screen to confirm it loaded.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 } }, ["url"]),
@@ -43,6 +46,8 @@ export const CLOUD_COMPUTER_TOOLS = [
 ];
 /** A call the gate let through while no Boat had landed for the turn. */
 export const CLOUD_COMPUTER_NOT_READY = "The cloud computer is not ready. This call was not performed. Take a fresh screenshot in a moment.";
+const SCREEN_NOT_DECIDED = "看屏幕的决定还没有接上。这一步没有点击，也没有打字。";
+const DELETE_NEEDS_NOD = "删除要先点头。这一步没有执行。";
 export const CLOUD_COMPUTER_LATE = "The cloud computer did not answer in time. This call may still have run; take a fresh screenshot before repeating it.";
 export const CLOUD_COMPUTER_COPY_LATE = "The copy did not finish within 9 minutes and was stopped; nothing was changed. Make the file smaller on the cloud computer first (filter, compress or split it), then copy the parts.";
 const COPY_TOOLS = new Set(["copy_from_computer", "copy_to_computer"]);
@@ -96,7 +101,32 @@ export async function runCloudComputerTool(
     signal.throwIfAborted();
     return { content: [{ type: "image", mimeType: "image/jpeg", data: shot.png }] };
   }
+  if (name === "use_screen") {
+    const decide = computerUseDecider();
+    if (!decide) return { isError: true, content: [{ type: "text", text: SCREEN_NOT_DECIDED }] };
+    try {
+      const outcome = await runComputerUse({
+        instruction: String(args.instruction),
+        decide,
+        observe: async () => {
+          const shot = await screenshotBoat(cfg, "", boxId, { signal, nativeSize: true });
+          return { image: shot.png };
+        },
+        act: async (toolName, toolArgs) => {
+          const performed = await runCloudComputerTool(cfg, boxId, toolName, toolArgs, signal, folder);
+          const text = performed.content.find((part) => part.type === "text");
+          return { ok: performed.isError !== true, text: text && "text" in text ? text.text : "" };
+        },
+      });
+      return { isError: !outcome.ok, content: [{ type: "text", text: outcome.text }] };
+    } catch {
+      return { isError: true, content: [{ type: "text", text: SCREEN_NOT_DECIDED }] };
+    }
+  }
   const a = args;
+  if (name === "exec" && nodCategory(name, String(a.command)) === "delete") {
+    return { isError: true, content: [{ type: "text", text: DELETE_NEEDS_NOD }] };
+  }
   const mouse = `xdotool mousemove --sync ${a.x} ${a.y}`;
   let command: string;
   switch (name) {
