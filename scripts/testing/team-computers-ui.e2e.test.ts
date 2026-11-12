@@ -70,7 +70,7 @@ type Computer = { id: string; name: string; section: string | null; state: strin
     await ui("press", "--keys", "Enter");
     await click("Cloud desktop");
     await expect.poll(() => evaluate("document.activeElement?.id")).toBe("canvas-computer-name");
-    expect(await snapshot()).toContain("Your Boat plan and usage charges apply");
+    expect(await snapshot()).toContain("Creates this account's cloud computer");
     expect(await evaluate("[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Create cloud desktop')?.disabled")).toBe(true);
     await ui("type", "--ref", await ref("New cloud desktop", "textbox"), "--text", "Engineering desktop");
     expect((await receipts()).calls.every((call: { method: string }) => call.method === "GET")).toBe(true);

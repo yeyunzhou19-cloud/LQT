@@ -232,7 +232,7 @@ describe("AccessSection Works on", () => {
     fixture.config = { box: { configured: true } } as Partial<ConfigStatus>;
     const chosen = draft(makeBot({ computer: "cloud" }));
     expect(chosen.html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>(?:(?!<\/button>).)*?Cloud desktop/);
-    expect(chosen.html).toContain("Cloud backend");
+    expect(chosen.html).not.toContain("Cloud backend");
 
     const picker = nodes(chosen.tree).find((node) => (node.type as { name?: string }).name === "DraftWorksOn")!;
     let rendered: ReactNode = null;
@@ -284,7 +284,8 @@ describe("AccessSection Works on", () => {
   });
 
   it("hides the Boat or VPS choice on My Cloud, whose cloud computers are the plan's", () => {
-    expect(render(makeBot())).toContain("Cloud backend");
+    expect(render(makeBot())).not.toContain("Cloud backend");
+    expect(render(makeBot())).not.toContain("Self-hosted VPS");
     fixture.config = { cloudHome: true } as Partial<ConfigStatus>;
     expect(render(makeBot())).not.toContain("Cloud backend");
     expect(render(makeBot({ computer: "cloud" }))).not.toContain("Boat");
@@ -354,19 +355,19 @@ describe("Research (treg) card", () => {
 });
 
 describe("a VPS bot's own server", () => {
-  it("is offered on a saved VPS bot beside the default, and never while a new bot or the New bot defaults are drafted", async () => {
+  it("is not offered on a saved bot or while a new bot is drafted", async () => {
     fixture.config = { vps: { configured: true, sshAlias: "production-vps" } } as Partial<ConfigStatus>;
     const vpsBot = makeBot({ computer: "cloud", cloudBackend: "vps", vpsAlias: "alpha-vps" });
     const saved = render(vpsBot);
-    expect(saved).toContain("Server (SSH alias)");
-    expect(saved).toContain("Leave empty to use production-vps from Settings → API keys.");
-    expect(saved).toContain('value="alpha-vps"');
+    expect(saved).not.toContain("Server (SSH alias)");
+    expect(saved).not.toContain("Self-hosted VPS");
+    expect(saved).not.toContain('value="alpha-vps"');
     expect(render(makeBot({ computer: "cloud", cloudBackend: "box" }))).not.toContain("Server (SSH alias)");
     const { BotEditorContext } = await import("./BotEditorContext");
     const { api } = await import("@/state/store");
     const drafted = renderToStaticMarkup(createElement(StoreProvider, null,
       createElement(BotEditorContext.Provider, { value: { request: api, draft: true } }, createElement(AccessSection, { bot: vpsBot, derived: makeDerived() }))));
-    expect(drafted).toContain("Self-hosted VPS");
+    expect(drafted).not.toContain("Self-hosted VPS");
     expect(drafted).not.toContain("Server (SSH alias)");
   });
 });

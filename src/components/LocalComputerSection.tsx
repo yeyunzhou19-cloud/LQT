@@ -22,7 +22,7 @@ import { cn } from "@/lib/cn";
 import { localizeComputerProblem } from "@/lib/computer-messages";
 import { computerInventoryRequest, jsonPostRequest, type ComputerApiRequest } from "@/lib/computer-requests";
 import { useStore } from "@/state/store";
-import { VpsComputersCard } from "./VpsComputersCard"; import { KeysLink } from "./keys/KeysLink";
+import { KeysLink } from "./keys/KeysLink";
 
 type Action = "pull" | "run" | "start" | "stop" | "remove" | "recreate";
 
@@ -119,15 +119,6 @@ export interface VpsComputerInventoryInstance {
   ownerName: string | null;
   orphaned: boolean;
   inUse: boolean;
-}
-
-interface VpsComputerInventoryPayload {
-  configured: boolean;
-  available: boolean;
-  /** The default alias first, then each bot's own. */
-  vpsAliases: string[];
-  problem: string | null;
-  instances: VpsComputerInventoryInstance[];
 }
 
 const destinationLabelKeys: Record<LocalVmInventoryInstance["destination"], LocaleKey> = {
@@ -782,14 +773,6 @@ export function LocalComputerSection() {
   const [cloudRefreshKey, setCloudRefreshKey] = useState(0);
   const cloudInventoryRef = useRef<CloudComputerInventoryInstance[]>([]);
   const cloudOverridesRef = useRef<CloudPostActionOverrides>({});
-  const [vpsInventory, setVpsInventory] = useState<VpsComputerInventoryInstance[]>([]);
-  const [vpsConfigured, setVpsConfigured] = useState<boolean | null>(null);
-  const [vpsAliases, setVpsAliases] = useState<string[]>([]);
-  const [vpsLoading, setVpsLoading] = useState(true);
-  const [vpsError, setVpsError] = useState<string | null>(null);
-  const [vpsUnavailableReason, setVpsUnavailableReason] = useState<string | null>(null);
-  const [vpsRemovingName, setVpsRemovingName] = useState<string | null>(null);
-  const [vpsRefreshKey, setVpsRefreshKey] = useState(0);
   const [announcement, setAnnouncement] = useState("");
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -833,22 +816,6 @@ export function LocalComputerSection() {
         : (payload.problem ?? t("vm.err.cloudUnavailable")),
     );
     setCloudError(null);
-  }, []);
-
-  const refreshVpsInventory = useCallback(async (signal?: AbortSignal) => {
-    const response = await fetch(...computerInventoryRequest("vps", signal));
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error ?? t("vm.err.vpsInventory", { code: response.status }));
-    const payload = body as VpsComputerInventoryPayload;
-    setVpsInventory(Array.isArray(payload.instances) ? payload.instances : []);
-    setVpsConfigured(payload.configured === true);
-    setVpsAliases(Array.isArray(payload.vpsAliases) ? payload.vpsAliases : []);
-    setVpsUnavailableReason(
-      payload.available || !payload.configured
-        ? null
-        : (payload.problem ?? t("vm.err.vpsUnavailable")),
-    );
-    setVpsError(null);
   }, []);
 
   useEffect(() => {
@@ -916,21 +883,6 @@ export function LocalComputerSection() {
       });
     return () => controller.abort();
   }, [cloudRefreshKey, refreshCloudInventory]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setVpsLoading(true);
-    void refreshVpsInventory(controller.signal)
-      .catch((e) => {
-        if (!(e instanceof DOMException && e.name === "AbortError")) {
-          setVpsUnavailableReason(e instanceof Error ? e.message : String(e));
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setVpsLoading(false);
-      });
-    return () => controller.abort();
-  }, [refreshVpsInventory, vpsRefreshKey]);
 
   const post = async (action: Exclude<Action, "recreate">, signal: AbortSignal) => {
     const response = await fetch(`/api/local-computer/${action}`, {
@@ -1136,34 +1088,6 @@ export function LocalComputerSection() {
     }
   };
 
-  const removeVpsComputer = async (instance: VpsComputerInventoryInstance) => {
-    const shortId = vpsComputerShortId(instance.name);
-    const request = confirmComputerAction(
-      vpsComputerRemovePlan(instance),
-      (message) => window.confirm(message),
-    );
-    if (!request) return;
-    setVpsRemovingName(instance.name);
-    setVpsError(null);
-    try {
-      const response = await fetch(...request);
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error ?? t("vm.vpsRemoveError"));
-      await refreshVpsInventory();
-      setAnnouncement(
-        t("vm.announce.vpsRemoved", {
-          subject: instance.orphaned
-            ? t("vm.announce.orphanVps", { id: shortId })
-            : t("vm.confirm.ownedVps", { name: instance.ownerName ?? "" }),
-        }),
-      );
-    } catch (e) {
-      setVpsError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setVpsRemovingName(null);
-    }
-  };
-
   const c = status?.commands;
   const ready = status?.ready === true;
   const existing = status?.container !== "missing";
@@ -1194,18 +1118,6 @@ export function LocalComputerSection() {
         onRefresh={() => setCloudRefreshKey((key) => key + 1)}
         onSleep={(instance) => void actOnCloudComputer("sleep", instance)}
         onDelete={(instance) => void actOnCloudComputer("delete", instance)}
-      />
-
-      <VpsComputersCard
-        instances={vpsInventory}
-        configured={vpsConfigured}
-        aliases={vpsAliases}
-        loading={vpsLoading}
-        removingName={vpsRemovingName}
-        error={vpsError}
-        unavailableReason={vpsUnavailableReason}
-        onRefresh={() => setVpsRefreshKey((key) => key + 1)}
-        onRemove={(instance) => void removeVpsComputer(instance)}
       />
 
       <MacLocalControl />

@@ -9,6 +9,7 @@ import {
   saveUsState, usConfigProblems,
 } from "./server.mjs";
 import { chatAsResponsesBody, hostedResponsesBody, hostedToolSettings } from "./responses.mjs";
+import { handleComputerDesktop } from "./computer.mjs";
 
 const shenzhen = newKeyPair();
 const us = newKeyPair();
@@ -378,4 +379,39 @@ test("a video is submitted and fetched, and a failed submit is reported so the h
   assert.equal(failed.status, 502);
   assert.equal(reports.at(-1).ok, false);
   assert.equal((await handleVideo("POST", "/api/video", { pass: signPass(szPrivate, { uid: "u", tid: "v", kind: "video" }), job: "x" }, { ...deps, env: {} })).status, 503);
+});
+
+test("a screen pass opens the computer on the US host and cannot buy a model call", async () => {
+  const pass = signPass(szPrivate, { uid: "acct-1", tid: "dsk-1", kind: "screen" }, 1_000);
+  const chat = await handleUs("POST", "/api/chat", { pass, taskId: "dsk-1", messages: hi }, { passKey, complete: upstream, report: noReport, now: 1_000 });
+  assert.equal(chat.status, 401);
+  const model = await handleResponses(`Bearer ${pass}`, { input: "hi" }, { passKey, env, upstream, report: noReport, now: 1_000 });
+  assert.equal(model.status, 401);
+  let opened = 0;
+  const screen = await handleComputerDesktop("GET", `Bearer ${pass}`, {
+    passKey,
+    now: 1_000,
+    openComputer: async (uid) => {
+      opened += 1;
+      assert.equal(uid, "acct-1");
+      return { joinUrl: "https://203.0.113.10:6901/" };
+    },
+  });
+  assert.equal(screen.status, 200);
+  assert.equal(screen.body.url, `https://203.0.113.10:6901/#${pass}`);
+  assert.equal(screen.body.accountId, "acct-1");
+  const missing = await handleComputerDesktop("GET", "Bearer no", {
+    passKey,
+    now: 1_000,
+    openComputer: async () => { opened += 1; return { joinUrl: "https://203.0.113.10:6901/" }; },
+  });
+  assert.equal(missing.status, 401);
+  assert.equal(opened, 1);
+  const unpaid = await handleComputerDesktop("GET", `Bearer ${pass}`, {
+    passKey,
+    now: 1_000,
+    openComputer: async () => { const error = new Error("quota"); error.code = "quota"; throw error; },
+  });
+  assert.equal(unpaid.status, 402);
+  assert.equal(unpaid.body.url, undefined);
 });

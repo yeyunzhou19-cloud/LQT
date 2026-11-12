@@ -73,7 +73,7 @@ import {
 import { avatarImageStatus } from "./avatar-image.ts";
 import { imageGenerationReady } from "./image-generation.ts";
 import { createImageToolRoutes } from "./routes/image-tools.ts"; import { createMeetingsHost } from "./host/meetings-host.ts";
-import { createImageSettingsRoutes } from "./routes/image-settings.ts"; import { onLingqituSessionChange } from "./lingqitu-session.ts";
+import { createImageSettingsRoutes } from "./routes/image-settings.ts"; import { lingqituSession, onLingqituSessionChange } from "./lingqitu-session.ts";
 import { fitsOnOneLine, parseBotProfilePatch } from "./bot-profile.ts";
 import { routeDirectTurn } from "./turn-route.ts"; import { QuickModelFallback } from "./quick-model-fallback.ts"; import { COMPUTER_JOURNAL_PATH, createSavedSteps, personRequest, savedStepsEnabled } from "./saved-steps/saved-steps.ts";
 import { groupTurnCwd } from "./room-cwd.ts";
@@ -93,7 +93,7 @@ import { runtimeRequestCardFields } from "./request-card.ts";
 import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
 import { chosenPlace, pickComputer } from "./computer-selection.ts";
-import * as boat from "./boat.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
+import * as boat from "./aliyun-computer.ts"; import { computerOwnerForBot } from "./account-computer.ts"; import { installAccountComputerSync } from "./account-computer-session.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts";
 import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "./data/instructions.ts";
@@ -2798,7 +2798,7 @@ const store = new Store(
   (instanceId) => registry.cliTarget(instanceId)?.driverKind,
   () => appLanguage() ?? Intl.DateTimeFormat().resolvedOptions().locale,
   () => sharedMembership() ? undefined : cfg.profile?.name,
-);
+); installAccountComputerSync(() => ({ token: lingqituSession(), botIds: store.bots.map((bot) => bot.id) }));
 const outsideLineage = createOutsideLineage({
   home: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), solo: () => cloudHome?.solo() === true, store,
   confinedNow: (threadId) => guestDrivenTurns.has(threadId), activeRun: activeRoutineRunForThread,
@@ -5920,15 +5920,15 @@ function claimedBoatId(capability: InternalCapability): string | undefined {
 
 /** The Cloud place is the consent boundary to create or wake a Boat (which un-pauses billing); Auto never reaches here. */
 async function attachBotBoat(bot: BotRecord, owner: TurnOwner, start: { budgetMs: number; onSeated: () => void; existingOnly?: boolean }) {
-  // Claim before any network await so setup itself cannot race another turn.
-  await bindTurnComputer(owner, `computer:box-bot:${bot.id}`, true);
+  const ownerId = computerOwnerForBot(bot.id); // Claim before any network await so setup itself cannot race another turn.
+  await bindTurnComputer(owner, `computer:box-bot:${ownerId}`, true);
   start.onSeated();
   const machine = await withinBudget(cloudComputerPower.start(bot, owner, { existingOnly: start.existingOnly, budgetMs: start.budgetMs }), start.budgetMs, CLOUD_COMPUTER_DID_NOT_START);
   if (!machine) return null;
   await bindTurnComputer(owner, `computer:box:${machine.id}`);
   return {
     boxId: machine.id as string,
-    capture: () => boat.screenshotBoat(cfg, bot.id, machine.id),
+    capture: () => boat.screenshotBoat(cfg, ownerId, machine.id),
   };
 }
 
@@ -15306,7 +15306,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (computerProviderConfigTransitions.has(remoteProvider)) {
         return json(res, 409, { error: providerTransitionMessage(remoteProvider) });
       }
-      if (boatLifecycleBusyBots.has(botId)) {
+      const computerId = computerOwnerForBot(botId); if (boatLifecycleBusyBots.has(computerId)) {
         return json(res, 409, { error: "this bot's cloud computer is being changed — wait for it to finish" });
       }
       const teamComputer = inheritedTeamComputer(bot);
@@ -15388,24 +15388,24 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (m[2] === "screenshot") {
         res.setHeader("cache-control", "private, no-store");
-        try { return json(res, 200, await computerPreviews.capture(botId, () => boat.screenshotBoat(cfg, botId))); }
-        finally { cloudComputerPower.used(botId); }
+        try { return json(res, 200, await computerPreviews.capture(computerId, () => boat.screenshotBoat(cfg, computerId))); }
+        finally { cloudComputerPower.used(computerId); }
       }
-      const releaseComputerLifecycle = claimBotComputerLifecycle(botId, m[2] === "join");
+      const releaseComputerLifecycle = claimBotComputerLifecycle(computerId, m[2] === "join");
       try {
         switch (m[2]) {
           case "provision":
-            return json(res, 200, await boat.provisionBoat(cfg, botId, bot.name));
+            return json(res, 200, await boat.provisionBoat(cfg, computerId, bot.name));
           case "join":
-            return json(res, 200, await (activeBoatTurn || (threadPreview && bot.computer !== "cloud") ? boat.joinReadyBoat(cfg, botId) : boat.joinBoat(cfg, botId)));
+            return json(res, 200, await (activeBoatTurn || (threadPreview && bot.computer !== "cloud") ? boat.joinReadyBoat(cfg, computerId) : boat.joinBoat(cfg, computerId)));
           case "sleep":
-            return json(res, 200, await boat.sleepBoat(cfg, botId));
+            return json(res, 200, await boat.sleepBoat(cfg, computerId));
           case "exec":
-            return json(res, 200, await boat.execOnBoat(cfg, botId, boatCommand ?? ""));
+            return json(res, 200, await boat.execOnBoat(cfg, computerId, boatCommand ?? ""));
         }
       } finally {
         releaseComputerLifecycle();
-        if (m[2] !== "sleep") cloudComputerPower.used(botId);
+        if (m[2] !== "sleep") cloudComputerPower.used(computerId);
       }
     }
 

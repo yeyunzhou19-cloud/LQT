@@ -17,6 +17,7 @@
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
+import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
@@ -53,7 +54,9 @@ const tasks = new Map();
 const accounts = new Map();
 const orders = new Map();
 const feedback = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback };
+const desktops = new Map();
+const computers = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers };
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
 const FEEDBACK_KEPT = 5000;
@@ -467,6 +470,45 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     user.turns -= TASK_HOLD;
     tasks.set(task.id, task);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass: signPass(key, { uid: user.id, tid: task.id, kind: "video" }, now), turns: user.turns, total: user.total } };
+  }
+  if (method === "POST" && path === "/api/cloud/desktops") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const paired = pairDesktop(desktops, computers, user.id, now);
+    if (paired.error) return { status: 409, body: { ok: false, message: "配对的桌面已经够多了" } };
+    return { status: 200, body: { ok: true, desktop: paired.desktop, token: paired.token, computer: { id: paired.computer.id } } };
+  }
+  const repairMatch = path.match(/^\/api\/cloud\/desktops\/([^/]+)\/repair$/);
+  if (method === "POST" && repairMatch) {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const repaired = repairDesktop(desktops, computers, user.id, decodeURIComponent(repairMatch[1]), now);
+    if (repaired.error === "missing") return { status: 404, body: { ok: false, message: "这台桌面已经失效" } };
+    if (repaired.error) return { status: 409, body: { ok: false, message: "配对的桌面已经够多了" } };
+    return { status: 200, body: { ok: true, desktop: repaired.desktop, token: repaired.token, computer: { id: repaired.computer.id } } };
+  }
+  const desktopMatch = path.match(/^\/api\/cloud\/desktops\/([^/]+)$/);
+  if (method === "DELETE" && desktopMatch) {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (!revokeDesktop(desktops, user.id, decodeURIComponent(desktopMatch[1]))) return { status: 404, body: { ok: false, message: "这台桌面已经失效" } };
+    return { status: 200, body: { ok: true } };
+  }
+  if (method === "GET" && path === "/api/cloud/computer") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const computer = accountComputer(computers, user.id);
+    return { status: 200, body: { ok: true, computer: computer ? { id: computer.id } : null, desktops: listDesktops(desktops, user.id) } };
+  }
+  if (method === "POST" && path === "/api/cloud/computer/screen") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const desktopId = String(body.desktopId ?? "");
+    if (!desktopOwned(desktops, user.id, desktopId)) return { status: 404, body: { ok: false, message: "这台桌面已经失效" } };
+    if (!canStartComputer(user)) return { status: 402, body: { ok: false, message: "还没购买额度，云端电脑不会开机。" } };
+    const key = payKeys().pass;
+    if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: true, pass: signPass(key, { uid: user.id, tid: desktopId, kind: "screen" }, now) } };
   }
   if (method === "POST" && path === "/api/cloud/usage") {
     const report = readUsage(payKeys().usage, body.report);

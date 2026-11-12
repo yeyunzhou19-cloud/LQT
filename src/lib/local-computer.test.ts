@@ -309,6 +309,6 @@ describe("what the person reads about using this computer", () => {
     expect(shown.length).toBeGreaterThan(40);
     for (const [key, text] of shown) expect(text, key).not.toMatch(/DevTools|profile[- ]access|grant\b|bind to|\bCUA\b|Cua Driver|Boat key/i);
     // Boat makes the cloud desktops, and is named where they are offered.
-    expect((en as Record<string, string>)["place.view.ccNeedsKey.line"]).toContain("from Boat");
+    expect((en as Record<string, string>)["place.view.ccNeedsKey.line"]).toContain("one cloud computer");
   });
 });

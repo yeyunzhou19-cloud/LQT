@@ -29,6 +29,8 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
+import { openComputer } from "../aliyun-computer.mjs";
+import { handleComputerDesktop } from "./computer.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 import { fetchVideo, submitVideo, videoJob } from "./video.mjs";
@@ -127,7 +129,8 @@ export function usConfigProblems(env = process.env) {
   });
 }
 
-/** The built-in tools a call made with this pass may use: a turn's, never a helper's. */
+/** The built-in tools a call made with this pass may use: a turn's, never a helper's. A screen pass is not a model call. */
+const modelPass = (pass) => pass && (pass.kind === "turn" || pass.kind === "helper");
 const toolsFor = (pass, hosted) => pass.kind === "turn" ? hosted : [];
 
 export async function handleUs(method, path, body, { passKey, complete, report, saved = () => {}, now = Date.now() }) {
@@ -135,7 +138,7 @@ export async function handleUs(method, path, body, { passKey, complete, report, 
   if (method !== "POST" || (path !== "/api/chat" && path !== "/api/cloud/run")) return refusal(404);
   if (body.model !== undefined) return refusal(400);
   const pass = readPass(passKey, body.pass, now);
-  if (!pass || pass.kind === "video" || pass.tid !== body.taskId) return refusal(401);
+  if (!modelPass(pass) || pass.tid !== body.taskId) return refusal(401);
   const messages = messagesOf(body);
   if (!messages.length) return refusal(400);
   if (!spend(pass, now)) return refusal(409);
@@ -205,7 +208,7 @@ function bearerPass(authorization, passKey, now) {
 /** One harness model call over the Responses API. */
 export async function handleResponses(authorization, body, { passKey, env, hosted = [], upstream, report, saved = () => {}, now = Date.now() }) {
   const pass = bearerPass(authorization, passKey, now);
-  if (!pass || pass.kind === "video") return refusal(401);
+  if (!modelPass(pass)) return refusal(401);
   const payload = hostedResponsesBody(body, env, toolsFor(pass, hosted));
   if (!payload) return refusal(400);
   if (!spend(pass, now)) return refusal(409);
@@ -216,7 +219,7 @@ export async function handleResponses(authorization, body, { passKey, env, hoste
 /** One model call from a desktop build that speaks Chat Completions, answered in that shape. */
 export async function handleChatCompletions(authorization, body, { passKey, env, hosted = [], upstream, report, saved = () => {}, now = Date.now() }) {
   const pass = bearerPass(authorization, passKey, now);
-  if (!pass || pass.kind === "video") return refusal(401);
+  if (!modelPass(pass)) return refusal(401);
   const payload = chatAsResponsesBody(body, env, textOnlyTools(toolsFor(pass, hosted)));
   if (!payload) return refusal(400);
   if (!spend(pass, now)) return refusal(409);
@@ -412,7 +415,13 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
     response.on("close", () => abort.abort());
     const harness = request.method === "POST" ? harnessRoutes[url.pathname] : undefined;
     const video = url.pathname === "/api/video" || VIDEO_PATH.test(url.pathname);
-    const result = video
+    const desktop = url.pathname === "/v1/computer/desktop";
+    const result = desktop
+      ? await handleComputerDesktop(request.method ?? "GET", request.headers.authorization, {
+        passKey: keys.pass,
+        openComputer: (accountId) => openComputer(accountId, { allowed: true, env }),
+      })
+      : video
       ? await handleVideo(request.method ?? "GET", url.pathname, body, { passKey: keys.pass, env, submit: (job) => submitVideo(job, env), fetchJob, report, saved: persist })
       : harness
       ? await harness(request.headers.authorization, body, {

@@ -444,7 +444,7 @@ describe("Where the bot works", () => {
   it("offers the one next action for the chosen place, and a User is told to ask an Admin", () => {
     fixture.config = { ...fixture.config, box: { configured: false } };
     const rendered = render(makeBot({ computer: "cloud" }));
-    expect(placeLine(rendered)).toBe("Bots here can get their own cloud desktops from Boat, a paid service.Connect Boat");
+    expect(placeLine(rendered)).toBe("This account has one cloud computer.Account computer");
     (rendered.nodes.find((node) => node.props["data-testid"] === "place-action")!.props.onClick as () => void)();
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "connections" });
 
@@ -452,30 +452,16 @@ describe("Where the bot works", () => {
     fixture.values = [];
     phaseIndex = -1;
     const user = render(makeBot({ computer: "cloud" }));
-    expect(placeLine(user)).toBe("Bots here can get their own cloud desktops from Boat, a paid service. Ask an Admin to change it.");
+    expect(placeLine(user)).toBe("This account has one cloud computer. Ask an Admin to change it.");
     expect(user.nodes.some((node) => node.props["data-testid"] === "place-action")).toBe(false);
   });
 
-  it("saves a Boat key pasted into the panel as one from the Computer panel", () => {
+  it("does not ask for a computer key in the panel", () => {
     fixture.config = { ...fixture.config, box: { configured: false } };
     fixture.seed = { phase: "unconfigured", resolved: { botId: "scout", threadId: "thread-scout", computer: "cloud", cloudBackend: "box" } };
-    const rows = render(makeBot({ computer: "cloud" })).nodes.filter((node) => node.type === KeyRow);
-    expect(rows.map((node) => ({ id: node.props.id, via: node.props.via }))).toEqual([{ id: "box", via: "computer_panel" }]);
-  });
-
-  it("keeps a Boat key saved in the panel in view, masked and connected, after the panel moves on", () => {
-    fixture.config = { ...fixture.config, box: { configured: false } };
-    fixture.seed = { phase: "unconfigured", resolved: { botId: "scout", threadId: "thread-scout", computer: "cloud", cloudBackend: "box" } };
-    const before = render(makeBot({ computer: "cloud" }));
-    const saved = before.nodes.find((node) => node.type === KeyRow)!.props.onSaved as (configured: boolean) => void;
-    saved(true);
-    fixture.values[phaseIndex] = "checking";
-    fixture.config = { ...fixture.config, box: { configured: true, last4: "c3d4" } };
-    const after = render(makeBot({ computer: "cloud" }));
-    expect(after.nodes.filter((node) => node.type === KeyRow).map((node) => node.props.id)).toEqual(["box"]);
-    expect(after.html).toContain("••••••••c3d4");
-    expect(after.html).toContain(">Connected<");
-    expect(after.html).toContain("data-key-replace");
+    const rendered = render(makeBot({ computer: "cloud" }));
+    expect(rendered.nodes.filter((node) => node.type === KeyRow)).toEqual([]);
+    expect(rendered.html).not.toContain("boat.dev");
   });
 
   it("dispatches exactly what the Advanced picker dispatches for each place", () => {
@@ -653,38 +639,20 @@ describe("Technical controls", () => {
     expect(advanced.buttons.some((node) => node.props.title === "Delete Scout's VM" || /Delete/.test(text(node.props.children)))).toBe(true);
   });
 
-  it("turns VPS setup into one friendly line, its start button and the cloud computer choice", () => {
+  it("does not offer a self-hosted server, its start button, or its settings", () => {
     fixture.seed = { phase: "vps-stopped", resolved: { botId: "scout", threadId: "thread-scout", computer: "cloud", cloudBackend: "vps" } };
     const vps = () => makeBot({ computer: "cloud", cloudBackend: "vps" });
     const simple = render(vps());
-    expect(simple.html).toContain("Scout&#x27;s desktop needs a setup step first.");
-    expect(simple.button("Start the desktop on your VPS")).toBeDefined();
-    expect(simple.button("Show advanced controls")).toBeUndefined();
-    expect(simple.button("Open VPS settings")).toBeUndefined();
-    const choices = simple.nodes.find((node) => node.type === SimpleVpsChoices)!;
+    expect(simple.html).not.toContain("Start the desktop on your VPS");
     expect(simple.html).not.toContain("Start VPS automatically");
-    (choices.props.onBackend as (backend: string) => void)("box");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateBot", botId: "scout", patch: { cloudBackend: "box" } });
-
+    expect(simple.button("Start the desktop on your VPS")).toBeUndefined();
+    expect(simple.button("Open VPS settings")).toBeUndefined();
+    expect(simple.nodes.some((node) => node.type === SimpleVpsChoices)).toBe(false);
     fixture.advanced = true;
     fixture.values = [];
     phaseIndex = -1;
     const advanced = render(vps());
-    expect(advanced.buttons.some((node) => /VPS/.test(text(node.props.children)))).toBe(true);
-    expect(advanced.button("Show advanced controls")).toBeUndefined();
+    expect(advanced.buttons.some((node) => /VPS/.test(text(node.props.children)))).toBe(false);
     expect(advanced.nodes.some((node) => node.type === SimpleVpsChoices)).toBe(false);
-  });
-
-  it("offers a bot that picks its own place auto-start beside a stopped VPS, and the VPS's settings where Simple has no fix", () => {
-    fixture.seed = { phase: "vps-unconfigured", resolved: { botId: "scout", threadId: "thread-scout", computer: undefined, cloudBackend: "vps" } };
-    const simple = render(makeBot({ cloudBackend: "vps" }));
-    expect(simple.html).toContain("Start VPS automatically");
-    expect(simple.button("Start the desktop on your VPS")).toBeUndefined();
-    (simple.nodes.find((node) => node.type === SimpleVpsChoices)!.props.onAutoStart as () => void)();
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateBot", botId: "scout", patch: { autoStartVps: true } });
-    expect(simple.button("Show advanced controls")).toBeUndefined();
-    (simple.button("Open VPS settings")!.props.onClick as () => void)();
-    expect(fixture.setAdvancedMode).not.toHaveBeenCalled();
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleAppSettings", open: true, section: "connections" });
   });
 });
