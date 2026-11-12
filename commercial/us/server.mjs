@@ -503,6 +503,7 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
           passKey: keys.pass,
           env,
           allowed: computerConfigured(env),
+          routines: accountRoutines,
           onDeleted: (accountId) => power.forget(accountId),
         });
         if (answered.status === 200) await persist();

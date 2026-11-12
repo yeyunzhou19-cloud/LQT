@@ -1,5 +1,6 @@
 /** Per-account computer, disk, and session records on the US host.
- * Deletion removes those records. A live Aliyun DeleteInstance runs only when `allowed` is true
+ * Deletion removes those records and that account's issued routines, so a later wake has nothing to start.
+ * A live Aliyun DeleteInstance runs only when `allowed` is true
  * and the six Aliyun settings are present; otherwise no request is made. */
 
 import { randomBytes } from "node:crypto";
@@ -70,6 +71,7 @@ export async function handleAccountDelete(authorization, records, opts = {}) {
   const pass = readPass(opts.passKey, token, opts.now ?? Date.now());
   if (!pass || pass.kind !== "delete") return { status: 401, body: { ok: false } };
   const removed = deleteAccountRecords(records, pass.uid);
+  removed.routines = opts.routines?.delete(pass.uid) === true;
   const remote = await destroyComputer(pass.uid, { allowed: opts.allowed === true, env: opts.env, fetch: opts.fetch });
   if (opts.onDeleted) opts.onDeleted(pass.uid);
   return { status: 200, body: { ok: true, removed, remote: remote.remote === true } };

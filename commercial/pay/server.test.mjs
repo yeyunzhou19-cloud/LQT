@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:http";
 import test from "node:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alipayPublicKey, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
-import { credit, grantPack, handlePay, loadPayState, payConfigProblems, payMail, savePayState } from "./server.mjs";
+import { completeAccountDelete, credit, grantPack, handlePay, loadPayState, payConfigProblems, payMail, savePayState, usDeleteOrigin } from "./server.mjs";
 
 const TEST_CODES = { testPhoneCodes: true };
 const MAIL = { mail: true };
@@ -458,9 +459,10 @@ function signedNotify(params) {
   return { ...params, sign_type: "RSA2", sign };
 }
 
-test("a verified one-shot notify grants quota once, and a bad signature, a mismatch, or a recurring notify does not", () => {
+test("a verified notify does not pay the order or grant quota while payments are closed", () => {
   const created = signUp("alipay@b.c");
   const authorization = `Bearer ${created.body.token}`;
+  credit(created.body.user.id, 3);
   const placed = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization);
   const order = placed.body.order;
   assert.equal(order.status, "pending");
@@ -469,11 +471,15 @@ test("a verified one-shot notify grants quota once, and a bad signature, a misma
   const opts = { alipayPublicKey: alipayKey };
   const paid = signedNotify({ out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS" });
   const first = handlePay("POST", "/api/alipay/notify", paid, "", clock, opts);
-  assert.equal(first.body, "success");
-  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+  assert.equal(first.body, "failure");
+  const after = handlePay("GET", `/api/orders/${order.id}`, {}, authorization).body.order;
+  assert.equal(after.status, "pending");
+  assert.equal(after.paidAt, undefined);
+  assert.equal(after.granted, undefined);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 3);
   const again = handlePay("POST", "/api/alipay/notify", paid, "", clock, opts);
-  assert.equal(again.body, "success");
-  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+  assert.equal(again.body, "failure");
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 3);
   const forged = handlePay("POST", "/api/alipay/notify", { ...paid, total_amount: "71.00" }, "", clock, opts);
   assert.equal(forged.body, "failure");
   const recurring = signedNotify({ out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS", agreement_no: "a-1" });
@@ -482,33 +488,40 @@ test("a verified one-shot notify grants quota once, and a bad signature, a misma
   const mismatch = signedNotify({ out_trade_no: other.body.order.id, total_amount: "1.00", trade_status: "TRADE_SUCCESS" });
   assert.equal(handlePay("POST", "/api/alipay/notify", mismatch, "", clock, opts).body, "failure");
   assert.equal(handlePay("GET", `/api/orders/${other.body.order.id}`, {}, authorization).body.order.status, "pending");
-  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 3);
 });
 
-test("awake time is frozen, settled, and refunded, and asleep time does not move the balance", () => {
+test("awake time moves only from a signed note, and a login cannot start or stop it", () => {
   const created = signUp("awake@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const uid = created.body.user.id;
   credit(uid, 5);
   const rate = { awakeMsPerUnit: 1000, idleMs: 1000 };
   const at = clock;
-  const start = handlePay("POST", "/api/cloud/computer/awake", { phase: "start", elapsed: 999999 }, authorization, at, rate);
+  const note = (n, phase) => ({ report: signAwake(privateKey(us.privateKey), { uid, n, phase }) });
+  const session = handlePay("POST", "/api/cloud/computer/awake", { phase: "start", elapsed: 999999 }, authorization, at, rate);
+  assert.equal(session.status, 404);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at).body.turns, 5);
+  const start = handlePay("POST", "/api/cloud/awake", note(1, "start"), "", at, rate);
   assert.equal(start.body.ok, true);
   assert.equal(start.body.turns, 4);
-  const again = handlePay("POST", "/api/cloud/computer/awake", { phase: "start" }, authorization, at + 100, rate);
+  const again = handlePay("POST", "/api/cloud/awake", note(2, "start"), "", at + 100, rate);
   assert.equal(again.body.started, false);
   assert.equal(again.body.turns, 4);
-  const stop = handlePay("POST", "/api/cloud/computer/awake", { phase: "stop" }, authorization, at + 2500, rate);
+  const steered = handlePay("POST", "/api/cloud/computer/awake", { phase: "stop" }, authorization, at + 100, rate);
+  assert.equal(steered.status, 404);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at + 100).body.turns, 4);
+  const stop = handlePay("POST", "/api/cloud/awake", note(1, "stop"), "", at + 2500, rate);
   assert.equal(stop.body.asleep, false);
   assert.equal(stop.body.charged, 3);
   assert.equal(stop.body.turns, 2);
-  const asleep = handlePay("POST", "/api/cloud/computer/awake", { phase: "stop" }, authorization, at + 9_000, rate);
+  const asleep = handlePay("POST", "/api/cloud/awake", note(3, "stop"), "", at + 9_000, rate);
   assert.equal(asleep.body.asleep, true);
   assert.equal(asleep.body.charged, 0);
   assert.equal(handlePay("GET", "/api/board", {}, authorization, at + 9_000).body.turns, 2);
-  const quiet = handlePay("POST", "/api/cloud/computer/awake", { phase: "start" }, authorization, at + 9_000, {});
+  const quiet = handlePay("POST", "/api/cloud/awake", note(4, "start"), "", at + 9_000, {});
   assert.equal(quiet.body.turns, 2);
-  const still = handlePay("POST", "/api/cloud/computer/awake", { phase: "stop" }, authorization, at + 99_000, {});
+  const still = handlePay("POST", "/api/cloud/awake", note(4, "stop"), "", at + 99_000, {});
   assert.equal(still.body.turns, 2);
 });
 
@@ -555,7 +568,7 @@ test("support answers with the order and the balance for a tracking number, and 
   assert.equal(handlePay("POST", "/api/support", { tracking: "missing" }, "").status, 404);
 });
 
-test("deleting the account removes the Shenzhen login and keeps the order lookup", () => {
+test("deleting the account removes the Shenzhen login and keeps the order lookup", async () => {
   const created = signUp("gone@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const other = handlePay("POST", "/api/auth/login", { email: "gone@b.c", password: "long-enough" }, "");
@@ -563,9 +576,15 @@ test("deleting the account removes the Shenzhen login and keeps the order lookup
   const paired = handlePay("POST", "/api/cloud/desktops", {}, authorization, clock);
   assert.equal(handlePay("POST", "/api/account/delete", {}, authorization).status, 400);
   assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 200);
-  const deleted = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock);
+  const pending = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock);
+  assert.equal(pending.body.ok, true);
+  assert.equal(pending.body.pass, undefined);
+  assert.equal(usDeleteOrigin({}), null);
+  let called = 0;
+  const deleted = await completeAccountDelete(pending, { fetch: () => { called += 1; return Promise.reject(new Error("called")); } });
+  assert.equal(called, 0);
   assert.equal(deleted.body.ok, true);
-  assert.equal(readPass(passKey, deleted.body.pass, clock)?.kind, "delete");
+  assert.equal(deleted.body.pass, undefined);
   assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 401);
   assert.equal(handlePay("GET", "/api/auth/me", {}, `Bearer ${other.body.token}`).status, 401);
   assert.equal(handlePay("GET", "/api/cloud/computer", {}, authorization).status, 401);
@@ -575,4 +594,38 @@ test("deleting the account removes the Shenzhen login and keeps the order lookup
   assert.equal(found.body.usage.turns, null);
   assert.equal(JSON.stringify(found.body).includes("gone@b.c"), false);
   assert.equal(JSON.stringify(deleted.body).includes(paired.body.token), false);
+});
+
+test("a set US origin receives the delete pass before the Shenzhen account is removed", async () => {
+  const created = signUp("relay@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const seen = [];
+  const server = createServer((request, response) => {
+    seen.push({ method: request.method, path: request.url, authorization: request.headers.authorization });
+    response.writeHead(request.url === "/api/account/delete" ? 200 : 404);
+    response.end("{}");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const origin = usDeleteOrigin({ LINGQITU_US_ORIGIN: `http://127.0.0.1:${server.address().port}` });
+    const pending = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock);
+    const refused = await completeAccountDelete(pending, {
+      origin,
+      fetch: async () => ({ ok: false }),
+    });
+    assert.equal(refused.status, 502);
+    assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 200);
+    const deleted = await completeAccountDelete(pending, { origin });
+    assert.equal(deleted.body.ok, true);
+    assert.equal(deleted.body.pass, undefined);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].method, "POST");
+    assert.equal(seen[0].path, "/api/account/delete");
+    assert.equal(readPass(passKey, seen[0].authorization.replace(/^Bearer /, ""), clock)?.kind, "delete");
+    assert.equal(readPass(passKey, seen[0].authorization.replace(/^Bearer /, ""), clock)?.uid, created.body.user.id);
+    assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 401);
+    assert.equal(usDeleteOrigin({ LINGQITU_US_ORIGIN: "http://192.0.2.1" }), null);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 import { rpcSignature } from "../aliyun-computer.mjs";
+import { dueAccounts } from "../computer-power.mjs";
 import { newKeyPair, privateKey, publicKey, signPass } from "../pass.mjs";
 import { emptyAccountRecords, handleAccountDelete, rememberAccountComputer } from "./account.mjs";
 
@@ -28,13 +29,19 @@ test("deleting an account drops its computer, disk, and sessions, and does not c
   const records = emptyAccountRecords();
   rememberAccountComputer(records, "acct-a", 1_000);
   rememberAccountComputer(records, "acct-b", 1_000);
+  const routines = new Map([
+    ["acct-a", { accountId: "acct-a", routines: [{ enabled: true, nextRunAt: 1_000 }] }],
+    ["acct-b", { accountId: "acct-b", routines: [{ enabled: true, nextRunAt: 1_000 }] }],
+  ]);
   assert.equal(records.sessions.size, 2);
+  assert.equal(dueAccounts(routines, 1_000).includes("acct-a"), true);
   let fetches = 0;
   const blocked = await handleAccountDelete(`Bearer ${pass}`, records, {
     passKey,
     now: 1_000,
     allowed: false,
     env: ENV,
+    routines,
     fetch: () => { fetches += 1; return Promise.reject(new Error("called")); },
   });
   assert.equal(blocked.status, 200);
@@ -43,6 +50,10 @@ test("deleting an account drops its computer, disk, and sessions, and does not c
   assert.equal(blocked.body.removed.computer, true);
   assert.equal(blocked.body.removed.disk, true);
   assert.equal(blocked.body.removed.sessions, 1);
+  assert.equal(blocked.body.removed.routines, true);
+  assert.equal(routines.has("acct-a"), false);
+  assert.equal(dueAccounts(routines, 1_000).includes("acct-a"), false);
+  assert.equal(routines.has("acct-b"), true);
   assert.equal(records.computers.has("acct-a"), false);
   assert.equal(records.disks.has("acct-a"), false);
   assert.equal([...records.sessions.values()].every((row) => row.accountId !== "acct-a"), true);

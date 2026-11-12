@@ -1,10 +1,14 @@
 /** Shenzhen account sidecar. It does not serve the model. Bind is 127.0.0.1:8787 unless
  * LINGQITU_PAY_PORT is set.
- * Checkout stays closed (`GET /api/packages` returns `payments: false`). No Alipay app id, private key,
- * or certificate is read, and this process never calls Alipay. LINGQITU_ALIPAY_PUBLIC_KEY, when set to
- * an RSA public key, verifies a one-shot notify; unset, every notify is failure and changes nothing.
+ * Checkout stays closed (`GET /api/packages` returns `payments: false`). A notify can be signature-checked,
+ * and while payments are closed it does not mark an order paid or grant quota. No Alipay app id, private
+ * key, or certificate is read, and this process never calls Alipay. LINGQITU_ALIPAY_PUBLIC_KEY, when set
+ * to an RSA public key, verifies a one-shot notify; unset, every notify is failure and changes nothing.
  * LINGQITU_AWAKE_MS_PER_UNIT, a positive integer of milliseconds per quota unit, prices awake time.
- * Unset, awake time is still frozen and settled, and the balance does not move.
+ * Unset, a signed awake note is still frozen and settled, and the balance does not move.
+ * LINGQITU_US_ORIGIN, when set, is where account deletion POSTs the delete pass (`/api/account/delete`).
+ * https, or http on loopback. Unset, Shenzhen still deletes the account and makes no request. The pass
+ * is not returned to the client.
  *
  * Required settings, exactly one of the two state backends:
  * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
@@ -30,6 +34,8 @@ import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, ref
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 
+/** Shared with `GET /api/packages`. Closed means a verified notify changes neither the order nor the balance. */
+const PAYMENTS_OPEN = false;
 const PACKAGES = [
   { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70, kind: "credit" },
   { id: "p99", title: "灵启途套餐 99", amount: "99.00", currency: "CNY", quota: 99, kind: "credit" },
@@ -407,6 +413,7 @@ const PAID_STATUSES = new Set(["TRADE_SUCCESS", "TRADE_FINISHED"]);
 
 function alipayNotify(body, key, now) {
   if (!verifyAlipayNotify(body, key) || recurringNotify(body)) return { status: 200, body: "failure", type: "text" };
+  if (!PAYMENTS_OPEN) return { status: 200, body: "failure", type: "text" };
   const order = orders.get(String(body.out_trade_no ?? ""));
   if (!order) return { status: 200, body: "failure", type: "text" };
   if (order.status === "paid") return { status: 200, body: "success", type: "text" };
@@ -446,7 +453,7 @@ function supportView(tracking, now) {
  * `alipayPublicKey` verifies a notify. Unset, a notify is failure. `awakeMsPerUnit` prices awake time; unset, it settles at zero. */
 export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow() } = {}) {
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
-  if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: false } };
+  if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: PAYMENTS_OPEN } };
   if (method === "POST" && path === "/api/feedback") return takeFeedback(body, authorization, now);
   if (method === "POST" && path === "/api/auth/email-code") {
     if (!mail) return { status: 503, body: { ok: false, message: "邮件验证暂时不可用，稍后再试" } };
@@ -688,13 +695,6 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (result.status === 200) awakeNotes.set(key, true);
     return result;
   }
-  if (method === "POST" && path === "/api/cloud/computer/awake") {
-    const user = userFrom(authorization);
-    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    const phase = body.phase === "start" || body.phase === "stop" ? body.phase : "";
-    if (!phase) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    return awakeResult(user, phase, now, awakeMsPerUnit, idleMs);
-  }
   if (method === "POST" && path === "/api/support") return supportView(body.tracking, now);
   if (method === "POST" && path === "/api/account/delete") {
     const user = userFrom(authorization);
@@ -703,13 +703,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     const pass = signPass(key, { uid: user.id, tid: user.id, kind: "delete" }, now);
-    const email = user.email;
-    deleteShenzhenAccount(TABLES, user.id);
-    if (email) {
-      emailCodes.delete(`register:${email}`);
-      emailCodes.delete(`reset:${email}`);
-    }
-    return { status: 200, body: { ok: true, pass } };
+    return { status: 200, body: { ok: true }, usDelete: { userId: user.id, email: user.email, pass } };
   }
   const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle|pass))?$/);
   if (taskMatch) {
@@ -738,6 +732,48 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
 }
 
+/** https, or http on loopback. Anything else, including unset, is not called. */
+export function usDeleteOrigin(env = process.env) {
+  const text = env.LINGQITU_US_ORIGIN;
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    const loopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+    if ((url.protocol !== "https:" && !loopback) || url.username || url.password) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+export async function deliverAccountDelete(origin, pass, fetchImpl = fetch) {
+  const response = await fetchImpl(new URL("/api/account/delete", origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(10_000),
+  });
+  return response.ok;
+}
+
+/** Sends the delete pass to the US host when `origin` is set, then removes the Shenzhen account.
+ * A failed call leaves the Shenzhen account in place. The pass is not part of the reply. */
+export async function completeAccountDelete(result, { origin = null, fetch: fetchImpl = fetch } = {}) {
+  if (!result?.usDelete) return result;
+  const { userId, email, pass } = result.usDelete;
+  if (origin) {
+    let delivered = false;
+    try { delivered = await deliverAccountDelete(origin, pass, fetchImpl); } catch { delivered = false; }
+    if (!delivered) return { status: 502, body: { ok: false, message: "网络错误，稍后重试" } };
+  }
+  deleteShenzhenAccount(TABLES, userId);
+  if (email) {
+    emailCodes.delete(`register:${email}`);
+    emailCodes.delete(`reset:${email}`);
+  }
+  return { status: 200, body: { ok: true } };
+}
+
 export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787), env = process.env) {
   const problems = payConfigProblems(env);
   if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
@@ -759,6 +795,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
       alipayPublicKey: alipayPublicKey(env.LINGQITU_ALIPAY_PUBLIC_KEY),
       awakeMsPerUnit: rate,
     });
+    if (result.usDelete) result = await completeAccountDelete(result, { origin: usDeleteOrigin(env) });
     await store.write(paySnapshot());
     if (result.mail && mailer) {
       const { codeKey, ...message } = result.mail;
