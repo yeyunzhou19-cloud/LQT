@@ -37,7 +37,9 @@ describe("autoVerdict", () => {
     for (const mode of ["ask", "edits", "auto", "custom"] as const) {
       expect(autoVerdict(mode, "mcp__composio__GMAIL_SEND_DRAFT", { commandAllowed: true })).toEqual({ approve: null, source: "outbound-guard" });
     }
-    expect(autoVerdict("full", "GMAIL_SEND_EMAIL").source).toBe("full-access");
+    expect(autoVerdict("full", "GMAIL_SEND_EMAIL").source).toBe("nod-required");
+    expect(autoVerdict("full", "Bash", { commandLine: "rm -rf build" })).toEqual({ approve: null, source: "nod-required" });
+    expect(autoVerdict("full", "Bash").source).toBe("full-access");
   });
   it("applies an explicit exact command grant without changing Full or answering questions/elevations", () => {
     for (const mode of ["ask", "edits", "auto", "custom"] as const) {

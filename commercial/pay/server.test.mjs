@@ -417,3 +417,33 @@ test("desktops share one computer, a re-pair drops the old desktop, and an empty
   assert.equal(after.body.desktops.some((row) => row.id === second.body.desktop.id), true);
   assert.equal(after.body.computer.id, first.body.computer.id);
 });
+
+test("an approval stores who, when, and the category", () => {
+  const created = signUp("nod@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const at = clock;
+  const posted = handlePay("POST", "/api/approvals", { category: "delete", note: "rm the files and the whole chat" }, authorization, at);
+  assert.equal(posted.status, 200);
+  assert.equal(posted.body.ok, true);
+  const listed = handlePay("GET", "/api/approvals", {}, authorization, at);
+  assert.deepEqual(listed.body.approvals, [{ at, category: "delete" }]);
+  assert.equal(JSON.stringify(listed.body).includes("rm the files"), false);
+  const file = join(mkdtempSync(join(tmpdir(), "pay-approvals-")), "state.json");
+  savePayState(file);
+  const disk = readFileSync(file, "utf8");
+  assert.equal(disk.includes("rm the files"), false);
+  assert.equal(disk.includes("\"delete\""), true);
+  assert.equal(handlePay("POST", "/api/approvals", { category: "chat" }, authorization, at).status, 400);
+});
+
+test("a video hold past two hours is refunded when the board is read", () => {
+  const created = signUp("stale-video@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const uid = created.body.user.id;
+  credit(uid, 1);
+  const opened = handlePay("POST", "/api/cloud/videos", {}, authorization, clock);
+  assert.equal(opened.body.ok, true);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, clock).body.turns, 0);
+  const later = handlePay("GET", "/api/board", {}, authorization, clock + 2 * 60 * 60 * 1000 + 1);
+  assert.equal(later.body.turns, 1);
+});

@@ -200,6 +200,7 @@ function OutboundControl({ bot, onChange }: { bot: Bot; onChange: (policy: Outbo
       <div className="mt-0.5 text-[13px] text-ink-secondary">
         {t("permissions.outbound.help")}
       </div>
+      <p className="mt-2 text-[13px] text-ink-secondary">{t("permissions.outbound.nod")}</p>
       <div className="mt-3 flex gap-1 rounded-lg bg-inset p-0.5">
         {(
           [

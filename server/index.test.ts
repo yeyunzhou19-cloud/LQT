@@ -12459,7 +12459,17 @@ describe("harness HTTP API", () => {
         params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools, sync_response_to_workbench: false } },
       });
 
-      const allowed = await direct("GMAIL_SEND_EMAIL");
+      const allowNod = async (pending: Promise<{ status: number; body: any }>, threadId: string) => {
+        let card: any;
+        await expect.poll(async () => {
+          const messages: any[] = (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages;
+          card = messages.findLast((row) => row.card?.outboundRequest && !row.card.answered);
+          return Boolean(card);
+        }, { timeout: 5_000 }).toBe(true);
+        expect((await api("POST", `/api/threads/${threadId}/respond`, { requestId: card.card.requestId, behavior: "allow" })).status).toBe(200);
+        return pending;
+      };
+      const allowed = await allowNod(direct("GMAIL_SEND_EMAIL"), bot.threadId);
       expect(allowed.status).toBe(200);
       expect(allowed.body.result.content[0].text).toBe("relay-ok");
       expect(relayed().at(-1)).toEqual({
@@ -12469,7 +12479,7 @@ describe("harness HTTP API", () => {
         params: { name: "GMAIL_SEND_EMAIL", arguments: {} },
       });
 
-      const batched = await multi([{ tool_slug: "GMAIL_SEND_EMAIL", arguments: {} }]);
+      const batched = await allowNod(multi([{ tool_slug: "GMAIL_SEND_EMAIL", arguments: {} }]), bot.threadId);
       expect(batched.body.result.content[0].text).toBe("relay-ok");
 
       const held = relayed().length;
@@ -12507,10 +12517,10 @@ describe("harness HTTP API", () => {
           outbound: { policy: "allow" },
         })).status).toBe(200);
         const legacyToken = await mintTestCapability(BASE, legacy.id, legacy.threadId, { kind: "connectors" });
-        const legacyCall = await call(
+        const legacyCall = await allowNod(call(
           { jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "SLACK_POST_MESSAGE", arguments: {} } },
           legacyToken,
-        );
+        ), legacy.threadId);
         expect(legacyCall.body.result.content[0].text).toBe("relay-ok");
         const beforeOpaque = relayed().length;
         const legacyMalformed = call(

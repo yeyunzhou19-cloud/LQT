@@ -7,6 +7,7 @@ import { supportsApprovalMode, type ApprovalMode } from "../shared/approval-mode
 import { failedTurnTool, type FailedTurnTool } from "../shared/failed-turn.ts";
 import { isOutboundTool } from "../shared/outbound.ts";
 import type { ProviderAdapter, RequestOutcome } from "./contracts.ts";
+import { nodCategory } from "./nod-scope.ts";
 
 /** An expired ask must never become a fresh Allow/Deny card. */
 export async function deliverFullAccessApproval(
@@ -81,6 +82,7 @@ export type AutoVerdictSource =
   | "native-approval"
   | "explicit-approval-block"
   | "outbound-guard"
+  | "nod-required"
   | "safety-floor"
   | "no-grant";
 
@@ -101,6 +103,23 @@ export function autoVerdict(
     /** Exact provider/server/tool/config match against a person's saved MCP read grant. */
     toolAllowed?: boolean;
     /** The request only reads the bot's own files: its SOUL.md, skills, memory and conversation folders. */
+    ownFilesRead?: boolean;
+    /** Command text used only to tell a delete from other shell work. It is not stored in Shenzhen. */
+    commandLine?: string;
+  },
+): AutoVerdict {
+  const verdict = verdictFor(mode, tool, context);
+  if (verdict.approve && nodCategory(tool, context?.commandLine)) return { approve: null, source: "nod-required" };
+  return verdict;
+}
+
+function verdictFor(
+  mode: ApprovalMode,
+  tool: string,
+  context?: {
+    requiresExplicitApproval?: boolean;
+    commandAllowed?: boolean;
+    toolAllowed?: boolean;
     ownFilesRead?: boolean;
   },
 ): AutoVerdict {
@@ -135,6 +154,7 @@ export function undeliveredApprovalTool(
 /** The client translates by key and falls back to this text, which the server keeps sending for older cards. */
 export const HELD_NOTE = {
   "approval.held.outbound": "This sends something on your behalf, so it asks you first.",
+  "approval.held.nod": "This spends money, sends something, or deletes, so it waits for you.",
   "approval.held.native": "The provider requires your approval for this action.",
   "approval.held.sandbox":
     "This loosens the AI's own safety limits, so only Full access can approve it automatically.",
@@ -149,6 +169,7 @@ export function approvalHeldNote(context: {
   permission: boolean;
 }): HeldNoteKey | undefined {
   if (!context.permission) return undefined;
+  if (context.source === "nod-required") return "approval.held.nod";
   if (context.source === "outbound-guard") return "approval.held.outbound";
   if (context.source === "explicit-approval-block") return "approval.held.sandbox";
   if (context.source === "native-approval") return "approval.held.native";

@@ -3,6 +3,7 @@
 // Copyright 2026 T3 Tools Inc., used under the MIT License
 // (third_party/t3-code/LICENSE).
 
+import { passwordTypingRefusal } from "../password-typing.ts";
 import type { CdpSession } from "./connection.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { DriverError, isGone, messageOf } from "./errors.ts";
@@ -271,11 +272,33 @@ async function focusEditable(context: ActionContext, handle: NodeHandle & { ref?
   return editable.kind;
 }
 
+const FIELD_KIND = `function () {
+  const type = String(this.type || (this.getAttribute && this.getAttribute("type")) || "");
+  const label = this.getAttribute ? this.getAttribute("aria-label") : "";
+  return { type, hints: [this.autocomplete || "", this.name || "", this.id || "", this.placeholder || "", label || ""] };
+}`;
+
+const ACTIVE_FIELD = `(() => {
+  let active = document.activeElement;
+  while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return null;
+  const type = String(active.type || (active.getAttribute && active.getAttribute("type")) || "");
+  const label = active.getAttribute ? active.getAttribute("aria-label") : "";
+  return { type, hints: [active.autocomplete || "", active.name || "", active.id || "", active.placeholder || "", label || ""] };
+})()`;
+
+function refusePasswordField(type: string, hints: ReadonlyArray<string | null | undefined>): void {
+  const refusal = passwordTypingRefusal(type, hints);
+  if (refusal) throw new DriverError("refused", refusal);
+}
+
 /** Clears the field and inserts the text in one input event, as a paste would. */
 export async function fill(context: ActionContext, target: Exclude<Target, Point>, text: string): Promise<void> {
   await context.bringToFront();
   refuseErrorPage(context);
   const handle = await element(context, target);
+  const field = await callOnNode<{ type: string; hints: string[] } | null>(context.frames, handle, FIELD_KIND);
+  if (field) refusePasswordField(field.type, field.hints);
   const kind = await focusEditable(context, handle);
   // Date and time fields take no typed text: set them like a picker would (the events are untrusted).
   if (kind === "value") {
@@ -297,9 +320,16 @@ const FOCUSED_SOMEWHERE = `(() => {
 export async function type(context: ActionContext, target: Exclude<Target, Point> | null, text: string): Promise<void> {
   await context.bringToFront();
   refuseErrorPage(context);
-  if (target) await focusEditable(context, await element(context, target));
-  else if (!(await valueInWorld<boolean>(context.frames, context.frames.mainFrameId, FOCUSED_SOMEWHERE))) {
+  if (target) {
+    const handle = await element(context, target);
+    const field = await callOnNode<{ type: string; hints: string[] } | null>(context.frames, handle, FIELD_KIND);
+    if (field) refusePasswordField(field.type, field.hints);
+    await focusEditable(context, handle);
+  } else if (!(await valueInWorld<boolean>(context.frames, context.frames.mainFrameId, FOCUSED_SOMEWHERE))) {
     throw new DriverError("not-editable", "Nothing is focused to type into. Pass the field's ref, or click it first.");
+  } else {
+    const field = await valueInWorld<{ type: string; hints: string[] } | null>(context.frames, context.frames.mainFrameId, ACTIVE_FIELD);
+    if (field) refusePasswordField(field.type, field.hints);
   }
   const chars = [...text];
   await context.keyboard.type(chars.slice(0, MAX_TYPED_KEYS).join(""));

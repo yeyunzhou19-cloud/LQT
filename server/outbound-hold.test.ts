@@ -73,23 +73,24 @@ const send = async (held: ReturnType<typeof setup>, options: { fullAccess?: bool
 };
 
 describe("createOutboundHold", () => {
-  it("Send without asking sends 40 in a day with no card and no refusal, and records each one", async () => {
+  it("asks before a send even when the rule is allow, and records the card", async () => {
     const held = setup(bot({ policy: "allow" }));
-    for (let sent = 0; sent < 40; sent++) await expect(send(held)).resolves.toEqual({ ok: true, approved: false });
-    expect(held.appended).toEqual([]);
-    expect(held.notified).toEqual([]);
-
+    const pending = send(held);
+    expect(held.appended).toHaveLength(1);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[0].message.card!.requestId as string, behavior: "allow" });
+    await expect(pending).resolves.toEqual({ ok: true, approved: true });
     await flushDecisionLog(held.dataDir);
-    const rows = readDecisions(held.dataDir, 100);
-    expect(rows).toHaveLength(40);
-    expect(rows.every((row) => row.decision === "auto-approved" && row.source === "outbound" && row.rule === "allow")).toBe(true);
-    expect(rows[0]).toMatchObject({ threadId: "t1", botId: "b1", botName: "Scout", tool: "GMAIL_SEND_EMAIL" });
+    expect(readDecisions(held.dataDir, 10)).toMatchObject([{ decision: "card-shown", source: "outbound", tool: "GMAIL_SEND_EMAIL" }]);
   });
 
-  it("ignores a daily cap an older app stored on the rule", async () => {
+  it("ignores a daily cap an older app stored on the rule, and still asks", async () => {
     const held = setup(bot({ policy: "allow", dailyCap: 2 } as HoldBot["outbound"]));
-    for (let sent = 0; sent < 5; sent++) await expect(send(held)).resolves.toEqual({ ok: true, approved: false });
-    expect(held.appended).toEqual([]);
+    for (let sent = 0; sent < 3; sent++) {
+      const pending = send(held);
+      expect(held.appended).toHaveLength(sent + 1);
+      held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[sent].message.card!.requestId as string, behavior: "allow" });
+      await expect(pending).resolves.toEqual({ ok: true, approved: true });
+    }
   });
 
   it("ask policy posts the card and resolves on allow", async () => {
@@ -157,20 +158,17 @@ describe("createOutboundHold", () => {
 });
 
 describe("Full access with no sending rule of its own", () => {
-  it("sends 40 in a day without a card or a refusal", async () => {
+  it("asks before a send, including a call it cannot inspect", async () => {
     const held = setup(bot(undefined));
-    for (let sent = 0; sent < 40; sent++) await expect(send(held, { fullAccess: true })).resolves.toEqual({ ok: true, approved: false });
-    expect(held.appended, "never a card").toEqual([]);
-    expect(held.notified).toEqual([]);
-    expect(held.outboundRequests.pending("t1")).toEqual([]);
-    await flushDecisionLog(held.dataDir);
-    const rules = readDecisions(held.dataDir, 100).map((row) => row.rule);
-    expect(rules).toEqual(Array(40).fill("full-access"));
+    const pending = send(held, { fullAccess: true, opaque: true });
+    expect(held.appended).toHaveLength(1);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[0].message.card!.requestId as string, behavior: "allow" });
+    await expect(pending).resolves.toEqual({ ok: true, approved: true });
   });
 
-  it("keeps a stored rule exactly as set: ask still asks, allow sends without asking", async () => {
+  it("keeps asking at Full access whether the stored rule is ask or allow", async () => {
     const asking = setup(bot({ policy: "ask" }));
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < 2; round++) {
       const pending = send(asking, { fullAccess: true });
       expect(asking.appended).toHaveLength(round + 1);
       asking.outboundRequests.resolve({ threadId: "t1", requestId: asking.appended[round].message.card!.requestId as string, behavior: "allow" });
@@ -178,18 +176,10 @@ describe("Full access with no sending rule of its own", () => {
     }
 
     const allowing = setup(bot({ policy: "allow" }));
-    for (let sent = 0; sent < 40; sent++) await expect(send(allowing, { fullAccess: true })).resolves.toEqual({ ok: true, approved: false });
-    expect(allowing.appended).toEqual([]);
-  });
-
-  it("at Full access sends a call it cannot inspect without a card, with no rule or Send without asking", async () => {
-    const held = setup(bot(undefined));
-    for (let sent = 0; sent < 30; sent++) await expect(send(held, { fullAccess: true, opaque: true })).resolves.toEqual({ ok: true, approved: false });
-    expect(held.appended).toEqual([]);
-
-    const allowingFull = setup(bot({ policy: "allow" }));
-    await expect(send(allowingFull, { fullAccess: true, opaque: true })).resolves.toEqual({ ok: true, approved: false });
-    expect(allowingFull.appended).toEqual([]);
+    const pending = send(allowing, { fullAccess: true });
+    expect(allowing.appended).toHaveLength(1);
+    allowing.outboundRequests.resolve({ threadId: "t1", requestId: allowing.appended[0].message.card!.requestId as string, behavior: "allow" });
+    await expect(pending).resolves.toEqual({ ok: true, approved: true });
   });
 
   it("below Full access, Send without asking still asks before a call it cannot inspect", async () => {

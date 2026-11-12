@@ -1,5 +1,7 @@
 import type { ConnectorCall, OutboundPolicy } from "../shared/outbound.ts";
 import { DEFAULT_OUTBOUND_POLICY } from "../shared/outbound.ts";
+import { nodCategory } from "./nod-scope.ts";
+import { recordShenzhenNod } from "./shenzhen-approval.ts";
 import type { Notification } from "../shared/notification.ts";
 import { HELD_NOTE } from "./auto-approve.ts";
 import { appendDecision } from "./decision-log.ts";
@@ -28,9 +30,11 @@ export interface OutboundHoldDeps {
 
 export type OutboundHoldAnswer = { ok: true; approved: boolean } | { ok: false; text: string };
 
-/** The rule a send goes out under without the card, or null when it waits on the card. At Full access a bot with no
- * sending rule of its own sends without asking; a stored rule is kept exactly as set. */
-function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess: boolean, opaque: boolean): "full-access" | "allow" | null {
+/** The rule a send goes out under without the card, or null when it waits on the card. Spending and sending wait for
+ * a nod at every access level, including a stored allow. */
+function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess: boolean, opaque: boolean, tool: string): "full-access" | "allow" | null {
+  const category = nodCategory(tool);
+  if (category === "spend" || category === "outbound") return null;
   if (fullAccess && rule === undefined) return "full-access";
   // A call it cannot inspect (code run) goes out under "allow" only at Full access, as it would with no rule.
   return (rule ?? DEFAULT_OUTBOUND_POLICY).policy === "allow" && (!opaque || fullAccess) ? "allow" : null;
@@ -51,7 +55,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
   return {
     async hold({ bot: currentSender, threadId, tool: outboundTool, calls: outboundCalls, opaque, fullAccess, active }) {
       const refuseOutbound = (text: string): OutboundHoldAnswer => ({ ok: false, text });
-      if (!sendsWithoutAsking(currentSender.outbound, fullAccess, opaque)) {
+      if (!sendsWithoutAsking(currentSender.outbound, fullAccess, opaque, outboundTool)) {
         const { app, calls, summary } = outboundCard(outboundCalls);
         const owner = connectorThread(currentSender.id, threadId);
         const held = outboundRequests.open({ botId: currentSender.id, threadId, tool: outboundTool, timeoutMs: holdMs });
@@ -103,12 +107,14 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
               : "lingqitu did not send this: the user declined. Do not retry it; ask the user what they would like instead.",
           );
         }
+        const nodded = nodCategory(outboundTool);
+        if (nodded) recordShenzhenNod(nodded);
         return { ok: true, approved: true };
       }
       return { ok: true, approved: false };
     },
     beforeDispatch({ bot: fresh, threadId, tool: outboundTool, opaque, fullAccess, approved }) {
-      const rule = sendsWithoutAsking(fresh.outbound, fullAccess, opaque);
+      const rule = sendsWithoutAsking(fresh.outbound, fullAccess, opaque, outboundTool);
       if (rule) {
         appendDecision(DATA_DIR, { threadId, botId: fresh.id, botName: fresh.name, tool: outboundTool, decision: "auto-approved", source: "outbound", rule });
       } else if (!approved) {

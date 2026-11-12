@@ -56,7 +56,9 @@ const orders = new Map();
 const feedback = new Map();
 const desktops = new Map();
 const computers = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers };
+const approvals = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, approvals };
+const NOD_CATEGORIES = new Set(["spend", "outbound", "delete"]);
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
 const FEEDBACK_KEPT = 5000;
@@ -509,6 +511,19 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     return { status: 200, body: { ok: true, pass: signPass(key, { uid: user.id, tid: desktopId, kind: "screen" }, now) } };
+  }
+  if (method === "POST" && path === "/api/approvals") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (!NOD_CATEGORIES.has(body.category)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    approvals.set(crypto.randomUUID(), { userId: user.id, at: now, category: body.category });
+    return { status: 200, body: { ok: true } };
+  }
+  if (method === "GET" && path === "/api/approvals") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const mine = [...approvals.values()].filter((row) => row.userId === user.id).map(({ at, category }) => ({ at, category }));
+    return { status: 200, body: { ok: true, approvals: mine } };
   }
   if (method === "POST" && path === "/api/cloud/usage") {
     const report = readUsage(payKeys().usage, body.report);

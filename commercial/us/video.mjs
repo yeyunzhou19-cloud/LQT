@@ -8,6 +8,25 @@
 
 const MAX_JOB_CHARS = 4000;
 
+/** The POST target. `LINGQITU_LK666_URL` is that URL. `LINGQITU_LK666_SUBMIT_PATH`, when set, replaces its path
+ * and must start with `/v1/` plus a resource. A bare origin or `/v1` is refused: the provider answers 404 for POST /v1.
+ * This does not invent a resource path. */
+export function videoSubmitUrl(env) {
+  if (!env.LINGQITU_LK666_URL) return { url: "", problem: null };
+  let url;
+  try { url = new URL(env.LINGQITU_LK666_URL); } catch { return { url: "", problem: "LINGQITU_LK666_URL" }; }
+  const override = typeof env.LINGQITU_LK666_SUBMIT_PATH === "string" ? env.LINGQITU_LK666_SUBMIT_PATH.trim() : "";
+  if (override) {
+    if (!override.startsWith("/v1/") || override === "/v1/" || override.includes("..")) return { url: "", problem: "LINGQITU_LK666_SUBMIT_PATH" };
+    url.pathname = override;
+    url.search = "";
+    url.hash = "";
+  }
+  const pathname = url.pathname.replace(/\/$/, "");
+  if (!pathname.startsWith("/v1/") || pathname === "/v1") return { url: "", problem: "LINGQITU_LK666_URL" };
+  return { url: url.toString(), problem: null };
+}
+
 export function videoJob(body) {
   const job = typeof body?.job === "string" ? body.job.trim() : "";
   return job && job.length <= MAX_JOB_CHARS ? job : "";
@@ -29,8 +48,9 @@ function statusOf(row) {
 }
 
 export async function submitVideo(job, env, fetchImpl = fetch) {
-  if (!env.LINGQITU_LK666_URL) return null;
-  const response = await fetchImpl(env.LINGQITU_LK666_URL, {
+  const target = videoSubmitUrl(env);
+  if (!target.url) return null;
+  const response = await fetchImpl(target.url, {
     method: "POST",
     headers: headers(env),
     body: JSON.stringify({ job }),
@@ -44,8 +64,9 @@ export async function submitVideo(job, env, fetchImpl = fetch) {
 }
 
 export async function fetchVideo(upstream, env, fetchImpl = fetch) {
-  if (!env.LINGQITU_LK666_URL || !upstream) return null;
-  const url = new URL(env.LINGQITU_LK666_URL);
+  const target = videoSubmitUrl(env);
+  if (!target.url || !upstream) return null;
+  const url = new URL(target.url);
   url.pathname = `${url.pathname.replace(/\/$/, "")}/${encodeURIComponent(upstream)}`;
   const response = await fetchImpl(url, { headers: headers(env), signal: AbortSignal.timeout(30_000) });
   if (!response.ok) return null;

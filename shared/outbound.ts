@@ -1,12 +1,11 @@
 // Outbound actions: calls that reach a person outside the app or move money.
-// Below Full access they get their own confirmation unless the bot's rule sends
-// without asking; at Full access they run unless the bot has a rule of its own.
-// A read-and-draft routine run never reaches them: the relay refuses every send
-// there. Shared by the harness (which enforces it) and the app.
+// Spending, sending, and deleting wait for a nod. A stored allow and Full access
+// do not skip that nod. A read-and-draft routine run never reaches a send: the
+// relay refuses it. Shared by the harness (which enforces it) and the app.
 import { isConnectedAppsServer } from "./own-apps.ts";
 
 export type OutboundPolicy = {
-  /** ask: every outbound call waits for a tap. allow: outbound calls go out without asking. */
+  /** ask: every outbound call waits for a tap. allow: stored, and still waits for a nod on spending, sending, and deleting. */
   policy: "ask" | "allow";
 };
 

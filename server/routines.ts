@@ -274,6 +274,10 @@ export interface RoutineManagerOptions {
   /** A Cloud home woken from a sleep it was stopped for (server/cloud-power.ts): not a startup, so no "run on startup". */
   skipStartupRuns?: boolean;
   checks?: RoutineChecks;
+  /** When set, this process issues routines and does not run them. A failed issue does not start them here. */
+  accountComputer?: {
+    issue(routines: readonly Routine[]): Promise<boolean>;
+  };
 }
 
 const CATCH_UP_MS = 12 * 60 * 60_000;
@@ -308,6 +312,7 @@ export class RoutineManager {
   private routineRequestReceipts: RoutineRequestReceipt[] = [];
   private webhookRunReceipts: EventRunReceipt[] = [];
   private timer: DueTimer | null = null;
+  private remoteSchedule = false;
   private startupRunsQueued = false;
   private startupLaunchId: string | undefined;
   private ticking = false;
@@ -940,13 +945,19 @@ export class RoutineManager {
   private tickInBackground(): void { this.tick().catch((error) => console.error("routines: a scheduler pass failed", error)); }
 
   start() {
-    if (this.closing || this.timer) return;
+    if (this.closing || this.timer || this.remoteSchedule) return;
+    if (this.options.accountComputer) {
+      this.remoteSchedule = true;
+      void this.options.accountComputer.issue(this.routines).catch(() => false);
+      return;
+    }
     if (!this.startupRunsQueued) this.startupRunsQueued = this.queueStartupRuns();
     this.timer = startDueTimer({ run: () => this.tick(), now: this.now, onError: (error) => console.error("routines: a scheduler pass failed", error),
       next: () => schedulerDueOf(this.routines, this.runs, this.now(), this.bootedAt + CHECK_BOOT_HOLD_MS, (routine) => this.targetState(routine) === "missing") });
   }
 
   stop() {
+    this.remoteSchedule = false;
     this.timer?.stop(); this.timer = null;
     try { this.progress.flush(); } catch (error) { console.error("routines: could not save run progress", error); }
   }
@@ -995,6 +1006,7 @@ export class RoutineManager {
   }
 
   async tick(): Promise<void> {
+    if (this.options.accountComputer) return;
     if (this.closing || this.ticking) return;
     this.ticking = true;
     try {
@@ -1563,5 +1575,6 @@ export class RoutineManager {
       ...(this.ownerNotices.length ? { ownerNotices: this.ownerNotices } : {}),
       ...(this.holds.length ? { holds: this.holds } : {}),
     } satisfies RoutineFile));
+    if (this.options.accountComputer) void this.options.accountComputer.issue(this.routines).catch(() => false);
   }
 }
