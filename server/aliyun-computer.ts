@@ -277,7 +277,7 @@ export async function deleteManagedBoat(
   }
   const release = claim?.(instance);
   try {
-    await deleteComputer(accountOf(instance.ownerBotId ?? ""), { fetch: transport });
+    await deleteComputer(accountOf(instance.ownerBotId ?? ""), { fetch: transport, allowed: true });
     return { ok: true as const };
   } finally {
     release?.();

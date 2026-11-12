@@ -63,8 +63,9 @@ function unseal(key, kind, token) {
 const callNumber = (value) => Number.isInteger(value) && value >= 0;
 /** `turn`: a person's turn, charged once. `helper`: free background text (titles, upkeep), never given hosted tools.
  * `video`: one lk666 video job. Quota is frozen when the pass is issued and settled or refunded from the job's outcome. */
-/** `screen`: a short credential that opens the account's computer. It is not a model call. */
-export const PASS_KINDS = new Set(["turn", "helper", "video", "screen"]);
+/** `screen`: a short credential that opens the account's computer. It is not a model call.
+ * `delete`: Shenzhen telling the US host to drop that account's computer, disk, and sessions. */
+export const PASS_KINDS = new Set(["turn", "helper", "video", "screen", "delete"]);
 
 export function signPass(key, { uid, tid, n = 0, kind = "turn" }, now = Date.now()) {
   if (!uid || !tid || !callNumber(n) || !PASS_KINDS.has(kind)) return "";
@@ -107,4 +108,16 @@ export function readUsage(key, token) {
     ok: body.ok,
     usage: { prompt_tokens: count(body.usage?.prompt_tokens), completion_tokens: count(body.usage?.completion_tokens) },
   };
+}
+
+/** US to Shenzhen: the computer woke (`start`) or went to sleep (`stop`). The clock stays in Shenzhen. */
+export function signAwake(key, { uid, n = 0, phase }) {
+  if (!uid || !callNumber(n) || (phase !== "start" && phase !== "stop")) return "";
+  return seal(key, { v: 1, k: "awake", uid, tid: uid, n, phase });
+}
+
+export function readAwake(key, token) {
+  const body = unseal(key, "awake", token);
+  if (!body || !callNumber(body.n) || (body.phase !== "start" && body.phase !== "stop")) return null;
+  return { uid: body.uid, n: body.n, phase: body.phase };
 }

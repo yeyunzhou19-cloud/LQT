@@ -28,9 +28,14 @@
 
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import { privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
-import { openComputer } from "../aliyun-computer.mjs";
+import { privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
+import { computerConfigured, openComputer } from "../aliyun-computer.mjs";
+import { createAccountComputerPower, dueAccounts, idleWindow, stopCharging, wakeAccount } from "../computer-power.mjs";
 import { handleComputerDesktop } from "./computer.mjs";
+import {
+  accountRecordSnapshot, emptyAccountRecords, handleAccountDelete, loadAccountRecords,
+  nextAwakeN, rememberAccountComputer,
+} from "./account.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 import { computerUseAction, computerUseRequest } from "./computer-use.mjs";
@@ -69,6 +74,7 @@ const outbox = [];
 const videos = new Map();
 const videoSettling = new Set();
 const accountRoutines = new Map();
+const accountRecords = emptyAccountRecords();
 
 function applyUsState(saved) {
   spent.clear();
@@ -79,10 +85,17 @@ function applyUsState(saved) {
   for (const job of saved?.videos ?? []) if (job && typeof job.id === "string") videos.set(job.id, job);
   accountRoutines.clear();
   for (const [id, row] of readAccountRoutines(saved)) accountRoutines.set(id, row);
+  loadAccountRecords(accountRecords, saved);
 }
 
 function usSnapshot() {
-  return { spent: [...spent], outbox, videos: [...videos.values()], accountRoutines: accountRoutineSnapshot(accountRoutines) };
+  return {
+    spent: [...spent],
+    outbox,
+    videos: [...videos.values()],
+    accountRoutines: accountRoutineSnapshot(accountRoutines),
+    ...accountRecordSnapshot(accountRecords),
+  };
 }
 
 export function loadUsState(file) {
@@ -413,6 +426,48 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
     await flush();
   };
   const fetchJob = (upstream) => fetchVideo(upstream, env);
+  const postAwake = async (accountId, phase, n) => {
+    const note = signAwake(keys.usage, { uid: accountId, n, phase });
+    if (!note) return;
+    try {
+      await fetch(new URL("/api/cloud/awake", env.LINGQITU_PAY_ORIGIN), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ report: note }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      return;
+    }
+  };
+  const power = createAccountComputerPower({
+    idleMs: idleWindow(env),
+    isBusy: (accountId) => dueAccounts(accountRoutines, Date.now()).includes(accountId),
+    sleep: async (accountId) => {
+      const n = accountRecords.computers.get(accountId)?.awakeN ?? 0;
+      await stopCharging(accountId, { allowed: computerConfigured(env), env });
+      const row = accountRecords.computers.get(accountId);
+      if (row) row.state = "asleep";
+      await postAwake(accountId, "stop", n);
+      await persist();
+    },
+    onWake: async (accountId) => {
+      await postAwake(accountId, "start", nextAwakeN(accountRecords, accountId));
+      await persist();
+    },
+    wake: (accountId) => wakeAccount(accountId, { allowed: computerConfigured(env), env }),
+  });
+  for (const [accountId, row] of accountRecords.computers) {
+    if (row.state === "awake") await power.noteAwake(accountId, { bill: false });
+  }
+  const work = setInterval(() => {
+    for (const accountId of dueAccounts(accountRoutines, Date.now())) {
+      void power.wakeForWork(accountId).then((woke) => {
+        if (woke) rememberAccountComputer(accountRecords, accountId, Date.now());
+      });
+    }
+  }, 60_000);
+  work.unref();
   const poll = setInterval(() => {
     for (const job of videos.values()) if (!job.reported) void advanceVideo(job, fetchJob, report);
   }, VIDEO_POLL_MS);
@@ -436,12 +491,25 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const abort = new AbortController();
     response.on("close", () => abort.abort());
+    const deleting = request.method === "POST" && url.pathname === "/api/account/delete";
     const harness = request.method === "POST" ? harnessRoutes[url.pathname] : undefined;
     const video = url.pathname === "/api/video" || VIDEO_PATH.test(url.pathname);
     const desktop = url.pathname === "/v1/computer/desktop";
     const routines = url.pathname === "/api/account-routines";
     const computerUse = request.method === "POST" && url.pathname === "/v1/computer-use";
-    const result = routines
+    const result = deleting
+      ? await (async () => {
+        const answered = await handleAccountDelete(request.headers.authorization, accountRecords, {
+          passKey: keys.pass,
+          env,
+          allowed: computerConfigured(env),
+          routines: accountRoutines,
+          onDeleted: (accountId) => power.forget(accountId),
+        });
+        if (answered.status === 200) await persist();
+        return answered;
+      })()
+      : routines
       ? await (async () => {
         const answered = handleAccountRoutines(request.method ?? "GET", url, body, request.headers.authorization, accountRoutines, env);
         if (answered.status === 200 && request.method === "PUT") await persist();
@@ -454,7 +522,13 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
       : desktop
       ? await handleComputerDesktop(request.method ?? "GET", request.headers.authorization, {
         passKey: keys.pass,
-        openComputer: (accountId) => openComputer(accountId, { allowed: true, env }),
+        openComputer: async (accountId) => {
+          const opened = await openComputer(accountId, { allowed: true, env });
+          rememberAccountComputer(accountRecords, accountId, Date.now());
+          await power.noteAwake(accountId);
+          await persist();
+          return opened;
+        },
       })
       : video
       ? await handleVideo(request.method ?? "GET", url.pathname, body, { passKey: keys.pass, env, submit: (job) => submitVideo(job, env), fetchJob, report, saved: persist })
@@ -475,7 +549,7 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
       });
     await writeResult(response, result, abort);
   });
-  server.on("close", () => { clearInterval(retry); clearInterval(poll); void store.close(); });
+  server.on("close", () => { clearInterval(retry); clearInterval(poll); clearInterval(work); power.close(); void store.close(); });
   server.listen(port, "127.0.0.1");
   return server;
 }

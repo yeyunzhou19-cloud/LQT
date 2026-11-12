@@ -64,7 +64,11 @@ test("every site page links help, feedback and the ICP filing, and nothing upstr
     assert.equal(/openmaus|milind|github\.com|LICENSE|NOTICE|发布说明|发行说明|许可证|total 是/i.test(page), false, name);
     assert.equal(/成熟|宿主|BZ-2025/.test(page), false, name);
   }
-  for (const anchor of ["install", "account", "pricing", "approvals", "passkeys", "web", "faq"]) assert.match(help, new RegExp(`id="${anchor}"`));
+  for (const anchor of ["install", "account", "pricing", "approvals", "passkeys", "web", "faq", "support"]) assert.match(help, new RegExp(`id="${anchor}"`));
+  assert.match(help, /订单追踪号/);
+  assert.match(help, /现在还不能付款/);
+  assert.equal(help.includes("Google"), false);
+  assert.equal(help.includes("Microsoft"), false);
   assert.match(home, /<section[^>]* id="client"/, "the app's download links land on /#client");
   assert.match(feedbackPage, /payOrigin \+ "\/api\/feedback"/);
 });
