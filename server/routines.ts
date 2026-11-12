@@ -29,7 +29,7 @@ import {
 import { activeMs, askOf, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts";
 import { EVENT_RETRY_WINDOW_MS, loadEventReceipts, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts";
-import { attachmentPathsOf, attachmentsMalformed, cloneAttachments } from "./routine-attachments.ts";
+import { attachmentPathsOf, attachmentsMalformed, cloneAttachments } from "./routine-attachments.ts"; import { accountRoutinesLeaveThisProcess, issueHeldRoutines, watchIssuedOn } from "./account-routine-host.ts";
 import { loadInstalledPackage, loadRequestReceipts, loadRoutine, loadRun } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { sanitizeInput } from "./routine-input.ts";
@@ -273,11 +273,7 @@ export interface RoutineManagerOptions {
   launchId?: string;
   /** A Cloud home woken from a sleep it was stopped for (server/cloud-power.ts): not a startup, so no "run on startup". */
   skipStartupRuns?: boolean;
-  checks?: RoutineChecks;
-  /** When set, this process issues routines and does not run them. A failed issue does not start them here. */
-  accountComputer?: {
-    issue(routines: readonly Routine[]): Promise<boolean>;
-  };
+  checks?: RoutineChecks; accountComputer?: { issue(routines: readonly Routine[]): Promise<boolean> };
 }
 
 const CATCH_UP_MS = 12 * 60 * 60_000;
@@ -312,7 +308,6 @@ export class RoutineManager {
   private routineRequestReceipts: RoutineRequestReceipt[] = [];
   private webhookRunReceipts: EventRunReceipt[] = [];
   private timer: DueTimer | null = null;
-  private remoteSchedule = false;
   private startupRunsQueued = false;
   private startupLaunchId: string | undefined;
   private ticking = false;
@@ -945,19 +940,13 @@ export class RoutineManager {
   private tickInBackground(): void { this.tick().catch((error) => console.error("routines: a scheduler pass failed", error)); }
 
   start() {
-    if (this.closing || this.timer || this.remoteSchedule) return;
-    if (this.options.accountComputer) {
-      this.remoteSchedule = true;
-      void this.options.accountComputer.issue(this.routines).catch(() => false);
-      return;
-    }
+    if (this.closing || this.timer || (watchIssuedOn(this), issueHeldRoutines(this.options.accountComputer, this.routines), accountRoutinesLeaveThisProcess(this.options.accountComputer))) return;
     if (!this.startupRunsQueued) this.startupRunsQueued = this.queueStartupRuns();
     this.timer = startDueTimer({ run: () => this.tick(), now: this.now, onError: (error) => console.error("routines: a scheduler pass failed", error),
       next: () => schedulerDueOf(this.routines, this.runs, this.now(), this.bootedAt + CHECK_BOOT_HOLD_MS, (routine) => this.targetState(routine) === "missing") });
   }
 
   stop() {
-    this.remoteSchedule = false;
     this.timer?.stop(); this.timer = null;
     try { this.progress.flush(); } catch (error) { console.error("routines: could not save run progress", error); }
   }
@@ -1006,8 +995,7 @@ export class RoutineManager {
   }
 
   async tick(): Promise<void> {
-    if (this.options.accountComputer) return;
-    if (this.closing || this.ticking) return;
+    if (this.closing || this.ticking || accountRoutinesLeaveThisProcess(this.options.accountComputer)) return;
     this.ticking = true;
     try {
       const now = this.now();
@@ -1574,7 +1562,6 @@ export class RoutineManager {
       ...(this.startupLaunchId === undefined ? {} : { startupLaunchId: this.startupLaunchId }),
       ...(this.ownerNotices.length ? { ownerNotices: this.ownerNotices } : {}),
       ...(this.holds.length ? { holds: this.holds } : {}),
-    } satisfies RoutineFile));
-    if (this.options.accountComputer) void this.options.accountComputer.issue(this.routines).catch(() => false);
+    } satisfies RoutineFile)); issueHeldRoutines(this.options.accountComputer, this.routines);
   }
 }

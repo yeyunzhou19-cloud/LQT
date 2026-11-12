@@ -49,13 +49,7 @@ import { isPendingSignInRequest, normalizeSignInSite, signInOutcome, signInResum
 import { createRoomTurnLevels } from "./room-turn-level.ts";
 import { createSignInSettle } from "./host/sign-in-settle.ts"; import { createPersonLanguages, THIS_COMPUTER } from "./host/person-languages.ts"; import "./server-line-packs.ts"; import { conversationLanguage, serverLine, setConversationLanguage } from "./server-lines.ts";
 import { RoomMemberLock } from "./room-member-lock.ts";
-import { approvalHeldNote, approvalHeldReason, approvalModeForOrigin, autoVerdict, deliverFullAccessApproval, undeliveredApprovalTool } from "./auto-approve.ts"; import { readsOwnFiles } from "./own-file-reads.ts";
-import { accountComputerSchedulesRoutines, issueAccountRoutines } from "./account-routines.ts";
-import { issuedAsRoutine, pullIssuedRoutines } from "./account-routine-runtime.ts";
-import { installComputerUseDecider } from "./computer-use-client.ts";
-import { markLocalComputerOperating } from "./local-computer-operating.ts";
-import { nodCategory, nodDetail } from "./nod-scope.ts";
-import { recordShenzhenNod } from "./shenzhen-approval.ts";
+import { approvalHeldNote, approvalHeldReason, approvalModeForOrigin, autoVerdict, deliverFullAccessApproval, nodDetail, undeliveredApprovalTool } from "./auto-approve.ts"; import { readsOwnFiles } from "./own-file-reads.ts";
 import { bindSafetyFloor, denyAtSafetyFloor, heldAtSafetyFloor, safetyFloorOn } from "./safety-floor-gate.ts";
 import { CommandAllowlistStore, commandAllowlistCandidate } from "./command-allowlist.ts";
 import { providerMcpTool, providerToolAllowKey } from "./provider-tool-allow.ts";
@@ -426,7 +420,7 @@ import { shellTimeoutHookResult } from "./shell-timeout-hint.ts";
 import { spillToolResult } from "./tool-result-spill.ts";
 import { gatedLocalComputer } from "./local-computer.ts";
 import { desktopComputer, thisComputerNotReadyError } from "./desktop-computer.ts";
-import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, dismissStaleYourComputerCards, yourComputerCallFrom, yourComputerWaiting } from "./your-computer-consent.ts";
+import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, dismissStaleYourComputerCards, releaseLocalComputerGate, yourComputerCallFrom, yourComputerWaiting } from "./your-computer-consent.ts";
 import { createComputerAsksHost } from "./host/computer-asks-host.ts";
 import { discoverExistingPerBotLocalVms, localVmInventoryEntry } from "./local-vm-inventory.ts";
 import { createLocalVmUpdater, LOCAL_VM_UPDATING_PROBLEM, recoverLocalVms, VPS_OUTDATED_HINT, vpsDesktopOutdated, withoutHostWhileUpdating } from "./desktop-updates.ts";
@@ -2804,7 +2798,7 @@ const store = new Store(
   (instanceId) => registry.cliTarget(instanceId)?.driverKind,
   () => appLanguage() ?? Intl.DateTimeFormat().resolvedOptions().locale,
   () => sharedMembership() ? undefined : cfg.profile?.name,
-); installAccountComputerSync(() => ({ token: lingqituSession(), botIds: store.bots.map((bot) => bot.id) })); installComputerUseDecider();
+); installAccountComputerSync(() => ({ token: lingqituSession(), botIds: store.bots.map((bot) => bot.id) }));
 const outsideLineage = createOutsideLineage({
   home: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), solo: () => cloudHome?.solo() === true, store,
   confinedNow: (threadId) => guestDrivenTurns.has(threadId), activeRun: activeRoutineRunForThread,
@@ -4858,10 +4852,6 @@ async function answerRequest(
       decision: behavior === "allow" ? "user-approved" : "user-denied",
       source: "user",
     });
-    if (behavior === "allow" && card?.tool) {
-      const category = nodCategory(card.tool, nodDetail(card.subtitle, undefined));
-      if (category) recordShenzhenNod(category);
-    }
   }
   if (outcome === "unavailable") {
     const messageId = askMessageByRequest.get(`${threadId}:${requestId}`);
@@ -8804,7 +8794,6 @@ routines = new RoutineManager({
   launchId: DESKTOP_MANAGED && /^[\w-]{1,100}$/.test(process.env.LINGQITU_DESKTOP_LAUNCH_ID ?? "")
     ? process.env.LINGQITU_DESKTOP_LAUNCH_ID : undefined,
   skipStartupRuns: (startedFromSleep = Boolean(CLOUD_HOME) && wokeFromSleep(DATA_DIR)), // a Cloud home waking from a sleep it was stopped for
-  accountComputer: process.env.LINGQITU_ROUTINE_RUNTIME === "1" || !accountComputerSchedulesRoutines() ? undefined : { issue: (rows) => issueAccountRoutines(rows) },
   hasPendingDelegations: runtimeWorkPending, refusedHandoff: refusedHandoffs.take, handedOffWorkLive: (threadId) => coordinator.outstandingFor(threadId).length > 0,
   routineTurn: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined,
   botState: unattendedDispatchState,
@@ -14612,9 +14601,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (method === "GET") { savedSteps.gateChecked(internalCapability);
           const abort = new AbortController();
           res.once("close", () => { if (!res.writableEnded) abort.abort(); });
-          const state = await computerCallGate(internalCapability, abort.signal, yourComputerCallFrom(url.searchParams));
-          if (!state.held && bot.computer === "local") markLocalComputerOperating();
-          return json(res, 200, state);
+          return json(res, 200, await computerCallGate(internalCapability, abort.signal, yourComputerCallFrom(url.searchParams)).then((state) => releaseLocalComputerGate(state, bot.computer)));
         }
         return json(res, 405, { error: "method not allowed" });
       }
@@ -15526,21 +15513,6 @@ server.listen(PORT, listenHost(server), async () => {
   }
   // Only once every registry is initialized and the endpoint listens: earlier dispatch can hit uninitialized bindings.
   moveFreeze.hold(() => { routines!.start(); botWaits.start(); proactive.start(); }, () => { routines!.stop(); botWaits.stop(); proactive.stop(); });
-  if (process.env.LINGQITU_ROUTINE_RUNTIME === "1") {
-    const pull = async () => {
-      const rows = await pullIssuedRoutines().catch(() => null);
-      if (!rows || !routines) return;
-      routines.adopt(({ routines: held }) => {
-        const now = Date.now();
-        const prior = new Map(held.map((routine) => [routine.id, routine]));
-        const next = rows.map((row) => issuedAsRoutine(row, prior.get(row.id), now));
-        held.splice(0, held.length, ...next);
-        return next;
-      });
-    };
-    setInterval(() => { void pull(); }, 30_000);
-    void pull();
-  }
   limitClock.start();
   moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
 });

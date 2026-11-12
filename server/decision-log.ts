@@ -8,7 +8,9 @@ import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import type { AutoVerdictSource } from "./auto-approve.ts";
+import { nodCategory, nodDetail } from "./nod-scope.ts";
 import { redactSecrets } from "./redact.ts";
+import { recordShenzhenNod } from "./shenzhen-approval.ts";
 import { csvCell, monthKey } from "./usage-ledger.ts";
 
 /** auto-* rows came from a policy with no card in front of a person; user-* rows record what a person answered. */
@@ -122,6 +124,10 @@ async function writeDecision(dataDir: string, record: DecisionRow): Promise<void
 
 /** A full disk must not turn into denied tools. */
 export function appendDecision(dataDir: string, row: Omit<DecisionRow, "at">): void {
+  if (row.decision === "user-approved" && row.tool) {
+    const category = nodCategory(row.tool, nodDetail(row.summary, undefined));
+    if (category) recordShenzhenNod(category);
+  }
   const scope = row.source === "user" ? actorScope.getStore() : undefined;
   const actor = row.actor ?? scope?.actor;
   const via = row.via ?? scope?.via;

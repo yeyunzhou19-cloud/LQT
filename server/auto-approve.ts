@@ -9,6 +9,8 @@ import { isOutboundTool } from "../shared/outbound.ts";
 import type { ProviderAdapter, RequestOutcome } from "./contracts.ts";
 import { nodCategory } from "./nod-scope.ts";
 
+export { nodDetail } from "./nod-scope.ts";
+
 /** An expired ask must never become a fresh Allow/Deny card. */
 export async function deliverFullAccessApproval(
   adapter: Pick<ProviderAdapter, "respondToRequest" | "interruptTurn"> | undefined,
