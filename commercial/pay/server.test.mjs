@@ -341,6 +341,35 @@ test("Shenzhen keeps no words of a conversation, and drops any an older state fi
   assert.equal(board.includes("体检") || board.includes("一切正常"), false);
 });
 
+test("a video job freezes one unit at submit and settles or refunds from the US report", () => {
+  const created = signUp("video@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const uid = created.body.user.id;
+  assert.equal(handlePay("POST", "/api/cloud/videos", { job: "一段产品视频" }, authorization).body.ok, false);
+  credit(uid, 1);
+  const opened = handlePay("POST", "/api/cloud/videos", { job: "一段产品视频" }, authorization);
+  assert.equal(opened.body.ok, true);
+  assert.equal(opened.body.task.title, "视频");
+  assert.equal(opened.body.task.body, "");
+  assert.equal(JSON.stringify(opened.body).includes("产品视频"), false);
+  assert.equal(opened.body.turns, 0);
+  const pass = readPass(passKey, opened.body.pass);
+  assert.equal(pass.kind, "video");
+  assert.equal(handlePay("POST", `/api/cloud/tasks/${pass.tid}/pass`, {}, authorization).status, 429);
+  const board = handlePay("GET", "/api/board", {}, authorization).body;
+  assert.equal(board.tasks[0].title, "视频");
+  assert.equal(board.tasks[0].body, "");
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, pass.tid, false, 0), "").status, 200);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+
+  credit(uid, 1);
+  const delivered = handlePay("POST", "/api/cloud/videos", {}, authorization);
+  const deliveredPass = readPass(passKey, delivered.body.pass);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, deliveredPass.tid, true, 0), "").status, 200);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.tasks.find((task) => task.id === deliveredPass.tid).status, "done");
+});
+
 test("the server names every missing or unusable setting", () => {
   assert.deepEqual(payConfigProblems({}), ["LINGQITU_PAY_STATE", "LINGQITU_PASS_SIGNING_KEY", "LINGQITU_USAGE_VERIFY_KEY"]);
   assert.deepEqual(payConfigProblems({
@@ -350,6 +379,9 @@ test("the server names every missing or unusable setting", () => {
   }), ["LINGQITU_PASS_SIGNING_KEY"]);
   const ready = { LINGQITU_PAY_STATE: "/tmp/x.json", LINGQITU_PASS_SIGNING_KEY: shenzhen.privateKey, LINGQITU_USAGE_VERIFY_KEY: us.publicKey };
   assert.deepEqual(payConfigProblems(ready), []);
+  assert.deepEqual(payConfigProblems({ ...ready, LINGQITU_PAY_DATABASE_URL: "postgresql://lingqitu@127.0.0.1:5432/lingqitu_pay" }), ["LINGQITU_PAY_STATE", "LINGQITU_PAY_DATABASE_URL"]);
+  const databaseOnly = { ...ready, LINGQITU_PAY_STATE: "", LINGQITU_PAY_DATABASE_URL: "postgresql://lingqitu@127.0.0.1:5432/lingqitu_pay" };
+  assert.deepEqual(payConfigProblems(databaseOnly), []);
   assert.equal(payMail(ready), null);
   assert.deepEqual(payConfigProblems({ ...ready, LINGQITU_PAY_SMTP_URL: "smtp://u:p@smtpdm.aliyun.com:25" }), ["LINGQITU_PAY_SMTP_URL", "LINGQITU_PAY_MAIL_FROM"]);
   const mail = { ...ready, LINGQITU_PAY_SMTP_URL: "smtps://noreply%40mail.vgyryo.com:p%40ss@smtpdm.aliyun.com:465", LINGQITU_PAY_MAIL_FROM: "noreply@mail.vgyryo.com" };

@@ -113,7 +113,7 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
   const byThread = new Map<string, TurnTask>();
   const runtime = await createOpenAIChatRuntime({
     input, driverKind: "lingqitu", apiUrl: `${deps.origins.us}/v1`, apiKey: "",
-    credential: () => passes.next(current.getStore()),
+    credential: () => passes.next(current.getStore()), responsesOnly: true,
     models: () => MODELS, computerUse: true, imageInput: () => true,
     requestBody: (_model, messages, stream) => ({ messages, stream }),
     httpErrorLabel: LINGQITU_PRODUCT_NAME,
@@ -122,7 +122,7 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
     serverUnavailable: async () => (deps.session() ? null : SIGNED_OUT),
     timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
     nativeLog: {
-      source: "lingqitu.chat.completions",
+      source: "lingqitu.responses",
       outgoing: (_turn, messages) => ({ messageCount: messages.length }),
       incoming: ({ text, usage }) => ({ textLength: text.length, usage }),
     },

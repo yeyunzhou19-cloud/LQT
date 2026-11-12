@@ -122,7 +122,7 @@ interface RuntimeOptions<Config> {
   serverUnavailable?: () => Promise<string | null>;
   /** The name to send for a model, when its server knows it by another. */
   servedModel?: (model: string) => Promise<string>;
-  /** A bearer minted for each model call, in place of `apiKey`; throwing stops the call with that message. */ credential?: () => Promise<string>;
+  /** A bearer minted for each model call, in place of `apiKey`; throwing stops the call with that message. A `responsesOnly` server answers only the Responses API. */ credential?: () => Promise<string>; responsesOnly?: boolean;
   /** Smaller models announce a step and end the turn without calling a tool; such a reply gets a nudge, at most three
    * per turn and each only after tool progress since the last. */
   nudgeAnnouncedAction?: boolean;
@@ -214,7 +214,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     ending: boolean;
   }>();
   const reasoningReplayRejected = new Set<string>();
-  const routes = createModelRoutes(options.apiUrl);
+  const routes = createModelRoutes(options.apiUrl, options.responsesOnly ? "responses" : undefined);
   /** Beside the messages, not on them, so encrypted reasoning never reaches a Chat Completions body, a log or a handoff. */
   const responseOutputs = new WeakMap<OpenAIChatMessage, ResponseItem[]>();
   const assistantReply = (model: string, completion: Completion, content: string | null, toolCalls?: ChatToolCall[]): OpenAIChatMessage => {
@@ -282,7 +282,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
 
       const served = options.servedModel ? await options.servedModel(model) : model;
       const payload = JSON.stringify(route === "responses"
-        ? responsesRequest({ model: served, messages, tools, replay: (message) => responseOutputs.get(message), summaries: routes.summaries(model) })
+        ? responsesRequest({ model: served, messages, tools, replay: (message) => responseOutputs.get(message), summaries: Boolean(options.reasoning) && routes.summaries(model) })
         : {
           ...options.requestBody(served, messages, stream),
           ...(route === "chat-reasoning-off" ? { reasoning_effort: "none" } : {}),
@@ -723,6 +723,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             }
           }
           native("in", options.nativeLog.incoming(completion));
+          for (const item of completion.responseOutput ?? []) if (item.type === "image_generation_call" && item.status !== "failed" && typeof item.result === "string" && item.result) emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "assistant_image", data: item.result, ...(typeof item.revised_prompt === "string" ? { alt: safeText(item.revised_prompt) } : {}) });
           unread = [];
           if (completion.usage) {
             usage.input += completion.usage.input;

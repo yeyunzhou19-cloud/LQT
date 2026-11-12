@@ -2,12 +2,22 @@
 
 Every bot on the `lingqitu-us` engine runs its turn in this computer's harness
 (tools, approval cards, @teammates, goal mode, follow-ups, pointing) and sends
-each model call to the US host's `/v1/chat/completions`. Shenzhen opens one
-task per turn and hands out one numbered pass per model call; the first usage
-report charges one turn, and a turn that never reached the model is refunded
-when it settles. Background helper text (titles, upkeep) runs on free helper
-tasks, capped per day and only while the account has a balance. Shenzhen is
-never sent what the person wrote.
+each model call to the US host's `/v1/responses`, which calls OpenAI's
+Responses API with `store: false`. A turn's calls also carry the host's
+built-in tools (web search and image generation by default, file search when
+vector stores are set); an image they make is attached to the turn's reply.
+Shenzhen opens one task per turn and hands out one numbered pass per model
+call, up to 64; the first usage report charges one turn, and a turn that never
+reached the model is refunded when it settles. Background helper text (titles,
+upkeep) runs on free helper tasks, capped per day and only while the account
+has a balance, and never gets the built-in tools. Shenzhen is never sent what
+the person wrote. Desktop builds that still call `/v1/chat/completions` are
+answered over the Responses API too, without image results. A video is not a
+model call: Shenzhen opens it at `POST /api/cloud/videos` and the US host
+submits it to lk666 at `POST /api/video`, then `GET /api/video/:id` until it
+is done. The model id comes from `OPENAI_MODEL` (`gpt-6.1-sol`). Speech is not
+one of the Responses tools this runtime sends. State stays in the JSON file
+until `LINGQITU_PAY_DATABASE_URL` or `LINGQITU_US_DATABASE_URL` replaces it.
 
 ## Automated checks
 
@@ -55,11 +65,12 @@ Expect:
   tool that does not exist; the turn's second call answers `你好，我是灵启途。`.
   `wait` reports `failed` because of that failed tool step, by design.
 - `upstreamCalls` lists two calls, both with the US host's key and its fixed
-  model, never the person's session or a pass.
+  model, `store: false` and `hostedTools` `web_search` and `image_generation`,
+  never the person's session or a pass.
 - The board shows one task titled `对话`, `done`, and `turns` one lower: two
   model calls, one turn.
-- Two more sends: the second ends with `额度已用完。` and the stand-in receives
-  no call for it.
+- Three more sends: the third ends with `额度用完了，这次没有扣额度。` and the
+  stand-in receives no call for it.
 - `DELETE /api/lingqitu/session` makes `lingqitu-us` unavailable again.
 
 Stop terminals 1 and 2 with Ctrl-C; each removes only its own temporary folder.

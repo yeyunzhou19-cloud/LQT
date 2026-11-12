@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { newKeyPair } from "../../commercial/pass.mjs";
 
-const OPENAI_COMPLETIONS = "https://api.openai.com/v1/chat/completions";
+const OPENAI_RESPONSES = "https://api.openai.com/v1/responses";
 const turns = Number(process.env.TURNS || 3);
 const dir = mkdtempSync(join(tmpdir(), "lingqitu-local-runtime-"));
 const pass = newKeyPair();
@@ -35,33 +35,45 @@ Object.assign(process.env, {
   OPENAI_MODEL: "fixture-model",
 });
 
-/** First call of a turn with tools asks for one unknown tool, so the turn needs a second model call. */
+/** First call of a turn with function tools asks for one unknown tool, so the turn needs a second model call. */
 const upstream = createServer(async (req, res) => {
   let text = "";
   for await (const chunk of req) text += chunk;
   const body = JSON.parse(text);
-  const toolResults = body.messages.filter((message) => message.role === "tool").length;
-  seen.push({ authorization: req.headers.authorization, model: body.model, stream: body.stream === true, tools: body.tools?.length ?? 0, toolResults });
-  const usageChunk = { choices: [], usage: { prompt_tokens: 20, completion_tokens: 5 } };
+  const input = Array.isArray(body.input) ? body.input : [];
+  const toolResults = input.filter((item) => item?.type === "function_call_output").length;
+  const tools = body.tools ?? [];
+  const functions = tools.filter((tool) => tool.type === "function").length;
+  seen.push({
+    authorization: req.headers.authorization, model: body.model, stream: body.stream === true, store: body.store,
+    tools: functions, hostedTools: tools.filter((tool) => tool.type !== "function").map((tool) => tool.type), toolResults,
+  });
+  const usage = { input_tokens: 20, output_tokens: 5 };
+  const output = functions && toolResults === 0
+    ? [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "fixture_missing_tool", arguments: "{}", status: "completed" }]
+    : [{ type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text: body.stream ? "你好，我是灵启途。" : "本地标题" }] }];
+  const response = { id: "resp_local", model: body.model, status: "completed", output, usage };
   if (!body.stream) {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ model: body.model, choices: [{ message: { role: "assistant", content: "本地标题" }, finish_reason: "stop" }], usage: usageChunk.usage }));
+    res.end(JSON.stringify(response));
     return;
   }
-  const chunks = body.tools?.length && toolResults === 0
-    ? [{ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "fixture_missing_tool", arguments: "{}" } }] }, finish_reason: "tool_calls" }] }]
-    : [{ model: body.model, choices: [{ delta: { content: "你好，我是灵启途。" }, finish_reason: "stop" }] }];
+  const events = [
+    { type: "response.created", response: { ...response, status: "in_progress", output: [] } },
+    ...output.map((item, index) => ({ type: "response.output_item.done", output_index: index, item })),
+    { type: "response.completed", response },
+  ];
   res.writeHead(200, { "content-type": "text/event-stream" });
-  res.end([...chunks, usageChunk].map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n");
+  res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
 });
 await new Promise((ready) => upstream.listen(0, "127.0.0.1", ready));
-const upstreamUrl = `http://127.0.0.1:${upstream.address().port}/v1/chat/completions`;
+const upstreamUrl = `http://127.0.0.1:${upstream.address().port}/v1/responses`;
 const realFetch = globalThis.fetch;
-globalThis.fetch = (input, init) => realFetch(String(input) === OPENAI_COMPLETIONS ? upstreamUrl : input, init);
+globalThis.fetch = (input, init) => realFetch(String(input) === OPENAI_RESPONSES ? upstreamUrl : input, init);
 
 const { startPayServer } = await import("../../commercial/pay/server.mjs");
 const { startUsServer } = await import("../../commercial/us/server.mjs");
-const servers = [upstream, startPayServer(8787), startUsServer(8788)];
+const servers = [upstream, await startPayServer(8787), await startUsServer(8788)];
 
 const accountServer = createServer((req, res) => {
   res.writeHead(200, { "content-type": "application/json" });

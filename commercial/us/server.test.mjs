@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newKeyPair, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
 import {
-  completeWithOpenAI, flushReports, handleChatCompletions, handleUs, hostedChatBody, loadUsState, pendingReports, queueUsage, runtimeBody,
+  completeWithOpenAI, flushReports, handleChatCompletions, handleResponses, handleUs, handleVideo, loadUsState, pendingReports, queueUsage,
   saveUsState, usConfigProblems,
 } from "./server.mjs";
+import { chatAsResponsesBody, hostedResponsesBody, hostedToolSettings } from "./responses.mjs";
 
 const shenzhen = newKeyPair();
 const us = newKeyPair();
@@ -17,8 +18,6 @@ const usageKey = privateKey(us.privateKey);
 const env = {
   OPENAI_API_KEY: "sk-test",
   OPENAI_MODEL: "fixed-model",
-  LINGQITU_LK666_URL: "https://lk666.example/job",
-  LINGQITU_LK666_KEY: "lk-test",
 };
 
 const hi = [{ role: "user", content: "hi" }];
@@ -126,109 +125,257 @@ test("the runtime names every missing or unusable setting", () => {
   assert.deepEqual(usConfigProblems({ ...good, LINGQITU_PAY_ORIGIN: "http://127.0.0.1:8787" }), []);
 });
 
-test("the fixed model answers, and a video job is sent to lk666", async () => {
-  const seen = [];
-  const result = await completeWithOpenAI([{ role: "user", content: "做成视频" }], env, async (url, init) => {
-    seen.push({ url, body: JSON.parse(init.body) });
-    if (url === "https://api.openai.com/v1/chat/completions" && seen.length === 1) {
-      return new Response(JSON.stringify({
-        usage: { prompt_tokens: 10, completion_tokens: 4 },
-        choices: [{ message: { content: "", tool_calls: [{ id: "call-1", function: { name: "lk666", arguments: "{\"job\":\"一段产品视频\"}" } }] } }],
-      }));
-    }
-    if (url === env.LINGQITU_LK666_URL) {
-      assert.equal(init.headers.authorization, "Bearer lk-test");
-      return new Response(JSON.stringify({ result: "video-ready" }));
-    }
-    return new Response(JSON.stringify({
-      usage: { prompt_tokens: 6, completion_tokens: 2 },
-      choices: [{ message: { content: "视频好了" } }],
-    }));
-  });
-  assert.equal(result.body.choices[0].message.content, "视频好了");
-  assert.deepEqual(result.body.usage, { prompt_tokens: 16, completion_tokens: 6 });
-  assert.deepEqual(result.usage, { prompt_tokens: 16, completion_tokens: 6 });
-  assert.equal(seen[0].body.model, "fixed-model");
-  assert.equal(seen[0].body.tools[0].function.name, "lk666");
-  assert.equal(seen[1].url, env.LINGQITU_LK666_URL);
-  assert.deepEqual(seen[1].body, { job: "一段产品视频" });
-  assert.equal(runtimeBody([{ role: "user", content: "hi" }], { OPENAI_MODEL: "fixed-model" }).tools, undefined);
-  const closed = await completeWithOpenAI([{ role: "user", content: "hi" }], {}, async () => {
-    throw new Error("upstream");
-  });
-  assert.equal(closed.status, 503);
+test("hosted tools default to web search and images, file search needs vector stores, and a bad list stops the runtime", () => {
+  assert.deepEqual(hostedToolSettings({}), { tools: [{ type: "web_search" }, { type: "image_generation" }], problem: null });
+  assert.deepEqual(hostedToolSettings({ LINGQITU_US_VECTOR_STORES: "vs_1, vs_2" }).tools.at(-1), { type: "file_search", vector_store_ids: ["vs_1", "vs_2"] });
+  assert.deepEqual(hostedToolSettings({ LINGQITU_US_TOOLS: "" }), { tools: [], problem: null });
+  assert.deepEqual(hostedToolSettings({ LINGQITU_US_TOOLS: "web_search" }).tools, [{ type: "web_search" }]);
+  assert.equal(hostedToolSettings({ LINGQITU_US_TOOLS: "file_search" }).problem, "LINGQITU_US_TOOLS");
+  assert.equal(hostedToolSettings({ LINGQITU_US_TOOLS: "web_search,speech" }).problem, "LINGQITU_US_TOOLS");
+  const good = {
+    OPENAI_API_KEY: "sk", OPENAI_MODEL: "m", LINGQITU_US_STATE: "/tmp/us.json",
+    LINGQITU_PASS_VERIFY_KEY: shenzhen.publicKey, LINGQITU_USAGE_SIGNING_KEY: us.privateKey, LINGQITU_PAY_ORIGIN: "https://sz.example",
+  };
+  assert.deepEqual(usConfigProblems({ ...good, LINGQITU_US_TOOLS: "code_interpreter" }), ["LINGQITU_US_TOOLS"]);
+  assert.deepEqual(usConfigProblems({ ...good, LINGQITU_US_DATABASE_URL: "postgresql://lingqitu@127.0.0.1/lingqitu_us" }), ["LINGQITU_US_STATE", "LINGQITU_US_DATABASE_URL"]);
+  assert.deepEqual(usConfigProblems({ ...good, LINGQITU_US_STATE: "", LINGQITU_US_DATABASE_URL: "postgresql://lingqitu@127.0.0.1/lingqitu_us" }), []);
+  assert.deepEqual(usConfigProblems({ ...good, LINGQITU_LK666_URL: "http://lk666.example/job" }), ["LINGQITU_LK666_URL"]);
 });
 
-const sse = (rows) => new Response(new ReadableStream({
+const sse = (events) => new Response(new ReadableStream({
   start(controller) {
-    for (const row of rows) controller.enqueue(new TextEncoder().encode(row));
+    const text = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+    const encoded = new TextEncoder().encode(text);
+    const cut = Math.floor(encoded.length / 2);
+    controller.enqueue(encoded.slice(0, cut));
+    controller.enqueue(encoded.slice(cut));
     controller.close();
   },
 }), { headers: { "content-type": "text/event-stream" } });
 
-const toolRequest = {
-  messages: [{ role: "system", content: "be brief" }, { role: "user", content: "list files" }],
-  tools: [{ type: "function", function: { name: "ls", parameters: { type: "object" } } }],
+const hostTools = [{ type: "web_search" }, { type: "image_generation" }, { type: "file_search", vector_store_ids: ["vs_secret"] }];
+const harnessRequest = {
+  instructions: "be brief",
+  input: [{ role: "user", content: "list files" }],
+  tools: [{ type: "function", name: "ls", parameters: { type: "object" }, strict: false }],
   stream: true,
+  reasoning: { summary: "auto" },
+  store: true,
+  previous_response_id: "resp_other",
   user: "dropped",
 };
+const finished = (output, usage = { input_tokens: 12, output_tokens: 3 }) => ({
+  type: "response.completed",
+  response: { id: "resp_1", model: "fixed-model", status: "completed", tools: hostTools, output, usage },
+});
+const callItem = { type: "function_call", id: "fc_1", call_id: "c1", name: "ls", arguments: "{}" };
 
-test("the harness route takes the pass as its bearer, keeps tools, and forces the model", async () => {
+const collect = async (result) => {
+  let text = "";
+  for await (const part of result.stream) text += part;
+  return text;
+};
+
+test("the harness route spends the pass, forces the model and storage off, and adds hosted tools to a turn only", async () => {
   const sent = [];
   const reports = [];
   const deps = {
-    passKey, env, report: async (row) => { reports.push(row); },
+    passKey, env, hosted: hostTools, report: async (row) => { reports.push(row); },
     upstream: async (payload) => {
       sent.push(payload);
       return sse([
-        'data: {"model":"fixed-model","choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"ls","arguments":"{}"}}]}}]}\n\n',
-        'data: {"model":"fixed-model","choices":[],"usage":{"prompt_tokens":12,"comp',
-        'letion_tokens":3}}\n\ndata: [DONE]\n\n',
+        { type: "response.created", response: { id: "resp_1", model: "fixed-model", tools: hostTools } },
+        { type: "response.output_item.done", output_index: 0, item: callItem },
+        finished([callItem]),
       ]);
     },
   };
-  const first = signPass(szPrivate, { uid: "user-7", tid: "task-7", n: 0 });
-  const result = await handleChatCompletions(`Bearer ${first}`, toolRequest, deps);
+  const turn = signPass(szPrivate, { uid: "user-7", tid: "task-7", n: 0 });
+  const result = await handleResponses(`Bearer ${turn}`, harnessRequest, deps);
   assert.equal(result.status, 200);
-  let text = "";
-  for await (const part of result.stream) text += part;
+  const text = await collect(result);
   assert.equal(text.includes("fixed-model"), false);
+  assert.equal(text.includes("vs_secret"), false);
   assert.match(text, /"model":"lingqitu-us"/);
   assert.match(text, /"name":"ls"/);
-  assert.match(text, /data: \[DONE\]/);
+  assert.match(text, /^event: response\.created$/m);
   assert.deepEqual(sent[0], {
-    model: "fixed-model", messages: toolRequest.messages, tools: toolRequest.tools, stream: true, stream_options: { include_usage: true },
+    model: "fixed-model",
+    instructions: "be brief",
+    input: harnessRequest.input,
+    stream: true,
+    reasoning: { summary: "auto" },
+    tools: [...harnessRequest.tools, ...hostTools],
+    store: false,
+    include: ["reasoning.encrypted_content"],
   });
   assert.deepEqual(reports, [{ uid: "user-7", tid: "task-7", n: 0, ok: true, usage: { prompt_tokens: 12, completion_tokens: 3 } }]);
+  assert.equal((await handleResponses(`Bearer ${turn}`, harnessRequest, deps)).status, 409);
 
-  assert.equal((await handleChatCompletions(`Bearer ${first}`, toolRequest, deps)).status, 409);
-  const second = signPass(szPrivate, { uid: "user-7", tid: "task-7", n: 1 });
-  assert.equal((await handleChatCompletions(`Bearer ${second}`, toolRequest, deps)).status, 200);
+  const helper = signPass(szPrivate, { uid: "user-7", tid: "helper-1", kind: "helper" });
+  await collect(await handleResponses(`Bearer ${helper}`, { input: "title this", stream: true }, deps));
+  assert.equal(sent[1].tools, undefined);
+  assert.equal(sent[1].input, "title this");
 });
 
-test("the harness route refuses a missing pass, a chosen model, and anything that is not a chat", async () => {
-  const deps = { passKey, env, upstream, report: noReport };
+test("the harness route refuses a missing pass, a chosen model, another caller's items and a hosted tool it was not given", async () => {
+  const deps = { passKey, env, hosted: hostTools, upstream: async () => { throw new Error("upstream"); }, report: async () => { throw new Error("report"); } };
   const pass = () => `Bearer ${signPass(szPrivate, { uid: "u", tid: `t-${Math.random()}` })}`;
-  assert.equal((await handleChatCompletions("", toolRequest, deps)).status, 401);
-  assert.equal((await handleChatCompletions(`Bearer ${"ab".repeat(32)}`, toolRequest, deps)).status, 401);
-  assert.equal((await handleChatCompletions(pass(), { ...toolRequest, model: "gpt-other" }, deps)).status, 400);
-  assert.equal((await handleChatCompletions(pass(), { messages: [] }, deps)).status, 400);
-  assert.equal((await handleChatCompletions(pass(), { messages: [{ role: "admin", content: "x" }] }, deps)).status, 400);
-  assert.equal(hostedChatBody({ messages: hi, stream: false }, env).stream, undefined);
+  assert.equal((await handleResponses("", harnessRequest, deps)).status, 401);
+  assert.equal((await handleResponses(`Bearer ${"ab".repeat(32)}`, harnessRequest, deps)).status, 401);
+  assert.equal((await handleResponses(pass(), { ...harnessRequest, model: "gpt-other" }, deps)).status, 400);
+  assert.equal((await handleResponses(pass(), { ...harnessRequest, model: "fixed-model" }, deps)).status, 400);
+  assert.equal(hostedResponsesBody({ input: "hi", model: "lingqitu-us" }, env, []).model, "fixed-model");
+  assert.equal((await handleResponses(pass(), { input: [] }, deps)).status, 400);
+  assert.equal((await handleResponses(pass(), { input: [{ type: "item_reference", id: "msg_other" }] }, deps)).status, 400);
+  assert.equal((await handleResponses(pass(), { input: "hi", tools: [{ type: "web_search" }] }, deps)).status, 400);
+  assert.equal(hostedResponsesBody({ input: "hi", stream: false }, env, []).stream, undefined);
 });
 
-test("an upstream refusal is relayed only when the harness can act on it, and is reported as not billable", async () => {
+test("an upstream failure is relayed only when the caller can act on it, and is reported as not billable", async () => {
   const reports = [];
-  const report = async (row) => { reports.push(row); };
-  const call = (response) => handleChatCompletions(`Bearer ${signPass(szPrivate, { uid: "u", tid: `t-${Math.random()}` })}`, { messages: hi }, {
-    passKey, env, report, upstream: async () => response,
+  const call = (response, body = { input: "hi" }) => handleResponses(`Bearer ${signPass(szPrivate, { uid: "u", tid: `t-${Math.random()}` })}`, body, {
+    passKey, env, report: async (row) => { reports.push(row); }, upstream: async () => response,
   });
-  const long = await call(new Response(JSON.stringify({ error: { message: "maximum context length", code: "context_length_exceeded", param: "x" } }), { status: 400 }));
-  assert.deepEqual(long, { status: 400, body: { error: { message: "maximum context length", code: "context_length_exceeded" } } });
+  const long = await call(new Response(JSON.stringify({ error: { message: "maximum context length", code: "context_length_exceeded", param: "input" } }), { status: 400 }));
+  assert.deepEqual(long, { status: 400, body: { error: { message: "maximum context length", code: "context_length_exceeded", param: "input" } } });
   const keyProblem = await call(new Response(JSON.stringify({ error: { message: "Incorrect API key sk-test" } }), { status: 401 }));
   assert.equal(keyProblem.status, 502);
   assert.equal(JSON.stringify(keyProblem.body).includes("sk-test"), false);
-  const plain = await call(new Response(JSON.stringify({ model: "fixed-model", usage: { prompt_tokens: 2, completion_tokens: 1 }, choices: [{ message: { content: "ok" } }] })));
+  const midway = await collect(await call(sse([
+    { type: "response.created", response: { id: "r", model: "fixed-model" } },
+    { type: "response.failed", response: { id: "r", model: "fixed-model", error: { code: "server_error", message: "org-123 internal detail" } } },
+  ]), { input: "hi", stream: true }));
+  assert.equal(midway.includes("org-123"), false);
+  assert.match(midway, /"code":"server_error"/);
+  const plain = await call(new Response(JSON.stringify({ id: "r", model: "fixed-model", status: "completed", tools: hostTools, output: [], usage: { input_tokens: 2, output_tokens: 1 } })));
   assert.equal(plain.body.model, "lingqitu-us");
-  assert.deepEqual(reports.map((row) => row.ok), [false, false, true]);
+  assert.equal(plain.body.tools, undefined);
+  assert.deepEqual(reports.map((row) => row.ok), [false, false, false, true]);
+});
+
+const toolRequest = {
+  messages: [
+    { role: "system", content: "be brief" },
+    { role: "user", content: [{ type: "text", text: "what is this" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }] },
+    { role: "assistant", content: "", tool_calls: [{ id: "c0", type: "function", function: { name: "ls", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "c0", content: "a.txt" },
+  ],
+  tools: [{ type: "function", function: { name: "ls", parameters: { type: "object" } } }],
+  stream: true,
+  reasoning_effort: "none",
+  max_tokens: 500,
+  seed: 1,
+};
+
+test("a Chat Completions caller is answered over Responses, without image results it could not show", async () => {
+  const sent = [];
+  const reports = [];
+  const deps = {
+    passKey, env, hosted: hostTools, report: async (row) => { reports.push(row); },
+    upstream: async (payload) => {
+      sent.push(payload);
+      return sse([
+        { type: "response.created", response: { id: "resp_9", created_at: 1, model: "fixed-model" } },
+        { type: "response.output_text.delta", item_id: "m1", delta: "你" },
+        { type: "response.output_text.delta", item_id: "m1", delta: "好" },
+        { type: "response.output_item.done", output_index: 1, item: callItem },
+        finished([callItem], { input_tokens: 9, output_tokens: 4 }),
+      ]);
+    },
+  };
+  const result = await handleChatCompletions(`Bearer ${signPass(szPrivate, { uid: "user-8", tid: "task-8" })}`, toolRequest, deps);
+  const text = await collect(result);
+  assert.deepEqual(sent[0], {
+    model: "fixed-model",
+    input: [
+      { role: "user", content: [{ type: "input_text", text: "what is this" }, { type: "input_image", image_url: "data:image/png;base64,AAAA", detail: "auto" }] },
+      { type: "function_call", call_id: "c0", name: "ls", arguments: "{}" },
+      { type: "function_call_output", call_id: "c0", output: "a.txt" },
+    ],
+    instructions: "be brief",
+    stream: true,
+    max_output_tokens: 500,
+    reasoning: { effort: "none" },
+    tools: [{ type: "function", name: "ls", description: undefined, parameters: { type: "object" }, strict: false }, hostTools[0], hostTools[2]],
+    store: false,
+    include: ["reasoning.encrypted_content"],
+  });
+  const chunks = text.split("\n\n").filter(Boolean);
+  assert.equal(chunks.at(-1), "data: [DONE]");
+  const rows = chunks.slice(0, -1).map((chunk) => JSON.parse(chunk.replace(/^data: /, "")));
+  assert.equal(rows.map((row) => row.choices[0]?.delta?.content ?? "").join(""), "你好");
+  assert.deepEqual(rows.find((row) => row.choices[0]?.delta?.tool_calls)?.choices[0].delta.tool_calls, [{ index: 0, id: "c1", type: "function", function: { name: "ls", arguments: "{}" } }]);
+  assert.equal(rows.find((row) => row.choices[0]?.finish_reason)?.choices[0].finish_reason, "tool_calls");
+  assert.deepEqual(rows.at(-1).usage, { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 });
+  assert.equal(rows.every((row) => row.model === "lingqitu-us"), true);
+  assert.deepEqual(reports, [{ uid: "user-8", tid: "task-8", n: 0, ok: true, usage: { prompt_tokens: 9, completion_tokens: 4 } }]);
+
+  assert.equal(chatAsResponsesBody({ messages: [{ role: "admin", content: "x" }] }, env, []), null);
+  assert.equal((await handleChatCompletions(`Bearer ${signPass(szPrivate, { uid: "u", tid: "t-x" })}`, { ...toolRequest, model: "gpt-other" }, deps)).status, 400);
+  const plain = await handleChatCompletions(`Bearer ${signPass(szPrivate, { uid: "u", tid: "t-y" })}`, { messages: hi }, {
+    ...deps,
+    upstream: async () => new Response(JSON.stringify({ id: "r", status: "completed", model: "fixed-model", output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }], usage: { input_tokens: 1, output_tokens: 1 } })),
+  });
+  assert.equal(plain.body.choices[0].message.content, "ok");
+  assert.equal(plain.body.choices[0].finish_reason, "stop");
+  assert.equal(plain.body.model, "lingqitu-us");
+});
+
+test("the web chat asks Responses for plain text, with the turn's text-only hosted tools", async () => {
+  const seen = [];
+  const result = await completeWithOpenAI([{ role: "system", content: "简短" }, { role: "user", content: "今天天气" }], env, async (url, init) => {
+    seen.push({ url, body: JSON.parse(init.body), authorization: init.headers.authorization });
+    return new Response(JSON.stringify({
+      status: "completed",
+      output: [
+        { type: "web_search_call", id: "ws_1", status: "completed" },
+        { type: "message", content: [{ type: "output_text", text: "晴" }] },
+      ],
+      usage: { input_tokens: 10, output_tokens: 4 },
+    }));
+  }, hostTools);
+  assert.equal(seen[0].url, "https://api.openai.com/v1/responses");
+  assert.equal(seen[0].authorization, "Bearer sk-test");
+  assert.equal(seen[0].body.model, "fixed-model");
+  assert.equal(seen[0].body.instructions, "简短");
+  assert.deepEqual(seen[0].body.tools, [hostTools[0], hostTools[2]]);
+  assert.equal(seen[0].body.store, false);
+  assert.deepEqual(result, { status: 200, body: { choices: [{ message: { content: "晴" } }], usage: { prompt_tokens: 10, completion_tokens: 4 } }, usage: { prompt_tokens: 10, completion_tokens: 4 } });
+  assert.equal((await completeWithOpenAI(hi, {}, async () => { throw new Error("upstream"); })).status, 503);
+});
+
+test("a video is submitted and fetched, and a failed submit is reported so the hold can be refunded", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "us-video-")), "state.json");
+  loadUsState(join(file, "..", "missing.json"));
+  const reports = [];
+  const lk = { LINGQITU_LK666_URL: "https://lk666.example/v1/videos", LINGQITU_LK666_KEY: "lk-test" };
+  const deps = {
+    passKey, env: lk, report: async (row) => { reports.push(row); }, saved: () => saveUsState(file),
+    submit: async (job) => ({ upstream: `up-${job.length}`, status: "pending" }),
+    fetchJob: async () => ({ status: "pending" }),
+  };
+  const pass = signPass(szPrivate, { uid: "user-9", tid: "video-1", kind: "video" });
+  const opened = await handleVideo("POST", "/api/video", { pass, job: "一段产品视频" }, deps);
+  assert.equal(opened.body.status, "pending");
+  assert.equal(opened.body.result, undefined);
+  assert.equal(readFileSync(file, "utf8").includes("产品视频"), false);
+  assert.equal(readFileSync(file, "utf8").includes("lk-test"), false);
+  assert.equal((await handleVideo("POST", "/api/video", { pass, job: "一段产品视频" }, deps)).status, 409);
+  assert.equal((await handleVideo("POST", "/api/video", { pass: signPass(szPrivate, { uid: "user-9", tid: "turn-1" }), job: "一段产品视频" }, deps)).status, 401);
+  assert.equal((await handleResponses(`Bearer ${signPass(szPrivate, { uid: "user-9", tid: "video-2", kind: "video" })}`, { input: "hi" }, { passKey, env, upstream, report: noReport })).status, 401);
+
+  deps.fetchJob = async (upstream) => ({ status: "done", result: `ready:${upstream}` });
+  const done = await handleVideo("GET", `/api/video/${opened.body.id}`, {}, deps);
+  assert.deepEqual(done.body, { ok: true, id: opened.body.id, status: "done", result: "ready:up-6" });
+  assert.deepEqual(reports, [{ uid: "user-9", tid: "video-1", n: 0, ok: true, usage: { prompt_tokens: 0, completion_tokens: 0 } }]);
+  loadUsState(file);
+  assert.equal((await handleVideo("GET", `/api/video/${opened.body.id}`, {}, deps)).body.status, "done");
+  assert.equal(reports.length, 1);
+
+  const failing = signPass(szPrivate, { uid: "user-9", tid: "video-3", kind: "video" });
+  const failed = await handleVideo("POST", "/api/video", { pass: failing, job: "另一段" }, { ...deps, submit: async () => null });
+  assert.equal(failed.status, 502);
+  assert.equal(reports.at(-1).ok, false);
+  assert.equal((await handleVideo("POST", "/api/video", { pass: signPass(szPrivate, { uid: "u", tid: "v", kind: "video" }), job: "x" }, { ...deps, env: {} })).status, 503);
 });

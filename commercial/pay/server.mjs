@@ -2,8 +2,11 @@
  * collect money: no Alipay credentials are read. Bind is 127.0.0.1:8787 unless
  * LINGQITU_PAY_PORT is set.
  *
- * Required settings:
- * - LINGQITU_PAY_STATE: path of the state file; accounts, sessions, orders, tasks and holds survive a restart.
+ * Required settings, exactly one of the two state backends:
+ * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
+ * - LINGQITU_PAY_DATABASE_URL: a postgresql URL. The password stays in this environment, never in argv.
+ *   Switch with `node commercial/state-migrate.mjs pay import`, then unset the file path.
+ *   The old /opt/lingqitu-pay/data/accounts.json is not this file and is not read.
  * - LINGQITU_PASS_SIGNING_KEY: Shenzhen's Ed25519 private key (`node commercial/keys.mjs`) that signs passes.
  * - LINGQITU_USAGE_VERIFY_KEY: the US runtime's Ed25519 public key that its usage reports must verify against.
  *
@@ -16,6 +19,7 @@ import { createServer } from "node:http";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
+import { openSnapshot, stateSettings } from "../store.mjs";
 
 const PACKAGES = [
   { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70 },
@@ -25,6 +29,8 @@ const PACKAGES = [
 ];
 const TASK_HOLD = 1;
 const REPORT_GRACE_MS = 10 * 60 * 1000;
+/** A video job is fetched after it is submitted, so its hold outlives a model call. */
+const VIDEO_HOLD_MS = 2 * 60 * 60 * 1000;
 /** Model calls one turn may make: the desktop runtime stops a turn after 64 rounds too. */
 const MAX_TURN_CALLS = 64;
 /** Background helper calls (titles, memory upkeep, routing) are free but need a balance and are capped per day. */
@@ -57,17 +63,26 @@ const feedbackTimes = [];
 const emailCodes = new Map();
 const emailsSent = [];
 
-export function loadPayState(file) {
-  const saved = readState(file);
+const taskTitle = (kind) => kind === "helper" ? "" : kind === "video" ? "视频" : "对话";
+
+function applyPayState(saved) {
   for (const [name, table] of Object.entries(TABLES)) {
     table.clear();
     for (const [key, value] of saved?.[name] ?? []) table.set(key, value);
   }
-  for (const task of tasks.values()) Object.assign(task, { title: task.kind === "helper" ? "" : "对话", body: "" });
+  for (const task of tasks.values()) Object.assign(task, { title: taskTitle(task.kind), body: "" });
+}
+
+function paySnapshot() {
+  return Object.fromEntries(Object.entries(TABLES).map(([name, table]) => [name, [...table]]));
+}
+
+export function loadPayState(file) {
+  applyPayState(readState(file));
 }
 
 export function savePayState(file) {
-  writeState(file, Object.fromEntries(Object.entries(TABLES).map(([name, table]) => [name, [...table]])));
+  writeState(file, paySnapshot());
 }
 
 export function payKeys(env = process.env) {
@@ -83,9 +98,11 @@ export function payMail(env = process.env) {
 
 export function payConfigProblems(env = process.env) {
   const keys = payKeys(env);
+  const state = stateSettings(env, "pay");
   const mailSet = Boolean(env.LINGQITU_PAY_SMTP_URL || env.LINGQITU_PAY_MAIL_FROM);
   return missingSettings({
-    LINGQITU_PAY_STATE: Boolean(env.LINGQITU_PAY_STATE),
+    LINGQITU_PAY_STATE: state.file,
+    LINGQITU_PAY_DATABASE_URL: state.database,
     LINGQITU_PASS_SIGNING_KEY: Boolean(keys.pass),
     LINGQITU_USAGE_VERIFY_KEY: Boolean(keys.usage),
     LINGQITU_PAY_SMTP_URL: !mailSet || Boolean(smtpSettings(env.LINGQITU_PAY_SMTP_URL)),
@@ -247,6 +264,20 @@ function settleUsage(report) {
     prompt_tokens: (task.usage?.prompt_tokens ?? 0) + report.usage.prompt_tokens,
     completion_tokens: (task.usage?.completion_tokens ?? 0) + report.usage.completion_tokens,
   };
+  if (task.kind === "video") {
+    task.status = "done";
+    if (report.ok) {
+      task.billed = true;
+      if (task.hold > 0) release(task, task.hold);
+      else {
+        const user = usersById.get(task.userId);
+        const late = Math.min(TASK_HOLD, Math.max(0, user?.turns ?? 0));
+        if (user) user.turns -= late;
+        task.charged = late;
+      }
+    } else if (task.hold > 0) release(task, 0);
+    return { status: 200, body: { ok: true } };
+  }
   const billable = report.ok && report.usage.prompt_tokens + report.usage.completion_tokens > 0;
   if (!billable || task.billed || task.kind === "helper") return { status: 200, body: { ok: true } };
   task.billed = true;
@@ -407,8 +438,35 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     };
     user.turns -= hold;
     tasks.set(task.id, task);
-    const pass = signPass(key, { uid: user.id, tid: task.id }, now);
+    const pass = signPass(key, { uid: user.id, tid: task.id, kind: task.kind }, now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
+  }
+  if (method === "POST" && path === "/api/cloud/videos") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    releaseStale(user.id, now);
+    if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
+    const key = payKeys().pass;
+    if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+    const task = {
+      id: crypto.randomUUID(),
+      userId: user.id,
+      kind: "video",
+      title: "视频",
+      body: "",
+      status: "running",
+      openedAt: now,
+      hold: TASK_HOLD,
+      holdUntil: now + VIDEO_HOLD_MS,
+      charged: 0,
+      billed: false,
+      calls: 1,
+      reported: [],
+      usage: null,
+    };
+    user.turns -= TASK_HOLD;
+    tasks.set(task.id, task);
+    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass: signPass(key, { uid: user.id, tid: task.id, kind: "video" }, now), turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/usage") {
     const report = readUsage(payKeys().usage, body.report);
@@ -424,13 +482,13 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (method === "POST" && taskMatch[2] === "pass") {
       const key = payKeys().pass;
       if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
-      const limit = task.kind === "helper" ? 1 : MAX_TURN_CALLS;
+      const limit = task.kind === "turn" ? MAX_TURN_CALLS : 1;
       if (task.status !== "running") return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
       if (task.calls >= limit) return { status: 429, body: { ok: false, message: "这一轮的步骤太多，已经停下。" } };
       const n = task.calls;
       task.calls += 1;
       task.holdUntil = Math.max(task.holdUntil, now + PASS_TTL_MS + REPORT_GRACE_MS);
-      return { status: 200, body: { ok: true, pass: signPass(key, { uid: user.id, tid: task.id, n }, now) } };
+      return { status: 200, body: { ok: true, pass: signPass(key, { uid: user.id, tid: task.id, n, kind: task.kind }, now) } };
     }
     if (method === "POST" && taskMatch[2] === "settle") {
       task.status = "done";
@@ -442,13 +500,13 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
 }
 
-export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787)) {
-  const problems = payConfigProblems();
+export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787), env = process.env) {
+  const problems = payConfigProblems(env);
   if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
-  const file = process.env.LINGQITU_PAY_STATE;
-  const testPhoneCodes = process.env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
-  const mailer = payMail();
-  loadPayState(file);
+  const store = await openSnapshot(env, "pay");
+  const testPhoneCodes = env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
+  const mailer = payMail(env);
+  applyPayState(await store.read());
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -456,7 +514,7 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     let result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), { testPhoneCodes, mail: Boolean(mailer) });
-    savePayState(file);
+    await store.write(paySnapshot());
     if (result.mail && mailer) {
       const { codeKey, ...message } = result.mail;
       const sent = await sendMail(mailer.settings, { ...message, from: mailer.from, fromName: "灵启途" }).then(() => true, (error) => {
@@ -472,8 +530,14 @@ export function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 87
     response.writeHead(result.status, { "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
     response.end(text ? String(result.body) : JSON.stringify(result.body));
   });
+  server.on("close", () => { void store.close(); });
   server.listen(port, "127.0.0.1");
   return server;
 }
 
-if (process.argv[1] && process.argv[1].endsWith("server.mjs")) startPayServer();
+if (process.argv[1] && process.argv[1].endsWith("server.mjs")) {
+  startPayServer().catch((error) => {
+    console.error(error instanceof Error ? error.message : "Shenzhen pay server failed to start");
+    process.exit(1);
+  });
+}

@@ -182,6 +182,17 @@ describe("which API a model's turn uses", () => {
     expect(other.advance(MODEL, "tools-need-responses")).toBe(false);
   });
 
+  it("keeps every call of a Responses-only server on Responses, and only drops summaries there", () => {
+    const only = createModelRoutes("https://hosted.example/v1", "responses");
+    expect(only.routeFor(MODEL, true)).toBe("responses");
+    expect(only.routeFor(MODEL, false)).toBe("responses");
+    expect(only.advance(MODEL, "responses-unavailable")).toBe(false);
+    expect(only.advance(MODEL, "tools-need-responses")).toBe(false);
+    expect(only.advance(MODEL, "summaries-refused")).toBe(true);
+    expect(only.summaries(MODEL)).toBe(false);
+    expect(only.routeFor(MODEL, true)).toBe("responses");
+  });
+
   it("reads the answer, not the model's name", () => {
     expect(routeRefusal("chat", 400, refusalOf("gpt-9-future"))).toBe("tools-need-responses");
     expect(routeRefusal("chat", 400, JSON.stringify({ detail: { upstream: JSON.parse(refusalOf(MODEL)) } }))).toBe("tools-need-responses");

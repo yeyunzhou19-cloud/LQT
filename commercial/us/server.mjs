@@ -1,48 +1,52 @@
 /** US runtime. The OpenAI key and the model name live only in this process.
  * Every model call needs a Shenzhen pass, and one pass buys one call. The Shenzhen session token is never accepted here.
- * POST /v1/chat/completions is the OpenAI-compatible route the desktop harness drives, tools and all; the pass is
- * its bearer. POST /api/chat is the plain web chat, which may also call lk666.
- * A caller-supplied model is refused. lk666 is called only for a job the model cannot do itself.
- * Only the signed usage report goes back to Shenzhen; an undelivered report is kept and retried.
+ * Every call goes to OpenAI's Responses API. POST /v1/responses is the route the desktop harness drives, tools and all;
+ * the pass is its bearer. POST /v1/chat/completions takes the same pass from desktop builds that speak Chat Completions.
+ * POST /api/chat is the plain web chat. A turn's call also gets this host's built-in tools; a helper call gets none.
+ * A caller may name only the hosted model, never choose another. Only the signed usage report goes back to Shenzhen; an
+ * undelivered report is kept and retried.
  *
  * Required settings:
  * - OPENAI_API_KEY, OPENAI_MODEL.
- * - LINGQITU_US_STATE: path of the state file; spent passes and undelivered reports survive a restart.
  * - LINGQITU_PASS_VERIFY_KEY: Shenzhen's Ed25519 public key that passes must verify against.
  * - LINGQITU_USAGE_SIGNING_KEY: this runtime's Ed25519 private key (`node commercial/keys.mjs`) that signs usage reports.
- * - LINGQITU_PAY_ORIGIN: the Shenzhen origin that receives usage reports; https, or http on loopback. */
+ * - LINGQITU_PAY_ORIGIN: the Shenzhen origin that receives usage reports; https, or http on loopback.
+ *
+ * State is exactly one of:
+ * - LINGQITU_US_STATE: path of the state file. This is the backend production runs.
+ * - LINGQITU_US_DATABASE_URL: a postgresql URL. The password stays in this environment, never in argv.
+ *   Switch with `node commercial/state-migrate.mjs us import`, then unset the file path.
+ *
+ * Optional settings:
+ * - LINGQITU_US_TOOLS: comma-separated built-in tools for a turn's calls, from web_search, file_search and
+ *   image_generation. Unset means web_search and image_generation, plus file_search when vector stores are set;
+ *   empty means none.
+ * - LINGQITU_US_VECTOR_STORES: comma-separated vector store ids that file_search reads.
+ * - LINGQITU_LK666_URL, LINGQITU_LK666_KEY: video jobs only. POST /api/video submits one and GET /api/video/:id
+ *   fetches it. Speech is not a tool of the Responses API this model is called with, so this runtime does not
+ *   synthesize or transcribe speech. */
 
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
+import { openSnapshot, stateSettings } from "../store.mjs";
+import { fetchVideo, submitVideo, videoJob } from "./video.mjs";
+import {
+  chatAsResponsesBody, chatStreamTranslator, GENERIC_ERROR, hostedResponsesBody, hostedToolSettings, publicResponse,
+  relayResponsesEvent, replyText, responseAsChat, responsesTokens, sseLines, textOnlyTools,
+} from "./responses.mjs";
+
+export { HOSTED_MODEL } from "./responses.mjs";
 
 const REPORT_RETRY_MS = 30 * 1000;
+const VIDEO_POLL_MS = 5 * 1000;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
-/** What every reply names as its model, so the upstream model name never leaves this process. */
-export const HOSTED_MODEL = "lingqitu-us";
-const CHAT_FIELDS = new Set([
-  "messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "max_tokens", "max_completion_tokens",
-  "temperature", "top_p", "response_format", "reasoning_effort", "stop", "seed",
-]);
-const CHAT_ROLES = new Set(["system", "developer", "user", "assistant", "tool"]);
-const MAX_CHAT_MESSAGES = 1000;
+const OPENAI_RESPONSES = "https://api.openai.com/v1/responses";
 /** Upstream refusals the harness reacts to (context too long, too many requests); the rest become a plain 502. */
 const RELAYED_ERRORS = new Set([400, 413, 422, 429]);
 
 const ROLES = new Set(["system", "user", "assistant"]);
-const LK666_TOOL = {
-  type: "function",
-  function: {
-    name: "lk666",
-    description: "Make a video or do another job the model cannot do itself.",
-    parameters: {
-      type: "object",
-      properties: { job: { type: "string" } },
-      required: ["job"],
-      additionalProperties: false,
-    },
-  },
-};
 
 function messagesOf(body) {
   if (!Array.isArray(body.messages)) return [];
@@ -53,44 +57,33 @@ function messagesOf(body) {
 }
 
 function refusal(status) {
-  return { status, body: { error: { message: "网络错误，稍后重试" } } };
-}
-
-export function runtimeBody(messages, env) {
-  return {
-    model: env.OPENAI_MODEL,
-    messages,
-    ...(env.LINGQITU_LK666_URL ? { tools: [LK666_TOOL] } : {}),
-  };
-}
-
-async function callLk666(job, env, fetchImpl) {
-  if (!env.LINGQITU_LK666_URL) return "unavailable";
-  const response = await fetchImpl(env.LINGQITU_LK666_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(env.LINGQITU_LK666_KEY ? { authorization: `Bearer ${env.LINGQITU_LK666_KEY}` } : {}),
-    },
-    body: JSON.stringify({ job }),
-  });
-  if (!response.ok) return "unavailable";
-  const row = await response.json();
-  return typeof row?.result === "string" ? row.result : "unavailable";
+  return { status, body: { error: { message: GENERIC_ERROR } } };
 }
 
 const spent = new Map();
 const outbox = [];
+const videos = new Map();
+const videoSettling = new Set();
 
-export function loadUsState(file) {
-  const saved = readState(file);
+function applyUsState(saved) {
   spent.clear();
   for (const [tid, exp] of saved?.spent ?? []) spent.set(tid, exp);
   outbox.splice(0, outbox.length, ...(saved?.outbox ?? []));
+  videos.clear();
+  videoSettling.clear();
+  for (const job of saved?.videos ?? []) if (job && typeof job.id === "string") videos.set(job.id, job);
+}
+
+function usSnapshot() {
+  return { spent: [...spent], outbox, videos: [...videos.values()] };
+}
+
+export function loadUsState(file) {
+  applyUsState(readState(file));
 }
 
 export function saveUsState(file) {
-  writeState(file, { spent: [...spent], outbox });
+  writeState(file, usSnapshot());
 }
 
 export function pendingReports() {
@@ -120,48 +113,38 @@ export function usKeys(env = process.env) {
 
 export function usConfigProblems(env = process.env) {
   const keys = usKeys(env);
+  const state = stateSettings(env, "us");
   return missingSettings({
     OPENAI_API_KEY: Boolean(env.OPENAI_API_KEY),
     OPENAI_MODEL: Boolean(env.OPENAI_MODEL),
-    LINGQITU_US_STATE: Boolean(env.LINGQITU_US_STATE),
+    LINGQITU_US_STATE: state.file,
+    LINGQITU_US_DATABASE_URL: state.database,
     LINGQITU_PASS_VERIFY_KEY: Boolean(keys.pass),
     LINGQITU_USAGE_SIGNING_KEY: Boolean(keys.usage),
     LINGQITU_PAY_ORIGIN: originAllowed(env.LINGQITU_PAY_ORIGIN),
+    LINGQITU_US_TOOLS: !hostedToolSettings(env).problem,
+    LINGQITU_LK666_URL: !env.LINGQITU_LK666_URL || originAllowed(env.LINGQITU_LK666_URL),
   });
 }
+
+/** The built-in tools a call made with this pass may use: a turn's, never a helper's. */
+const toolsFor = (pass, hosted) => pass.kind === "turn" ? hosted : [];
 
 export async function handleUs(method, path, body, { passKey, complete, report, saved = () => {}, now = Date.now() }) {
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true } };
   if (method !== "POST" || (path !== "/api/chat" && path !== "/api/cloud/run")) return refusal(404);
   if (body.model !== undefined) return refusal(400);
   const pass = readPass(passKey, body.pass, now);
-  if (!pass || pass.tid !== body.taskId) return refusal(401);
+  if (!pass || pass.kind === "video" || pass.tid !== body.taskId) return refusal(401);
   const messages = messagesOf(body);
   if (!messages.length) return refusal(400);
   if (!spend(pass, now)) return refusal(409);
-  saved();
+  await saved();
   if (path === "/api/cloud/run") return { status: 200, body: { ok: true, taskId: pass.tid } };
   let result;
-  try { result = await complete(messages); } catch { result = refusal(502); }
+  try { result = await complete(messages, pass); } catch { result = refusal(502); }
   await report({ uid: pass.uid, tid: pass.tid, n: pass.n, ok: result.status === 200, usage: result.usage });
   return { status: result.status, body: result.body };
-}
-
-/** The harness's request with the fixed model put in and anything else dropped; null when it is not a chat request. */
-export function hostedChatBody(body, env) {
-  if (!body || typeof body !== "object" || Array.isArray(body) || "model" in body) return null;
-  const { messages } = body;
-  if (!Array.isArray(messages) || !messages.length || messages.length > MAX_CHAT_MESSAGES) return null;
-  if (!messages.every((row) => row && typeof row === "object" && CHAT_ROLES.has(row.role))) return null;
-  const payload = { model: env.OPENAI_MODEL };
-  for (const [field, value] of Object.entries(body)) if (CHAT_FIELDS.has(field)) payload[field] = value;
-  if (payload.stream === true) payload.stream_options = { include_usage: true };
-  else delete payload.stream;
-  return payload;
-}
-
-function tokens(usage) {
-  return { prompt_tokens: Number(usage?.prompt_tokens) || 0, completion_tokens: Number(usage?.completion_tokens) || 0 };
 }
 
 async function upstreamRefusal(response) {
@@ -173,42 +156,13 @@ async function upstreamRefusal(response) {
     message: error.message,
     ...(typeof error.type === "string" ? { type: error.type } : {}),
     ...(typeof error.code === "string" ? { code: error.code } : {}),
+    ...(typeof error.param === "string" ? { param: error.param } : {}),
   } } };
 }
 
-function relayLine(line, usage) {
-  const data = /^data: (.*?)(\r?\n)?$/.exec(line);
-  if (!data || data[1] === "[DONE]") return line;
-  let row;
-  try { row = JSON.parse(data[1]); } catch { return line; }
-  if (row?.usage) Object.assign(usage, tokens(row.usage));
-  if (row && "model" in row) row.model = HOSTED_MODEL;
-  return `data: ${JSON.stringify(row)}${data[2] ?? ""}`;
-}
-
-async function* relayStream(body, usage) {
-  const decoder = new TextDecoder();
-  let pending = "";
-  for await (const chunk of body) {
-    pending += decoder.decode(chunk, { stream: true });
-    let end;
-    while ((end = pending.indexOf("\n")) >= 0) {
-      yield relayLine(pending.slice(0, end + 1), usage);
-      pending = pending.slice(end + 1);
-    }
-  }
-  pending += decoder.decode();
-  if (pending) yield relayLine(pending, usage);
-}
-
-/** One harness model call. Returns `{ status, body }`, or `{ status: 200, stream }` whose usage is reported when it ends. */
-export async function handleChatCompletions(authorization, body, { passKey, env, upstream, report, saved = () => {}, now = Date.now() }) {
-  const pass = readPass(passKey, String(authorization ?? "").replace(/^Bearer /, ""), now);
-  if (!pass) return refusal(401);
-  const payload = hostedChatBody(body, env);
-  if (!payload) return refusal(400);
-  if (!spend(pass, now)) return refusal(409);
-  saved();
+/** Sends one paid call upstream and relays its answer, as Responses or, with `chat`, as Chat Completions.
+ * Returns `{ status, body }`, or `{ status: 200, stream }` whose usage is reported when it ends. */
+async function relayCall(pass, payload, { upstream, report, chat }) {
   const row = { uid: pass.uid, tid: pass.tid, n: pass.n };
   let response;
   try { response = await upstream(payload); } catch { response = null; }
@@ -218,19 +172,25 @@ export async function handleChatCompletions(authorization, body, { passKey, env,
   }
   if (!payload.stream) {
     const reply = await response.json().catch(() => null);
-    if (!reply || typeof reply !== "object") {
+    if (!reply || typeof reply !== "object" || Array.isArray(reply)) {
       await report({ ...row, ok: false });
       return refusal(502);
     }
-    await report({ ...row, ok: true, usage: tokens(reply.usage) });
-    return { status: 200, body: { ...reply, model: HOSTED_MODEL } };
+    await report({ ...row, ok: reply.status !== "failed", usage: responsesTokens(reply.usage) });
+    return { status: 200, body: chat ? responseAsChat(reply) : publicResponse(reply) };
   }
-  const usage = tokens(null);
+  let usage = responsesTokens(null);
+  let finished = false;
+  const translate = chat ? chatStreamTranslator() : null;
   const stream = (async function* () {
-    let finished = false;
     try {
-      yield* relayStream(response.body, usage);
-      finished = true;
+      yield* sseLines(response.body, (event, text, end) => {
+        if (!event) return translate ? "" : text;
+        const relayed = relayResponsesEvent(event);
+        if (relayed.usage) usage = relayed.usage;
+        if (relayed.finished) finished = true;
+        return translate ? translate(event) : `data: ${JSON.stringify(relayed.event)}${end}`;
+      });
     } finally {
       await report({ ...row, ok: finished || usage.prompt_tokens + usage.completion_tokens > 0, usage });
     }
@@ -238,8 +198,112 @@ export async function handleChatCompletions(authorization, body, { passKey, env,
   return { status: 200, stream };
 }
 
-export function openAIChat(env, fetchImpl = fetch) {
-  return (payload, signal) => fetchImpl("https://api.openai.com/v1/chat/completions", {
+function bearerPass(authorization, passKey, now) {
+  return readPass(passKey, String(authorization ?? "").replace(/^Bearer /, ""), now);
+}
+
+/** One harness model call over the Responses API. */
+export async function handleResponses(authorization, body, { passKey, env, hosted = [], upstream, report, saved = () => {}, now = Date.now() }) {
+  const pass = bearerPass(authorization, passKey, now);
+  if (!pass || pass.kind === "video") return refusal(401);
+  const payload = hostedResponsesBody(body, env, toolsFor(pass, hosted));
+  if (!payload) return refusal(400);
+  if (!spend(pass, now)) return refusal(409);
+  await saved();
+  return relayCall(pass, payload, { upstream, report, chat: false });
+}
+
+/** One model call from a desktop build that speaks Chat Completions, answered in that shape. */
+export async function handleChatCompletions(authorization, body, { passKey, env, hosted = [], upstream, report, saved = () => {}, now = Date.now() }) {
+  const pass = bearerPass(authorization, passKey, now);
+  if (!pass || pass.kind === "video") return refusal(401);
+  const payload = chatAsResponsesBody(body, env, textOnlyTools(toolsFor(pass, hosted)));
+  if (!payload) return refusal(400);
+  if (!spend(pass, now)) return refusal(409);
+  await saved();
+  return relayCall(pass, payload, { upstream, report, chat: true });
+}
+
+const VIDEO_PATH = /^\/api\/video\/([a-f0-9]{32})$/;
+
+function videoView(job) {
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      id: job.id,
+      status: job.status,
+      ...(job.status === "done" && typeof job.result === "string" ? { result: job.result } : {}),
+    },
+  };
+}
+
+/** Moves a job off `pending` when lk666 has finished, and reports it to Shenzhen once. */
+export async function advanceVideo(job, fetchJob, report) {
+  if (job.reported || videoSettling.has(job.id)) return;
+  videoSettling.add(job.id);
+  try {
+    if (job.status === "pending") {
+      const next = await fetchJob(job.upstream).catch(() => null);
+      if (!next || next.status === "pending") return;
+      job.status = next.status;
+      if (typeof next.result === "string") job.result = next.result;
+    }
+    if (job.status === "pending") return;
+    job.reported = true;
+    try {
+      await report({ uid: job.uid, tid: job.tid, n: job.n, ok: job.status === "done", usage: { prompt_tokens: 0, completion_tokens: 0 } });
+    } catch (error) {
+      job.reported = false;
+      throw error;
+    }
+  } finally {
+    videoSettling.delete(job.id);
+  }
+}
+
+/** Submit or fetch one video job. A pass of any other kind is refused and not spent. */
+export async function handleVideo(method, path, body, { passKey, env, submit, fetchJob, report, saved = () => {}, now = Date.now() }) {
+  const found = path.match(VIDEO_PATH);
+  if (method === "GET" && found) {
+    const job = videos.get(found[1]);
+    if (!job) return refusal(404);
+    await advanceVideo(job, fetchJob, report);
+    await saved();
+    return videoView(job);
+  }
+  if (method !== "POST" || path !== "/api/video") return refusal(404);
+  if (!env.LINGQITU_LK666_URL) return refusal(503);
+  const jobText = videoJob(body);
+  if (!jobText) return refusal(400);
+  const pass = readPass(passKey, body.pass, now);
+  if (!pass || pass.kind !== "video") return refusal(401);
+  if (!spend(pass, now)) return refusal(409);
+  await saved();
+  let submitted = null;
+  try { submitted = await submit(jobText); } catch { submitted = null; }
+  if (!submitted) {
+    await report({ uid: pass.uid, tid: pass.tid, n: pass.n, ok: false, usage: { prompt_tokens: 0, completion_tokens: 0 } });
+    return refusal(502);
+  }
+  const job = {
+    id: randomBytes(16).toString("hex"),
+    uid: pass.uid,
+    tid: pass.tid,
+    n: pass.n,
+    upstream: submitted.upstream,
+    status: submitted.status,
+    ...(submitted.result !== undefined ? { result: submitted.result } : {}),
+    reported: false,
+  };
+  videos.set(job.id, job);
+  await advanceVideo(job, fetchJob, report);
+  await saved();
+  return videoView(job);
+}
+
+export function openAIResponses(env, fetchImpl = fetch) {
+  return (payload, signal) => fetchImpl(OPENAI_RESPONSES, {
     method: "POST",
     headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -273,48 +337,45 @@ export async function flushReports(payOrigin, fetchImpl = fetch) {
   return true;
 }
 
-export async function completeWithOpenAI(messages, env = process.env, fetchImpl = fetch) {
+/** The web chat's one call: plain messages in, plain text out. */
+export async function completeWithOpenAI(messages, env = process.env, fetchImpl = fetch, hosted = []) {
   if (!env.OPENAI_API_KEY || !env.OPENAI_MODEL) return refusal(503);
-  const thread = messages.map((message) => ({ ...message }));
-  const usage = { prompt_tokens: 0, completion_tokens: 0 };
-  for (let round = 0; round < 4; round += 1) {
-    const response = await fetchImpl("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify(runtimeBody(thread, env)),
-    });
-    if (!response.ok) return { ...refusal(response.status || 502), usage };
-    const row = await response.json();
-    usage.prompt_tokens += Number(row.usage?.prompt_tokens) || 0;
-    usage.completion_tokens += Number(row.usage?.completion_tokens) || 0;
-    const message = row.choices?.[0]?.message ?? {};
-    const calls = Array.isArray(message.tool_calls) ? message.tool_calls.filter((call) => call?.function?.name === "lk666") : [];
-    if (!calls.length) {
-      return { status: 200, body: { choices: [{ message: { content: typeof message.content === "string" ? message.content : "" } }], usage }, usage };
-    }
-    thread.push({ role: "assistant", content: typeof message.content === "string" ? message.content : "", tool_calls: calls });
-    for (const call of calls) {
-      let job = "";
-      try { job = JSON.parse(call.function.arguments).job ?? ""; } catch { job = ""; }
-      const result = await callLk666(String(job), env, fetchImpl);
-      thread.push({ role: "tool", tool_call_id: call.id, content: result });
-    }
-  }
-  return { ...refusal(502), usage };
+  const payload = chatAsResponsesBody({ messages }, env, textOnlyTools(hosted));
+  if (!payload) return refusal(400);
+  const response = await openAIResponses(env, fetchImpl)(payload);
+  if (!response.ok) return { ...(await upstreamRefusal(response)), usage: responsesTokens(null) };
+  const reply = await response.json();
+  const usage = responsesTokens(reply?.usage);
+  if (reply?.status === "failed") return { ...refusal(502), usage };
+  return { status: 200, body: { choices: [{ message: { content: replyText(reply) } }], usage }, usage };
 }
 
-export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788), env = process.env) {
+async function writeResult(response, result, abort) {
+  if (!result.stream) {
+    response.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    response.end(JSON.stringify(result.body));
+    return;
+  }
+  response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" });
+  try {
+    for await (const text of result.stream) response.write(text);
+  } catch {
+    abort.abort();
+  }
+  response.end();
+}
+
+export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788), env = process.env) {
   const problems = usConfigProblems(env);
   if (problems.length) throw new Error(`US runtime is missing or has unusable settings: ${problems.join(", ")}`);
-  const file = env.LINGQITU_US_STATE;
+  const store = await openSnapshot(env, "us");
   const keys = usKeys(env);
-  loadUsState(file);
+  const { tools: hosted } = hostedToolSettings(env);
+  applyUsState(await store.read());
+  const persist = () => store.write(usSnapshot());
   let flushing = null;
   const flush = () => {
-    flushing ??= flushReports(env.LINGQITU_PAY_ORIGIN).finally(() => {
-      flushing = null;
-      saveUsState(file);
-    });
+    flushing ??= flushReports(env.LINGQITU_PAY_ORIGIN).finally(() => persist()).finally(() => { flushing = null; });
     return flushing;
   };
   const retry = setInterval(() => void flush(), REPORT_RETRY_MS);
@@ -322,9 +383,15 @@ export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788
   void flush();
   const report = async (row) => {
     queueUsage(row, keys.usage);
-    saveUsState(file);
+    await persist();
     await flush();
   };
+  const fetchJob = (upstream) => fetchVideo(upstream, env);
+  const poll = setInterval(() => {
+    for (const job of videos.values()) if (!job.reported) void advanceVideo(job, fetchJob, report);
+  }, VIDEO_POLL_MS);
+  poll.unref();
+  const harnessRoutes = { "/v1/responses": handleResponses, "/v1/chat/completions": handleChatCompletions };
   const server = createServer(async (request, response) => {
     const chunks = [];
     let size = 0;
@@ -341,42 +408,37 @@ export function startUsServer(port = Number(process.env.LINGQITU_US_PORT || 8788
     let body = {};
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
-      const abort = new AbortController();
-      response.on("close", () => abort.abort());
-      const result = await handleChatCompletions(request.headers.authorization, body, {
+    const abort = new AbortController();
+    response.on("close", () => abort.abort());
+    const harness = request.method === "POST" ? harnessRoutes[url.pathname] : undefined;
+    const video = url.pathname === "/api/video" || VIDEO_PATH.test(url.pathname);
+    const result = video
+      ? await handleVideo(request.method ?? "GET", url.pathname, body, { passKey: keys.pass, env, submit: (job) => submitVideo(job, env), fetchJob, report, saved: persist })
+      : harness
+      ? await harness(request.headers.authorization, body, {
         passKey: keys.pass,
         env,
-        upstream: (payload) => openAIChat(env)(payload, abort.signal),
+        hosted,
+        upstream: (payload) => openAIResponses(env)(payload, abort.signal),
         report,
-        saved: () => saveUsState(file),
+        saved: persist,
+      })
+      : await handleUs(request.method ?? "GET", url.pathname, body, {
+        passKey: keys.pass,
+        complete: (messages, pass) => completeWithOpenAI(messages, env, fetch, toolsFor(pass, hosted)),
+        report,
+        saved: persist,
       });
-      if (!result.stream) {
-        response.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-        response.end(JSON.stringify(result.body));
-        return;
-      }
-      response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" });
-      try {
-        for await (const text of result.stream) response.write(text);
-      } catch {
-        abort.abort();
-      }
-      response.end();
-      return;
-    }
-    const result = await handleUs(request.method ?? "GET", url.pathname, body, {
-      passKey: keys.pass,
-      complete: (messages) => completeWithOpenAI(messages, env),
-      report,
-      saved: () => saveUsState(file),
-    });
-    response.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-    response.end(JSON.stringify(result.body));
+    await writeResult(response, result, abort);
   });
-  server.on("close", () => clearInterval(retry));
+  server.on("close", () => { clearInterval(retry); clearInterval(poll); void store.close(); });
   server.listen(port, "127.0.0.1");
   return server;
 }
 
-if (process.argv[1] && process.argv[1].endsWith("server.mjs")) startUsServer();
+if (process.argv[1] && process.argv[1].endsWith("server.mjs")) {
+  startUsServer().catch((error) => {
+    console.error(error instanceof Error ? error.message : "US runtime failed to start");
+    process.exit(1);
+  });
+}
