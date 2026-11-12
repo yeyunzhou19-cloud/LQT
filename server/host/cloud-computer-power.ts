@@ -2,7 +2,7 @@
 // it has been idle for CLOUD_COMPUTER_IDLE_MS and no routine that uses it is due within ROUTINE_DUE_SOON_MS. Boat bills
 // while a computer is on, up to its own eight-hour auto-stop.
 import { computerOwnerForBot } from "../account-computer.ts";
-import * as boat from "../boat.ts";
+import * as boat from "../aliyun-computer.ts";
 import { boatCreateRecoverySnapshot } from "../boat-create-idempotency.ts";
 import { BOAT_DELETING, BOAT_DELETION_FINISHED, hasPendingBoatDeletionForBot } from "../boat-delete-journal.ts";
 import { backgroundCommandRunning } from "../cloud-computer-background.ts";

@@ -12,6 +12,11 @@ export function findComputer(accountId: string, opts?: {
   fetch?: typeof fetch;
   now?: () => Date;
 }): Promise<{ id: string; name: string; state: string; joinUrl: string | null } | null>;
+export function deleteComputer(accountId: string, opts?: {
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+  now?: () => Date;
+}): Promise<{ ok: true }>;
 export function sleepComputer(accountId: string, opts?: {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;

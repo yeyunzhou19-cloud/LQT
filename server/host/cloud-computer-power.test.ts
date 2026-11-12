@@ -18,8 +18,8 @@ const fake = vi.hoisted(() => ({
   listManagedBoats: null as unknown as Mock<(...args: any[]) => any>,
 }));
 
-vi.mock("../boat.ts", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../boat.ts")>(),
+vi.mock("../aliyun-computer.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../aliyun-computer.ts")>(),
   boatConfigured: () => fake.configured,
   findBoat: (...args: unknown[]) => fake.findBoat(...args),
   sleepBoat: (...args: unknown[]) => fake.sleepBoat(...args),

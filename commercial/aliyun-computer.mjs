@@ -166,6 +166,17 @@ export async function findComputer(accountId, opts = {}) {
   return instance ? view(instance, settings) : null;
 }
 
+export async function deleteComputer(accountId, opts = {}) {
+  if (!computerConfigured(opts.env)) throw refuse("unconfigured", "云端电脑还没有镜像和机器配置。");
+  const settings = computerSettings(opts.env);
+  const fetchImpl = opts.fetch ?? fetch;
+  const now = opts.now ?? (() => new Date());
+  const instance = await describeNamed(settings, instanceNameFor(accountId), fetchImpl, now);
+  if (!instance) return { ok: true };
+  await call(settings, "POST", { Action: "DeleteInstance", InstanceId: instance.InstanceId }, fetchImpl, now);
+  return { ok: true };
+}
+
 export async function sleepComputer(accountId, opts = {}) {
   if (!computerConfigured(opts.env)) throw refuse("unconfigured", "云端电脑还没有镜像和机器配置。");
   const settings = computerSettings(opts.env);
