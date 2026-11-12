@@ -1,18 +1,39 @@
-# 部署 C（命令文本，尚未执行）
+# 部署 C（2026-11-12 已切换，上线未完成）
 
-这份文件只给阿里云轻量「命令助手」使用。写它的时候没有登录任何一台机器，没有执行下面任何一条命令，也没有把新版本切到线上。
+备份 D 和切换已经在 2026-11-12（Asia/Shanghai）做完。跑的是 `main` `fdee5d2` 的 `commercial/`。两台机器上的 `/root/lingqitu-cutover-confirmed` 都是：
 
-代码树是 `origin/main` 的 `fdee5d2`（2026-11-11 合入后的 main）。现场路径以 2026-11-11 21:28–22:09（Asia/Shanghai）第三轮只读盘点为准。汇总和明细打架时，以明细原文里的命令输出为准。
+```text
+renewal-us-before-2026-12-12: not-yet
+renewal-sz-before-2026-12-21: not-yet
+accounts-json: left-in-place
+```
+
+美国轻量和深圳轻量都还没续费。不要把这次写成上线完成。
+
+正在跑的进程：
+
+- 深圳 `lingqitu-pay`，命令助手 `t-sz072vva1bpw2kg`，19:21。ExecStart 是 `/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs`，EnvironmentFile 是 `/etc/lingqitu/pay.env`。监听 `127.0.0.1:8787`。健康检查是 `{"ok":true,"mail":true}`。
+- 美国 `lingqitu-us-gateway`，命令助手 `t-usw72vx6eu1gp34`，19:42。单元 ExecStart 是 `/opt/lingqitu-us-next/fdee5d2/us-entrypoint.sh`。脚本 `exec` 之后，`/proc/<pid>/cmdline` 里是 Node 那一行，不是 `us-entrypoint.sh`：`/opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/us/server.mjs`。监听 `127.0.0.1:8788`。健康检查是 `{"ok":true}`。
+
+和初稿不一样、并且已经按这个改过的地方：
+
+- 两台的 `/usr/bin/node` 仍是 v20.20.2，不要替换。新单元用旁边的官方 Node v22.23.4：`/opt/lingqitu-node/current/bin/node`。
+- 第一次深圳 X1 在 systemd 报 active 之后立刻 `curl /api/health`，退出码 7。随后 8797 上的试跑在 1 秒内开始监听。成功的重试先等最多 30 秒，直到端口在听，再 `curl`，并核对完整的健康检查 JSON。
+- `ss -ltn | awk '$4 ~ /:8787$/'` 对不上这台 iproute2 `ss` 的监听行。实际用的是 `awk '/:8787([ \t]|$)/'`。美国是 `:8788`。
+
+下面的命令按已经跑通的做法写。X1 再贴一次会重启正在服务的进程。`/opt/lingqitu-pay/data/accounts.json` 留在原地，新进程不读它。
+
+这份文件给阿里云轻量「命令助手」使用。路径以 2026-11-11 21:28–22:09（Asia/Shanghai）第三轮只读盘点为准，再加上面的 2026-11-12 切换记录。汇总和明细打架时，以明细原文里的命令输出为准。
 
 命令助手每次只贴一个代码块。表单保持：Shell、用户 root、工作目录 `/root`。没写超时的用 60 秒；写了「超时 600 秒」的，把表单超时改成 600 再执行。标准输出里如果出现密码、私钥、`.env` 内容或 WireGuard 私钥，立刻停止，不要把那段输出贴进对话。
 
-## 还不能当成上线完成
+## 续费还没做
 
-- 美国轻量 Ubuntu-lhqe，实例 `0f2532aadfc44c6e988d53b5950ed833`，公网 `47.77.187.214`，须在 **2026-12-12 23:59:59** 前续费。
-- 深圳轻量 Ubuntu-olyc，实例 `ed0c8d0e3ce1450889375537d8b3a10f`，公网 `120.79.139.144`，须在 **2026-12-21 23:59:59** 前续费。控制台有时把这一天显示成 12-22，以实例详情里的到期时间为准，取较早的那一天办理。
-- 续费在轻量控制台做，不在命令助手里做。本轮盘点没有重新打开续费页。
-- 未续费之前，即使后面的切换做完了，也不要把这次生产版本说成已经完成的上线。
-- 切换之前必须先做完下面的备份 D，并核对压缩包只在本机、权限是 root。
+- 美国轻量 Ubuntu-lhqe，实例 `0f2532aadfc44c6e988d53b5950ed833`，公网 `47.77.187.214`，须在 **2026-12-12 23:59:59** 前续费。确认文件里这一行仍是 `not-yet`。
+- 深圳轻量 Ubuntu-olyc，实例 `ed0c8d0e3ce1450889375537d8b3a10f`，公网 `120.79.139.144`，须在 **2026-12-21 23:59:59** 前续费。控制台有时把这一天显示成 12-22，以实例详情里的到期时间为准，取较早的那一天办理。确认文件里这一行仍是 `not-yet`。
+- 续费在轻量控制台做，不在命令助手里做。
+- 未续费之前，不要把这次生产版本说成已经完成的上线。
+- 备份 D 已经做在 `/var/backups/lingqitu-d-20261111/`。不要覆盖那两个压缩包。
 
 命令助手入口：
 
@@ -25,32 +46,36 @@
 - 不要新建 `mail.vgyryo.com`，不要为它加 DNS。发信域名用已经验证的 `auth.vgyryo.com`，发信地址用 `no-reply@auth.vgyryo.com`（触发邮件，状态正常）。SMTP 主机是 `smtpdm.aliyun.com`，端口 465。密码不进仓库、不进对话、不进命令文本。
 - 不要改 `pay.vgyryo.com`、`register.vgyryo.com` 的函数计算自定义域名，也不要改这两条 DNS。它们仍是和 `https://vgyryo.com/api/*` 并行的入口，2026-11-11 晚上还在被调用。
 - 不要删 `_acme-challenge` CNAME（指向 `vk168.top`，来源未说明）。不要给 `www` 或 `app` 加解析。不要动 `shop-api`。不要开通 Sendify，不要接受 0 元企业版 DNS。
-- 官网 `vgyryo.com` 这次不发布页面。帮助页、反馈页在仓库里，不假定今晚已经在线上。
+- 官网 `vgyryo.com` 不在这次发布页面。`https://vgyryo.com/help/` 和 `https://vgyryo.com/feedback/` 在 2026-11-12 21:34（Asia/Shanghai）仍是 HTTP 404。
 - 不要重启 `lingqitu-sz-backend`、`yryo-ai-user-api`、`yryo-gateway-g2-tls`，除非某一条命令写明了。
 - 不要把 8787 或 8788 重新开到公网防火墙。不要删美国防火墙里的 UDP 51820。
 - WireGuard 三个对端这次不删除。删除命令不在本文件里。
 
-## 仓库里已经有、但还没发布到机器上的部分
+## 仓库和线上各是什么
 
-`fdee5d2` 上这些已经在 main 里，本文件不为此再改代码，也不把它们发到线上：
+`fdee5d2` 的账号服务和美国运行时已经切到两台轻量。应用里的帮助地址仍是 `https://vgyryo.com/help/`（含 `#approvals`、`#passkeys`），反馈地址仍是 `https://vgyryo.com/feedback/`。这两个网址在 2026-11-12 21:34（Asia/Shanghai）返回 HTTP 404。源文件在 `site/help/index.html` 和 `site/feedback/index.html`，这次没有发布命令。
 
-- 邮件注册和重设密码走 `LINGQITU_PAY_SMTP_URL`、`LINGQITU_PAY_MAIL_FROM`。
-- 应用内帮助是 `https://vgyryo.com/help/`（含 `#approvals`、`#passkeys`），反馈是 `https://vgyryo.com/feedback/`。
-- 仓库里没有 `CLA.md`。许可和发行说明只留在仓库的 LICENSE、NOTICE，不放到官网。
-- 帮助页源文件是 `site/help/index.html`，反馈页是 `site/feedback/index.html`。线上文档根这次不核对到可以覆盖的程度，所以没有发布命令。
+仓库里没有 `CLA.md`。许可和发行说明只留在仓库的 LICENSE、NOTICE。
 
-## 现场路径（回滚就回到这里）
+## 现场路径
 
-深圳 `lingqitu-pay`：
+深圳 `lingqitu-pay` 现在：
 
 - 单元 `/etc/systemd/system/lingqitu-pay.service`
-- drop-in：`execstart.conf`、`zz-lingqitu-entry.conf`（注释写明来自 `scripts/deploy-8787.sh`）
-- 生效 ExecStart：`/usr/bin/node /opt/lingqitu-pay/server/dist/server/src/index.js`
+- 新增 drop-in `zz-lingqitu-next.conf`。旧的 `execstart.conf`、`zz-lingqitu-entry.conf` 还在，回滚靠它们。
+- 生效 ExecStart：`/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs`
+- EnvironmentFile：`/etc/lingqitu/pay.env`
+- WorkingDirectory：`/opt/lingqitu-pay-next/fdee5d2`
+- 监听 `127.0.0.1:8787`
+
+回滚目标仍是切换前的入口，不要把它写成现在的进程：
+
+- `/usr/bin/node /opt/lingqitu-pay/server/dist/server/src/index.js`
+- WorkingDirectory `/opt/lingqitu-pay`
 - 基座里那个 `/opt/lingqitu-pay/server/dist/index.js` 不存在，不要把它写回去
-- WorkingDirectory：`/opt/lingqitu-pay`
-- 没有 EnvironmentFile。现有环境在 `/opt/lingqitu-pay/.env`（root，0600，2939 字节，2026-11-10 06:34）。不要 cat，不要覆盖。
+- 旧单元没有 EnvironmentFile。旧环境在 `/opt/lingqitu-pay/.env`（root，0600）。不要 cat，不要覆盖。
 - `SOURCE.txt`：`sha=0076dc899acb75e5ec0b9a81ed5a462d4cfe774f`，`listen=127.0.0.1:8787`，`caddy_mock=respond 404`
-- 账户文件：`/opt/lingqitu-pay/data/accounts.json`（19163 字节，2026-11-11 09:16，root 0600）。新程序不读这个文件。
+- 账户文件：`/opt/lingqitu-pay/data/accounts.json` 留在原地。新程序不读这个文件。
 
 深圳 `lingqitu-sz-backend`：
 
@@ -58,13 +83,20 @@
 - `DATA_DIR=/var/lib/lingqitu-sz`，里面是 `state.json`（3571 字节，2026-11-09 00:41）
 - 监听地址这次没打印出来。本文件不改它的绑定，也不改它的单元。
 
-美国 `lingqitu-us-gateway`：
+美国 `lingqitu-us-gateway` 现在：
 
-- 生效 WorkingDirectory：`/opt/lingqitu`
-- 生效 ExecStart：`/usr/bin/node /opt/lingqitu/servers/us-gateway/dist/servers/us-gateway/index.js`
-- 这是明细原文里的整行路径。不要改成 `/opt/lingqitu/dist/servers/us-gateway/index.js`。
-- drop-in：`lk666.conf`、`openai.conf`、`peer-key.conf`（`EnvironmentFile=-/opt/lingqitu/.env`）、`zz-8788-entrypoint.conf`
-- 盘点时 MainPID `787521`。回滚不依赖这个 PID 还在。
+- 单元 ExecStart：`/opt/lingqitu-us-next/fdee5d2/us-entrypoint.sh`
+- `exec` 之后的进程命令行：`/opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/us/server.mjs`
+- EnvironmentFile：`/etc/lingqitu/us.env`，同时保留 `peer-key.conf` 的 `EnvironmentFile=-/opt/lingqitu/.env`
+- 监听 `127.0.0.1:8788`
+
+回滚目标是切换前的入口。盘点原文的整行是：
+
+- `/usr/bin/node /opt/lingqitu/servers/us-gateway/dist/servers/us-gateway/index.js`
+- WorkingDirectory `/opt/lingqitu`
+- 不要写成 `/opt/lingqitu/dist/servers/us-gateway/index.js`
+- 留下的 drop-in：`lk666.conf`、`openai.conf`、`peer-key.conf`、`zz-8788-entrypoint.conf`
+- 回滚不依赖盘点时的 MainPID `787521`。
 
 美国 Caddy：
 
@@ -135,7 +167,7 @@ find /var/backups/lingqitu-d-20261111 -printf '%m %u %p\n'
 ### 深圳 C0：只读（超时 600 秒）
 
 ```bash
-ss -ltn | awk '$4 ~ /:(80|443|8787)$/ {print}'
+ss -ltn | awk '/:(80|443|8787)([ \t]|$)/ {print}'
 systemctl list-units --type=service --all --no-legend --plain | awk 'tolower($1) ~ /caddy|gateway|lingqitu/'
 python3 - << 'PY'
 import os
@@ -277,7 +309,7 @@ rm -rf /root/wg-restore
 
 ## 安装新代码，先在备用端口试
 
-新代码放在现网目录旁边，不覆盖 `/opt/lingqitu-pay`，不覆盖 `/opt/lingqitu`，不把 `LINGQITU_PAY_STATE` 指到 `accounts.json`。
+2026-11-12 的树已经在 `/opt/lingqitu-pay-next/fdee5d2` 和 `/opt/lingqitu-us-next/fdee5d2`。再解一次会先删掉这两个发布目录再解开，不要在服务正用它们时做。解开的位置在现网目录旁边，不覆盖 `/opt/lingqitu-pay`，不覆盖 `/opt/lingqitu`，不把 `LINGQITU_PAY_STATE` 指到 `accounts.json`。
 
 在已经有仓库的机器上打包，不要在服务器上用 GitHub 令牌：
 
@@ -290,10 +322,10 @@ git archive --format=tar.gz --output=lingqitu-fdee5d2.tgz fdee5d2 commercial
 ### 深圳 S1：解开并看 Node
 
 ```bash
-node -v
 /usr/bin/node -v
-test "$(node -v)" = "$(/usr/bin/node -v)" || { echo 'stop: node and /usr/bin/node differ'; exit 1; }
-case $(/usr/bin/node -v) in v22.*) ;; *) echo 'stop: need Node 22 at /usr/bin/node'; exit 1 ;; esac
+/opt/lingqitu-node/current/bin/node -v
+test "$(/usr/bin/node -v)" = "v20.20.2" || { echo 'stop: /usr/bin/node is not v20.20.2; do not replace it'; exit 1; }
+test "$(/opt/lingqitu-node/current/bin/node -v)" = "v22.23.4" || { echo 'stop: side-by-side node is not v22.23.4'; exit 1; }
 rm -rf /opt/lingqitu-pay-next/fdee5d2
 install -d -m 755 /opt/lingqitu-pay-next/fdee5d2
 tar -xzf /root/lingqitu-fdee5d2.tgz -C /opt/lingqitu-pay-next/fdee5d2
@@ -301,7 +333,7 @@ test -f /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs
 echo pay-tree-ok
 ```
 
-`node -v` 不是 v22 就停。现网 `SOURCE.txt` 记录的构建版本是 v22.23.4，那是打包时的 Node，和这台机器的 `/usr/bin/node` 不一定相同。
+`/usr/bin/node` 必须仍是 v20.20.2。新进程只用 `/opt/lingqitu-node/current/bin/node`（v22.23.4）。不要把系统 Node 换成 22。
 
 ### 深圳 S2：备用端口试跑
 
@@ -310,34 +342,41 @@ echo pay-tree-ok
 ```bash
 rm -rf /root/lingqitu-smoke
 install -d -m 700 /root/lingqitu-smoke
-node /opt/lingqitu-pay-next/fdee5d2/commercial/keys.mjs shenzhen /root/lingqitu-smoke/pay.env > /root/lingqitu-smoke/out-sz.txt
-node /opt/lingqitu-pay-next/fdee5d2/commercial/keys.mjs us /root/lingqitu-smoke/us.env > /root/lingqitu-smoke/out-us.txt
+/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/keys.mjs shenzhen /root/lingqitu-smoke/pay.env > /root/lingqitu-smoke/out-sz.txt
+/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/keys.mjs us /root/lingqitu-smoke/us.env > /root/lingqitu-smoke/out-us.txt
 grep '^LINGQITU_USAGE_VERIFY_KEY=' /root/lingqitu-smoke/out-us.txt >> /root/lingqitu-smoke/pay.env
 chmod 600 /root/lingqitu-smoke/pay.env
 printf '%s\n' 'LINGQITU_PAY_PORT=8797' 'LINGQITU_PAY_STATE=/root/lingqitu-smoke/state.json' >> /root/lingqitu-smoke/pay.env
 set -a
 . /root/lingqitu-smoke/pay.env
 set +a
-node /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs > /root/lingqitu-smoke/pay.log 2>&1 &
+/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs > /root/lingqitu-smoke/pay.log 2>&1 &
 echo $! > /root/lingqitu-smoke/pay.pid
-sleep 1
-curl -fsS http://127.0.0.1:8797/api/health
-echo
+i=0
+while [ "$i" -lt 30 ]; do
+  if ss -ltn | awk '/:8797([ \t]|$)/ {found=1} END{exit found?0:1}'; then break; fi
+  i=$((i+1))
+  sleep 1
+done
+[ "$i" -lt 30 ] || { echo 'stop: 8797 not listening'; exit 1; }
+health=$(curl -fsS http://127.0.0.1:8797/api/health)
+printf '%s\n' "$health"
+test "$health" = '{"ok":true,"mail":false}' || { echo 'stop: smoke health mismatch'; exit 1; }
 kill "$(cat /root/lingqitu-smoke/pay.pid)"
 wait "$(cat /root/lingqitu-smoke/pay.pid)" || true
 rm -rf /root/lingqitu-smoke
-ss -ltn | awk '$4 ~ /:8787$/ {print}'
+ss -ltn | awk '/:8787([ \t]|$)/ {print}'
 ```
 
-健康检查应是 `{"ok":true,"mail":false}`。最后一行应仍是现网的 `127.0.0.1:8787`（或 `[::1]:8787`）。8787 消失，或健康检查不是这一句：停，不要做切换。这条命令的输出里不应有密钥；`keys.mjs` 的公钥行被重定向进了随后删除的临时目录。
+健康检查整句应是 `{"ok":true,"mail":false}`。试跑退出后，8787 仍应在听。这条命令的输出里不应有密钥；`keys.mjs` 的公钥行被重定向进了随后删除的临时目录。
 
 ### 美国 S1：解开
 
 ```bash
-node -v
 /usr/bin/node -v
-test "$(node -v)" = "$(/usr/bin/node -v)" || { echo 'stop: node and /usr/bin/node differ'; exit 1; }
-case $(/usr/bin/node -v) in v22.*) ;; *) echo 'stop: need Node 22 at /usr/bin/node'; exit 1 ;; esac
+/opt/lingqitu-node/current/bin/node -v
+test "$(/usr/bin/node -v)" = "v20.20.2" || { echo 'stop: /usr/bin/node is not v20.20.2; do not replace it'; exit 1; }
+test "$(/opt/lingqitu-node/current/bin/node -v)" = "v22.23.4" || { echo 'stop: side-by-side node is not v22.23.4'; exit 1; }
 rm -rf /opt/lingqitu-us-next/fdee5d2
 install -d -m 755 /opt/lingqitu-us-next/fdee5d2
 tar -xzf /root/lingqitu-fdee5d2.tgz -C /opt/lingqitu-us-next/fdee5d2
@@ -347,7 +386,7 @@ echo us-tree-ok
 
 ### 美国 S2：写入入口脚本
 
-现网 drop-in 用的名字是 `LK666_API_KEY`、`LK666_BASE_URL`。新程序读 `LINGQITU_LK666_KEY`、`LINGQITU_LK666_URL`。这个脚本只做改名，不打印变量值。新程序不读 `OPENAI_BASE_URL`，也不读 `LK666_FALLBACK_BASE_URL`：切换之后补全请求走 `https://api.openai.com/v1/chat/completions`。这和现网可能使用的 `OPENAI_BASE_URL` 不是同一条路。未确认可以直连之前，不要做后面的切换。
+现网 drop-in 用的名字是 `LK666_API_KEY`、`LK666_BASE_URL`。新程序读 `LINGQITU_LK666_KEY`、`LINGQITU_LK666_URL`。这个脚本只做改名，不打印变量值。2026-11-12 切上的进程不读 `OPENAI_BASE_URL`，也不读 `LK666_FALLBACK_BASE_URL`。补全请求走 `https://api.openai.com/v1/chat/completions`。仓库里的 `deploy/lingqitu/us-entrypoint.sh` 和下面写到机器上的脚本是同一份，`exec` 的是 `/opt/lingqitu-node/current/bin/node`。
 
 ```bash
 cat > /opt/lingqitu-us-next/fdee5d2/us-entrypoint.sh << 'EOF'
@@ -362,7 +401,7 @@ if [ -z "${LINGQITU_LK666_KEY:-}" ] && [ -n "${LK666_API_KEY:-}" ]; then
   export LINGQITU_LK666_KEY
 fi
 export LINGQITU_US_PORT="${LINGQITU_US_PORT:-8788}"
-exec /usr/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/us/server.mjs
+exec /opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/us/server.mjs
 EOF
 chmod 755 /opt/lingqitu-us-next/fdee5d2/us-entrypoint.sh
 ```
@@ -374,8 +413,8 @@ chmod 755 /opt/lingqitu-us-next/fdee5d2/us-entrypoint.sh
 ```bash
 rm -rf /root/lingqitu-smoke
 install -d -m 700 /root/lingqitu-smoke
-node /opt/lingqitu-us-next/fdee5d2/commercial/keys.mjs us /root/lingqitu-smoke/us.env > /root/lingqitu-smoke/out-us.txt
-node /opt/lingqitu-us-next/fdee5d2/commercial/keys.mjs shenzhen /root/lingqitu-smoke/sz.env > /root/lingqitu-smoke/out-sz.txt
+/opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/keys.mjs us /root/lingqitu-smoke/us.env > /root/lingqitu-smoke/out-us.txt
+/opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/keys.mjs shenzhen /root/lingqitu-smoke/sz.env > /root/lingqitu-smoke/out-sz.txt
 grep '^LINGQITU_PASS_VERIFY_KEY=' /root/lingqitu-smoke/out-sz.txt >> /root/lingqitu-smoke/us.env
 chmod 600 /root/lingqitu-smoke/us.env
 cat >> /root/lingqitu-smoke/us.env << 'EOF'
@@ -390,16 +429,23 @@ set -a
 set +a
 /opt/lingqitu-us-next/fdee5d2/us-entrypoint.sh > /root/lingqitu-smoke/us.log 2>&1 &
 echo $! > /root/lingqitu-smoke/us.pid
-sleep 1
-curl -fsS http://127.0.0.1:8798/api/health
-echo
+i=0
+while [ "$i" -lt 30 ]; do
+  if ss -ltn | awk '/:8798([ \t]|$)/ {found=1} END{exit found?0:1}'; then break; fi
+  i=$((i+1))
+  sleep 1
+done
+[ "$i" -lt 30 ] || { echo 'stop: 8798 not listening'; exit 1; }
+health=$(curl -fsS http://127.0.0.1:8798/api/health)
+printf '%s\n' "$health"
+test "$health" = '{"ok":true}' || { echo 'stop: smoke health mismatch'; exit 1; }
 kill "$(cat /root/lingqitu-smoke/us.pid)"
 wait "$(cat /root/lingqitu-smoke/us.pid)" || true
 rm -rf /root/lingqitu-smoke
-ss -ltn | awk '$4 ~ /:8788$/ {print}'
+ss -ltn | awk '/:8788([ \t]|$)/ {print}'
 ```
 
-健康检查应是 `{"ok":true}`。8788 应仍由现网进程占用。失败就停。
+健康检查整句应是 `{"ok":true}`。试跑退出后，8788 仍应在听。失败就停。
 
 ## 邮件变量
 
@@ -466,7 +512,7 @@ LINGQITU_PAY_PORT=8787
 LINGQITU_PAY_STATE=/var/lib/lingqitu/pay-state.json
 EOF
 chmod 600 /etc/lingqitu/pay.env
-node /opt/lingqitu-pay-next/fdee5d2/commercial/keys.mjs shenzhen /etc/lingqitu/pay.env > /root/lingqitu-pass-verify.txt
+/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/keys.mjs shenzhen /etc/lingqitu/pay.env > /root/lingqitu-pass-verify.txt
 chmod 600 /root/lingqitu-pass-verify.txt
 grep -c '^LINGQITU_PASS_VERIFY_KEY=' /root/lingqitu-pass-verify.txt
 ```
@@ -509,7 +555,7 @@ path.write_text(body)
 path.chmod(0o600)
 print("wrote us.env names: LINGQITU_US_PORT LINGQITU_US_STATE LINGQITU_PAY_ORIGIN OPENAI_MODEL LINGQITU_PASS_VERIFY_KEY")
 PY
-node /opt/lingqitu-us-next/fdee5d2/commercial/keys.mjs us /etc/lingqitu/us.env > /root/lingqitu-usage-verify.txt
+/opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/keys.mjs us /etc/lingqitu/us.env > /root/lingqitu-usage-verify.txt
 chmod 600 /root/lingqitu-usage-verify.txt
 grep -c '^LINGQITU_USAGE_VERIFY_KEY=' /root/lingqitu-usage-verify.txt
 ```
@@ -539,19 +585,21 @@ PY
 
 ## 切换
 
-这一节会让现网账号接口改走新程序。新程序不读取 `/opt/lingqitu-pay/data/accounts.json`，也不读取里面的订单。切换之后，现网那份账户文件还在磁盘上，但新进程不用它。本文件没有迁移命令。未单独决定如何处理这份账户文件之前，不要创建确认文件。
+这一节已经在 2026-11-12 执行过。新程序不读取 `/opt/lingqitu-pay/data/accounts.json`。该文件还在磁盘上。本文件没有迁移命令。
 
-新程序的套餐接口仍标明不收款。它不会接过函数计算上 `pay.vgyryo.com` 的支付。
+新程序的套餐接口仍标明不收款。它没有接过函数计算上 `pay.vgyryo.com` 的支付。
 
-确认文件是人为创建的，命令本身不会创建它。两台机器都要有，内容至少包括下面三行（续费还没做就写 `not-yet`，不要写成已经完成）：
+两台确认文件已经是下面三行。不要把续费行改成 `yes`，除非控制台里对应实例已经续费。`accounts-json` 只允许 `left-in-place`。
 
 ```text
-renewal-us-before-2026-12-12: yes
+renewal-us-before-2026-12-12: not-yet
 renewal-sz-before-2026-12-21: not-yet
 accounts-json: left-in-place
 ```
 
-`accounts-json` 只允许 `left-in-place`。续费两行在两台都还是 `not-yet` 时，脚本仍可切换，但会打印「上线未完成」。不要把那个结果当成上线完成。
+续费仍是 `not-yet` 时，脚本打印「上线未完成：实例尚未续费」。不要把那个结果当成上线完成。
+
+下面的 X1 再贴一次会重启正在服务的进程。只有回滚之后需要重新切上时才执行。命令按成功的那次重试写：先等端口最多 30 秒，再核对完整的健康检查 JSON。
 
 ### 深圳 X1
 
@@ -583,20 +631,29 @@ cat > /etc/systemd/system/lingqitu-pay.service.d/zz-lingqitu-next.conf << 'EOF'
 [Service]
 WorkingDirectory=/opt/lingqitu-pay-next/fdee5d2
 ExecStart=
-ExecStart=/usr/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs
+ExecStart=/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs
 EnvironmentFile=/etc/lingqitu/pay.env
 EOF
 systemctl daemon-reload
 systemctl restart lingqitu-pay
 systemctl is-active lingqitu-pay
-curl -fsS http://127.0.0.1:8787/api/health
-echo
-tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-pay)/cmdline
-echo
-ss -ltn | awk '$4 ~ /:8787$/ {print}'
+i=0
+while [ "$i" -lt 30 ]; do
+  if ss -ltn | awk '/:8787([ \t]|$)/ {found=1} END{exit found?0:1}'; then break; fi
+  i=$((i+1))
+  sleep 1
+done
+[ "$i" -lt 30 ] || { echo 'stop: 8787 not listening'; exit 1; }
+health=$(curl -fsS http://127.0.0.1:8787/api/health)
+printf '%s\n' "$health"
+test "$health" = '{"ok":true,"mail":true}' || { echo 'stop: health mismatch'; exit 1; }
+cmd=$(tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-pay)/cmdline)
+printf '%s\n' "$cmd"
+printf '%s\n' "$cmd" | grep -F '/opt/lingqitu-node/current/bin/node /opt/lingqitu-pay-next/fdee5d2/commercial/pay/server.mjs' >/dev/null
+ss -ltn | awk '/:8787([ \t]|$)/ {print}'
 ```
 
-通过的样子：单元 active，健康检查是 `{"ok":true,"mail":true}`，命令行含 `commercial/pay/server.mjs`，监听仍是 `127.0.0.1:8787`。
+通过的样子：单元 active，健康检查整句是 `{"ok":true,"mail":true}`，命令行是 `/opt/lingqitu-node/current/bin/node` 加上 `commercial/pay/server.mjs`，监听行含 `127.0.0.1:8787`。systemd 刚报 active 时端口可能还没开，所以不要在重启后立刻 curl。
 
 任一失败：立刻做深圳 R1，不要继续美国切换。
 
@@ -628,14 +685,23 @@ EOF
 systemctl daemon-reload
 systemctl restart lingqitu-us-gateway
 systemctl is-active lingqitu-us-gateway
-curl -fsS http://127.0.0.1:8788/api/health
-echo
-tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-us-gateway)/cmdline
-echo
-ss -ltn | awk '$4 ~ /:8788$/ {print}'
+i=0
+while [ "$i" -lt 30 ]; do
+  if ss -ltn | awk '/:8788([ \t]|$)/ {found=1} END{exit found?0:1}'; then break; fi
+  i=$((i+1))
+  sleep 1
+done
+[ "$i" -lt 30 ] || { echo 'stop: 8788 not listening'; exit 1; }
+health=$(curl -fsS http://127.0.0.1:8788/api/health)
+printf '%s\n' "$health"
+test "$health" = '{"ok":true}' || { echo 'stop: health mismatch'; exit 1; }
+cmd=$(tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-us-gateway)/cmdline)
+printf '%s\n' "$cmd"
+printf '%s\n' "$cmd" | grep -F '/opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/us/server.mjs' >/dev/null
+ss -ltn | awk '/:8788([ \t]|$)/ {print}'
 ```
 
-通过的样子：单元 active，健康检查 `{"ok":true}`，命令行含 `us-entrypoint.sh`，监听是 `127.0.0.1:8788`。Caddy 不用改。
+通过的样子：单元 active，健康检查整句是 `{"ok":true}`，命令行是 `/opt/lingqitu-node/current/bin/node` 加上 `commercial/us/server.mjs`。`exec` 之后 cmdline 里不再有 `us-entrypoint.sh`。监听行含 `127.0.0.1:8788`。Caddy 不用改。
 
 失败：做美国 R1。若深圳也要退回，再做深圳 R1。切换期间在新状态文件里注册的账户，退回旧程序后不在 `accounts.json` 里。不要删 `/var/lib/lingqitu/pay-state.json`。
 
@@ -650,12 +716,20 @@ rm -f /etc/systemd/system/lingqitu-pay.service.d/zz-lingqitu-next.conf
 systemctl daemon-reload
 systemctl restart lingqitu-pay
 systemctl is-active lingqitu-pay
-tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-pay)/cmdline
-echo
-ss -ltn | awk '$4 ~ /:8787$/ {print}'
+i=0
+while [ "$i" -lt 30 ]; do
+  if ss -ltn | awk '/:8787([ \t]|$)/ {found=1} END{exit found?0:1}'; then break; fi
+  i=$((i+1))
+  sleep 1
+done
+[ "$i" -lt 30 ] || { echo 'stop: 8787 not listening'; exit 1; }
+cmd=$(tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-pay)/cmdline)
+printf '%s\n' "$cmd"
+printf '%s\n' "$cmd" | grep -F '/usr/bin/node /opt/lingqitu-pay/server/dist/server/src/index.js' >/dev/null
+ss -ltn | awk '/:8787([ \t]|$)/ {print}'
 ```
 
-命令行应含 `/opt/lingqitu-pay/server/dist/server/src/index.js`。旧程序没有本文件约定的 `/api/health`，不要用健康检查的 JSON 判断回滚是否成功。
+命令行应是 `/usr/bin/node /opt/lingqitu-pay/server/dist/server/src/index.js`。这是系统 Node v20.20.2，不要为此去改 `/usr/bin/node`。旧程序没有本文件约定的 `/api/health`，不要用健康检查的 JSON 判断回滚是否成功。先等 8787 在听，再看命令行。
 
 ### 美国 R1
 
@@ -664,12 +738,20 @@ rm -f /etc/systemd/system/lingqitu-us-gateway.service.d/zz-lingqitu-next.conf
 systemctl daemon-reload
 systemctl restart lingqitu-us-gateway
 systemctl is-active lingqitu-us-gateway
-tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-us-gateway)/cmdline
-echo
-ss -ltn | awk '$4 ~ /:8788$/ {print}'
+i=0
+while [ "$i" -lt 30 ]; do
+  if ss -ltn | awk '/:8788([ \t]|$)/ {found=1} END{exit found?0:1}'; then break; fi
+  i=$((i+1))
+  sleep 1
+done
+[ "$i" -lt 30 ] || { echo 'stop: 8788 not listening'; exit 1; }
+cmd=$(tr '\0' ' ' < /proc/$(systemctl show -p MainPID --value lingqitu-us-gateway)/cmdline)
+printf '%s\n' "$cmd"
+printf '%s\n' "$cmd" | grep -F '/usr/bin/node /opt/lingqitu/servers/us-gateway/dist/servers/us-gateway/index.js' >/dev/null
+ss -ltn | awk '/:8788([ \t]|$)/ {print}'
 ```
 
-命令行应含 `/opt/lingqitu/servers/us-gateway/dist/servers/us-gateway/index.js`，工作目录仍是单元里的 `/opt/lingqitu`。不要用 `/api/health` 判断旧程序。
+命令行应是 `/usr/bin/node /opt/lingqitu/servers/us-gateway/dist/servers/us-gateway/index.js`，工作目录仍是单元里的 `/opt/lingqitu`。不要用 `/api/health` 判断旧程序。先等 8788 在听，再看命令行。
 
 ### 环境文件
 
@@ -677,4 +759,6 @@ ss -ltn | awk '$4 ~ /:8788$/ {print}'
 
 ## 做完时的记录
 
-命令助手里留下每条命令的退出码即可。需要记下来的只有：备份 sha256、C0 的监听行和 Caddy 路径、`/mock` 的状态码、两台 `node -v`、试跑健康检查原文、有没有创建确认文件、有没有执行 X1。不要附上环境文件、账户文件或 WireGuard 配置。
+2026-11-12 的切换已经留下命令号：深圳 `t-sz072vva1bpw2kg`（19:21），美国 `t-usw72vx6eu1gp34`（19:42）。健康检查分别是 `{"ok":true,"mail":true}` 和 `{"ok":true}`。确认文件两行续费都是 `not-yet`，`accounts-json` 是 `left-in-place`。这不是上线完成。
+
+若以后再执行回滚或重新切换，命令助手里留下退出码、健康检查原文和命令行即可。不要附上环境文件、账户文件或 WireGuard 配置。不要把 `https://vgyryo.com/help/` 或 `https://vgyryo.com/feedback/` 记成已经在线上，除非重新请求得到的不是 2026-11-12 21:34 那种 HTTP 404。

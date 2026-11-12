@@ -9,4 +9,4 @@ if [ -z "${LINGQITU_LK666_KEY:-}" ] && [ -n "${LK666_API_KEY:-}" ]; then
   export LINGQITU_LK666_KEY
 fi
 export LINGQITU_US_PORT="${LINGQITU_US_PORT:-8788}"
-exec /usr/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/us/server.mjs
+exec /opt/lingqitu-node/current/bin/node /opt/lingqitu-us-next/fdee5d2/commercial/us/server.mjs
