@@ -1,0 +1,231 @@
+/** A small PostgreSQL client built on the wire protocol, so the commercial servers need no package installed
+ * on the host. The connection string stays in the environment; it is never written into an error message.
+ * Supports the simple query protocol and SCRAM-SHA-256, which PostgreSQL 17 uses by default. */
+
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import { connect as netConnect } from "node:net";
+import { connect as tlsConnect } from "node:tls";
+
+const SSL_REQUEST = 80877103;
+
+function packet(type, body) {
+  const out = Buffer.alloc(5 + body.length);
+  out.write(type, 0, "ascii");
+  out.writeInt32BE(4 + body.length, 1);
+  body.copy(out, 5);
+  return out;
+}
+
+function cstring(text) {
+  return Buffer.concat([Buffer.from(String(text), "utf8"), Buffer.from([0])]);
+}
+
+function startup(user, database) {
+  const body = Buffer.concat([
+    Buffer.from([0, 3, 0, 0]),
+    cstring("user"), cstring(user),
+    cstring("database"), cstring(database),
+    cstring("client_encoding"), cstring("UTF8"),
+    Buffer.from([0]),
+  ]);
+  const out = Buffer.alloc(4 + body.length);
+  out.writeInt32BE(out.length, 0);
+  body.copy(out, 4);
+  return out;
+}
+
+function messages(socket) {
+  let buf = Buffer.alloc(0);
+  const pending = [];
+  let waiter = null;
+  const push = (message) => {
+    if (waiter) { const resolve = waiter; waiter = null; resolve(message); } else pending.push(message);
+  };
+  socket.on("data", (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 5) {
+      const length = buf.readInt32BE(1);
+      if (length < 4 || buf.length < 1 + length) break;
+      push({ type: String.fromCharCode(buf[0]), body: Buffer.from(buf.subarray(5, 1 + length)) });
+      buf = buf.subarray(1 + length);
+    }
+  });
+  socket.on("error", (error) => push({ type: "error", error }));
+  socket.on("close", () => push({ type: "end" }));
+  return () => pending.length ? Promise.resolve(pending.shift()) : new Promise((resolve) => { waiter = resolve; });
+}
+
+function errorText(body) {
+  const parts = [];
+  for (let at = 0; at < body.length && body[at] !== 0;) {
+    const code = String.fromCharCode(body[at]);
+    const end = body.indexOf(0, at + 1);
+    if (end < 0) break;
+    if ("SMVD".includes(code)) parts.push(body.subarray(at + 1, end).toString("utf8"));
+    at = end + 1;
+  }
+  return parts.join(": ") || "database error";
+}
+
+function fields(body) {
+  const count = body.readInt16BE(0);
+  const names = [];
+  let at = 2;
+  for (let i = 0; i < count; i += 1) {
+    const end = body.indexOf(0, at);
+    names.push(body.subarray(at, end).toString("utf8"));
+    at = end + 1 + 4 + 2 + 4 + 2 + 4 + 2;
+  }
+  return names;
+}
+
+function row(body, names) {
+  const count = body.readInt16BE(0);
+  const values = {};
+  let at = 2;
+  for (let i = 0; i < count; i += 1) {
+    const length = body.readInt32BE(at);
+    at += 4;
+    values[names[i]] = length < 0 ? null : body.subarray(at, at + length).toString("utf8");
+    if (length > 0) at += length;
+  }
+  return values;
+}
+
+const saslUser = (user) => user.replaceAll("=", "=3D").replaceAll(",", "=2C");
+
+function xor(left, right) {
+  const out = Buffer.alloc(left.length);
+  for (let i = 0; i < left.length; i += 1) out[i] = left[i] ^ right[i];
+  return out;
+}
+
+function scramClient(password, user) {
+  const clientNonce = randomBytes(18).toString("base64");
+  const bare = `n=${saslUser(user)},r=${clientNonce}`;
+  const clientFirst = `n,,${bare}`;
+  return {
+    clientFirst,
+    initial() {
+      const mechanism = cstring("SCRAM-SHA-256");
+      const data = Buffer.from(clientFirst, "utf8");
+      const length = Buffer.alloc(4);
+      length.writeInt32BE(data.length, 0);
+      return packet("p", Buffer.concat([mechanism, length, data]));
+    },
+    final(serverFirst) {
+      const salt = /(?:^|,)s=([^,]*)/.exec(serverFirst)?.[1];
+      const rounds = Number(/(?:^|,)i=(\d+)/.exec(serverFirst)?.[1]);
+      const nonce = /(?:^|,)r=([^,]*)/.exec(serverFirst)?.[1];
+      if (!salt || !Number.isInteger(rounds) || rounds <= 0 || !nonce?.startsWith(clientNonce)) throw new Error("database authentication failed");
+      const salted = pbkdf2Sync(password, Buffer.from(salt, "base64"), rounds, 32, "sha256");
+      const clientKey = createHmac("sha256", salted).update("Client Key").digest();
+      const withoutProof = `c=biws,r=${nonce}`;
+      const auth = `${bare},${serverFirst},${withoutProof}`;
+      const proof = xor(clientKey, createHmac("sha256", createHash("sha256").update(clientKey).digest()).update(auth).digest());
+      const serverKey = createHmac("sha256", salted).update("Server Key").digest();
+      const expected = createHmac("sha256", serverKey).update(auth).digest("base64");
+      return { packet: packet("p", Buffer.from(`${withoutProof},p=${proof.toString("base64")}`, "utf8")), expected };
+    },
+  };
+}
+
+function parseUrl(text) {
+  const url = new URL(text);
+  if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") throw new Error("database url is not postgresql");
+  const sslmode = url.searchParams.get("sslmode") ?? "disable";
+  return {
+    host: url.hostname || "127.0.0.1",
+    port: Number(url.port || 5432),
+    user: decodeURIComponent(url.username),
+    password: decodeURIComponent(url.password),
+    database: decodeURIComponent(url.pathname.replace(/^\//, "")),
+    ssl: sslmode === "require" || sslmode === "verify-full" || sslmode === "verify-ca",
+    rejectUnauthorized: sslmode === "verify-full" || sslmode === "verify-ca",
+  };
+}
+
+function openSocket(target) {
+  return new Promise((resolve, reject) => {
+    const socket = netConnect({ host: target.host, port: target.port });
+    const fail = (error) => { socket.destroy(); reject(error instanceof Error ? error : new Error("database connection failed")); };
+    socket.once("error", fail);
+    socket.once("connect", async () => {
+      socket.off("error", fail);
+      if (!target.ssl) return resolve(socket);
+      const request = Buffer.alloc(8);
+      request.writeInt32BE(8, 0);
+      request.writeInt32BE(SSL_REQUEST, 4);
+      socket.write(request);
+      const byte = await new Promise((done) => socket.once("data", (chunk) => done(chunk)));
+      if (byte[0] !== 0x53) return fail(new Error("database server refused tls"));
+      const secure = tlsConnect({ socket, servername: target.host, rejectUnauthorized: target.rejectUnauthorized });
+      secure.once("secureConnect", () => resolve(secure));
+      secure.once("error", fail);
+    });
+  });
+}
+
+/** Opens one connection and ensures the snapshot table. `query` returns rows of the last statement. */
+export async function connectPg(databaseUrl) {
+  const target = parseUrl(databaseUrl);
+  if (!target.user || !target.database) throw new Error("database url is missing a user or database");
+  const socket = await openSocket(target);
+  const next = messages(socket);
+  await new Promise((resolve, reject) => socket.write(startup(target.user, target.database), (error) => error ? reject(error) : resolve()));
+  const scram = scramClient(target.password, target.user);
+  let expected = "";
+  for (;;) {
+    const message = await next();
+    if (message.type === "error") throw new Error("database connection failed");
+    if (message.type === "end") throw new Error("database connection closed");
+    if (message.type === "E") throw new Error(errorText(message.body));
+    if (message.type === "R") {
+      const code = message.body.readInt32BE(0);
+      if (code === 0) continue;
+      if (code === 10) {
+        await new Promise((resolve, reject) => socket.write(scram.initial(), (error) => error ? reject(error) : resolve()));
+        continue;
+      }
+      if (code === 11) {
+        const step = scram.final(message.body.subarray(4).toString("utf8"));
+        expected = step.expected;
+        await new Promise((resolve, reject) => socket.write(step.packet, (error) => error ? reject(error) : resolve()));
+        continue;
+      }
+      if (code === 12) {
+        const signature = /(?:^|,)v=([^,]*)/.exec(message.body.subarray(4).toString("utf8"))?.[1];
+        if (signature !== expected) throw new Error("database authentication failed");
+        continue;
+      }
+      if (code === 3) {
+        await new Promise((resolve, reject) => socket.write(packet("p", cstring(target.password)), (error) => error ? reject(error) : resolve()));
+        continue;
+      }
+      throw new Error("database authentication method is not supported");
+    }
+    if (message.type === "Z") break;
+  }
+  const query = async (sql) => {
+    await new Promise((resolve, reject) => socket.write(packet("Q", cstring(sql)), (error) => error ? reject(error) : resolve()));
+    let names = [];
+    const rows = [];
+    for (;;) {
+      const message = await next();
+      if (message.type === "error" || message.type === "end") throw new Error("database connection closed");
+      if (message.type === "E") throw new Error(errorText(message.body));
+      if (message.type === "T") names = fields(message.body);
+      else if (message.type === "D") rows.push(row(message.body, names));
+      else if (message.type === "Z") return rows;
+    }
+  };
+  await query("create table if not exists lingqitu_snapshot (id text primary key, doc jsonb not null)");
+  return {
+    query,
+    close: () => new Promise((resolve) => { socket.end(resolve); }),
+  };
+}
+
+export function quoteLiteral(value) {
+  return `'${String(value).replaceAll("'", "''")}'`;
+}

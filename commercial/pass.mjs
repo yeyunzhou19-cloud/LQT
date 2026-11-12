@@ -1,6 +1,7 @@
 /** Signed notes between Shenzhen and the US runtime.
  * A pass (Shenzhen to US) proves Shenzhen froze quota for one task: an opaque user id, a task id, the number of
- * the model call within that task, and an expiry. One pass buys one model call.
+ * the model call within that task, the task's kind, and an expiry. One pass buys one model call.
+ * A pass without a kind was signed before kinds existed and reads as a turn.
  * A usage report (US to Shenzhen) carries the same ids and call number and token counts only.
  * Neither ever carries a phone number, an email, or the conversation.
  * Each side signs with its own Ed25519 private key and holds only the other side's public key,
@@ -60,16 +61,21 @@ function unseal(key, kind, token) {
 }
 
 const callNumber = (value) => Number.isInteger(value) && value >= 0;
+/** `turn`: a person's turn, charged once. `helper`: free background text (titles, upkeep), never given hosted tools.
+ * `video`: one lk666 video job. Quota is frozen when the pass is issued and settled or refunded from the job's outcome. */
+export const PASS_KINDS = new Set(["turn", "helper", "video"]);
 
-export function signPass(key, { uid, tid, n = 0 }, now = Date.now()) {
-  if (!uid || !tid || !callNumber(n)) return "";
-  return seal(key, { v: 1, k: "pass", uid, tid, n, exp: now + PASS_TTL_MS });
+export function signPass(key, { uid, tid, n = 0, kind = "turn" }, now = Date.now()) {
+  if (!uid || !tid || !callNumber(n) || !PASS_KINDS.has(kind)) return "";
+  return seal(key, { v: 1, k: "pass", uid, tid, n, kind, exp: now + PASS_TTL_MS });
 }
 
 export function readPass(key, token, now = Date.now()) {
   const body = unseal(key, "pass", token);
   if (!body || !callNumber(body.n) || typeof body.exp !== "number" || body.exp <= now) return null;
-  return { uid: body.uid, tid: body.tid, n: body.n, exp: body.exp };
+  const kind = body.kind === undefined ? "turn" : body.kind;
+  if (!PASS_KINDS.has(kind)) return null;
+  return { uid: body.uid, tid: body.tid, n: body.n, kind, exp: body.exp };
 }
 
 function count(value) {

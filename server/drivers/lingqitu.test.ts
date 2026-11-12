@@ -7,10 +7,17 @@ import { createLingqituPasses, createLingqituRuntime, LingqituDriver } from "./l
 
 const SESSION = "a".repeat(64);
 type Seen = { method: string; path: string; authorization?: string; body: Record<string, unknown> };
-const stream = (res: ServerResponse, chunks: unknown[]) => {
+const stream = (res: ServerResponse, output: Array<Record<string, unknown>>) => {
+  const events = [
+    { type: "response.created", response: { id: "resp_1", model: "lingqitu-us" } },
+    ...output.map((item, index) => ({ type: "response.output_item.done", output_index: index, item })),
+    { type: "response.completed", response: { id: "resp_1", model: "lingqitu-us", status: "completed", usage: { input_tokens: 5, output_tokens: 2 } } },
+  ];
   res.writeHead(200, { "content-type": "text/event-stream" });
-  res.end(chunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n");
+  res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
 };
+const said = (text: string) => ({ type: "message", id: "msg_1", role: "assistant", content: [{ type: "output_text", text }] });
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -52,12 +59,11 @@ describe("灵启途 driver", () => {
       const pass = entry.path.match(/^\/api\/cloud\/tasks\/(t\d+)\/pass$/);
       if (pass) return json(res, 200, { ok: true, pass: passFor(pass[1]) });
       if (/^\/api\/cloud\/tasks\/t\d+\/settle$/.test(entry.path)) return json(res, 200, { ok: true });
-      if (entry.path === "/v1/chat/completions") {
+      if (entry.path === "/v1/responses") {
         if (!issued.includes(entry.authorization?.replace(/^Bearer /, "") ?? "")) return json(res, 401, { error: "pass" });
-        if (entry.body.stream !== true) return json(res, 200, { choices: [{ message: { role: "assistant", content: "好的。" }, finish_reason: "stop" }] });
         const next = rounds.shift();
         if (next) return next(res);
-        return stream(res, [{ choices: [{ delta: { content: "好的。" }, finish_reason: "stop" }] }]);
+        return stream(res, [said("好的。")]);
       }
       json(res, 404, {});
     });
@@ -89,7 +95,7 @@ describe("灵启途 driver", () => {
   });
 
   it("opens one task per turn, spends a fresh pass on every model call and settles when the turn ends", async () => {
-    rounds.push(res => stream(res, [{ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "no_such_tool", arguments: "{}" } }] }, finish_reason: "tool_calls" }] }]));
+    rounds.push(res => stream(res, [{ type: "function_call", id: "fc_1", call_id: "c1", name: "no_such_tool", arguments: "{}" }]));
     const instance = await create();
     const recorder = recordEvents(instance.adapter);
     try {
@@ -102,9 +108,29 @@ describe("灵启途 driver", () => {
     ]);
     expect(toPay().every(entry => entry.authorization === `Bearer ${SESSION}`)).toBe(true);
     expect(toPay()[0].body).toEqual({ messages: [] });
-    const calls = seen.filter(entry => entry.path === "/v1/chat/completions");
+    const calls = seen.filter(entry => entry.path === "/v1/responses");
     expect(calls.map(entry => entry.authorization)).toEqual(issued.map(pass => `Bearer ${pass}`));
-    expect(calls.every(entry => !("model" in entry.body))).toBe(true);
+    expect(calls.every(entry => entry.body.model === "lingqitu-us" && entry.body.store === false && entry.body.stream === true)).toBe(true);
+    expect(calls.every(entry => !("reasoning" in entry.body))).toBe(true);
+    expect(calls[1].body.input).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "function_call", call_id: "c1" }),
+      expect.objectContaining({ type: "function_call_output", call_id: "c1" }),
+    ]));
+  });
+
+  it("shows an image the hosted image tool made as the turn's image", async () => {
+    rounds.push(res => stream(res, [
+      { type: "image_generation_call", id: "ig_1", status: "completed", result: PIXEL, revised_prompt: "a red dot" },
+      said("画好了。"),
+    ]));
+    const instance = await create();
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: "th", text: "画一个红点" });
+      await recorder.until(event => event.type === "turn.completed");
+    } finally { recorder.stop(); }
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "assistant_image", data: PIXEL, alt: "a red dot" }));
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "assistant_text", text: "画好了。" }));
   });
 
   it("runs helper text outside any turn on its own helper task", async () => {
@@ -136,7 +162,7 @@ describe("灵启途 driver", () => {
       await recorder.until(event => event.type === "turn.completed");
       expect(JSON.stringify(recorder.events)).toContain(LINGQITU_QUOTA_SPENT);
     } finally { recorder.stop(); }
-    expect(seen.some(entry => entry.path === "/v1/chat/completions")).toBe(false);
+    expect(seen.some(entry => entry.path === "/v1/responses")).toBe(false);
   });
 
   it("asks to sign in again when Shenzhen no longer knows the session", async () => {

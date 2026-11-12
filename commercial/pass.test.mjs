@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ const usPublic = publicKey(us.publicKey);
 test("a pass names the user and the task, and not the phone", () => {
   const pass = signPass(szPrivate, { uid: "user-1", tid: "task-1" }, 1_000);
   const read = readPass(szPublic, pass, 1_000);
-  assert.deepEqual(read, { uid: "user-1", tid: "task-1", n: 0, exp: 1_000 + 5 * 60 * 1000 });
+  assert.deepEqual(read, { uid: "user-1", tid: "task-1", n: 0, kind: "turn", exp: 1_000 + 5 * 60 * 1000 });
   assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "user-1", tid: "task-1", n: 3 }, 1_000), 1_000)?.n, 3);
   assert.equal(signPass(szPrivate, { uid: "user-1", tid: "task-1", n: -1 }), "");
   assert.equal(signPass(szPrivate, { uid: "user-1", tid: "task-1", n: 1.5 }), "");
@@ -25,6 +26,19 @@ test("a pass names the user and the task, and not the phone", () => {
   assert.equal(readPass(szPublic, pass, read.exp), null);
   const [payload] = pass.split(".");
   assert.equal(readPass(szPublic, `${payload}.${"A".repeat(86)}`, 1_000), null);
+});
+
+test("a pass carries its task's kind, and one signed before kinds reads as a turn", () => {
+  assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "helper" }))?.kind, "helper");
+  assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "video" }))?.kind, "video");
+  assert.equal(signPass(szPrivate, { uid: "u", tid: "t", kind: "admin" }), "");
+  const seal = (body) => {
+    const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
+    return `${payload}.${sign(null, Buffer.from(payload), szPrivate).toString("base64url")}`;
+  };
+  const exp = Date.now() + 60_000;
+  assert.equal(readPass(szPublic, seal({ v: 1, k: "pass", uid: "u", tid: "t", n: 0, exp }))?.kind, "turn");
+  assert.equal(readPass(szPublic, seal({ v: 1, k: "pass", uid: "u", tid: "t", n: 0, kind: "admin", exp })), null);
 });
 
 test("the US key cannot mint a pass, and Shenzhen's key cannot forge usage", () => {
