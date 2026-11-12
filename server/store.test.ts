@@ -588,7 +588,7 @@ describe("Store", () => {
     expect(greeting(store.createBot())?.setupChoices?.[0]).toBe("Investigar y profundizar en temas");
     language = "zh-CN";
     const simplified = greeting(store.createBot());
-    expect(simplified?.text).toMatch(/^你好，我是 .+\。想让我做什么，直接说就行。$/);
+    expect(simplified?.text).toMatch(/^你好，我是 .+。想让我做什么，直接说就行。$/);
     expect(simplified?.setupChoices).toEqual([
       "调研和深挖各种主题", "帮我盯着一些事情", "邮件、日历和消息", "预订、购物和跑腿", "数据、表格和报告",
     ]);
