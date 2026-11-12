@@ -227,11 +227,22 @@ export function cloudPlanDisk(state) {
   return { volumeBytes: disk.gb * GB, maxBytes: disk.maxGb * GB, ...(state.entitlement.tier === LARGEST_TIER ? { largest: true } : {}) };
 }
 
+export function retiredFlyHome(origin) {
+  try {
+    const host = new URL(origin).hostname;
+    return host === "fly.dev" || host.endsWith(".fly.dev");
+  } catch {
+    return false;
+  }
+}
+
 /** My Cloud's address once the Admin says it is ready, and never before: a name looked up while it is set up does not
- * exist yet, and resolvers keep that "no such name" for minutes (RFC 2308 negative caching). */
+ * exist yet, and resolvers keep that "no such name" for minutes (RFC 2308 negative caching).
+ * A *.fly.dev address is not a computer this app opens. */
 export function readyCloudOrigin(state) {
   const machine = state?.status === "connected" ? state.machine : null;
-  return machine?.origin && CLOUD_MACHINE_CONNECTABLE.includes(machine.status) ? machine.origin : null;
+  const origin = machine?.origin && CLOUD_MACHINE_CONNECTABLE.includes(machine.status) ? machine.origin : null;
+  return origin && !retiredFlyHome(origin) ? origin : null;
 }
 
 /** A machine the Admin is setting up: the step it reports, and whether it is slow. */

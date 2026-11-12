@@ -84,7 +84,7 @@ test("while the Cloud is set up, or a payment is being linked, progress is asked
   let state = await f.client.refresh();
   assert.deepEqual(state.machine, { status: "provisioning", setup: { step: "storage", slow: true } }); assert.equal(f.delay, 15_000);
   f.cloud = null; await f.client.refresh(); assert.equal(f.delay, 15_000, "paid with no Cloud listed yet: setting up");
-  f.cloud = { state: "ready", origin: "https://home-7f3k2.fly.dev", disk: { gb: 20, maxGb: 100 } };
+  f.cloud = { state: "ready", origin: "https://home-7f3k2.example.test", disk: { gb: 20, maxGb: 100 } };
   state = await f.client.refresh(); assert.deepEqual(state.machine.disk, { gb: 20, maxGb: 100 }); assert.equal(f.delay, 60_000);
   f.entitlement = { plan: "free", status: "inactive", expiresAt: null, version: 2 };
   f.cloud = { purchase: { state: "confirming", plan: "personal", paidAt: f.now - 60_000 } };
@@ -99,7 +99,7 @@ test("a Team plan's Cloud is its team's: its setup is followed every 15 seconds,
   f.teams = team({ state: "setting_up", origin: null, pairingAvailable: false, setup: { step: "storage" } });
   let state = await f.client.refresh();
   assert.deepEqual(state.teams[0].machine, { status: "provisioning", setup: { step: "storage" } }); assert.equal(f.delay, 15_000);
-  f.teams = team({ state: "ready", status: "ready", origin: "https://lingqitu-t-2.fly.dev", pairingAvailable: true });
+  f.teams = team({ state: "ready", status: "ready", origin: "https://lingqitu-t-2.example.test", pairingAvailable: true });
   state = await f.client.refresh();
   assert.equal(state.machine, undefined); assert.equal(f.delay, 60_000, "the team's Cloud is ready: nothing is being set up");
   f.teams = undefined; await f.client.refresh(); assert.equal(f.delay, 15_000, "no team listed yet: its setup");
@@ -107,7 +107,7 @@ test("a Team plan's Cloud is its team's: its setup is followed every 15 seconds,
 
 test("a connection that fails while the Admin says My Cloud can't be reached says why, from the Admin's latest word; otherwise the request's own error", async t => {
   const f = await fixture(t); await f.connect();
-  const origin = "https://home-7f3k2.fly.dev", since = f.now - 6 * 60_000;
+  const origin = "https://home-7f3k2.example.test", since = f.now - 6 * 60_000;
   f.entitlement = { plan: "pro", tier: "pro", status: "active", expiresAt: f.now + 86_400_000, version: 1 };
   f.cloud = { state: "ready", origin, pairingAvailable: true };
   await f.client.refresh();
@@ -125,7 +125,7 @@ test("a connection that fails while the Admin says My Cloud can't be reached say
 
 test("a free trial and its AI credit come with a verified session, for display only; an Admin without them changes nothing", async t => {
   const f = await fixture(t); await f.connect();
-  const DAY = 86_400_000, endsAt = f.now + 2 * DAY, origin = "https://home-7f3k2.fly.dev";
+  const DAY = 86_400_000, endsAt = f.now + 2 * DAY, origin = "https://home-7f3k2.example.test";
   const trial = { state: "active", tier: "pro", endsAt, amount: 4900, chargeAt: endsAt, holdUntil: null, deleteAt: null, keep: "none" };
   const credit = { grantedUsd: 5, remainingUsd: 3.2, state: "active" };
   f.entitlement = { plan: "pro", tier: "pro", status: "active", expiresAt: endsAt + 3 * DAY, version: 1 };
@@ -234,7 +234,7 @@ test("signed in, a checkout is the Admin's for this account, opened in the brows
   f.entitlement = { plan: "pro", tier: "pro", status: "active", expiresAt: f.now + 3 * 86400_000, version: 1 };
   f.cloud = { state: "setting_up", setup: { step: "storage" } };
   await f.client.refresh(); assert.equal(f.delay, 3_000, "paid and setting up, still watched: every 3 seconds");
-  f.cloud = { state: "ready", origin: "https://home-7f3k2.fly.dev" };
+  f.cloud = { state: "ready", origin: "https://home-7f3k2.example.test" };
   await f.client.refresh(); assert.equal(f.delay, 60_000, "ready: back to every minute");
   f.entitlement = { plan: "free", status: "inactive", expiresAt: null, version: 2 }; f.cloud = undefined; await f.client.refresh();
   for (const url of ["https://evil.example.test/pay", "https://user:pw@test.checkout.dodopayments.com/s", `${DODO}#token`]) {
@@ -684,7 +684,7 @@ test("My Cloud's line in the server menus says what is true now: the trial's end
 
 test("the session's teams come with a verified session, each with its Cloud; a team pairing is asked of the Admin's team route for the team's own address, and 404 means the person is no longer in it", async t => {
   const f = await fixture(t); await f.connect();
-  const origin = "https://lingqitu-u-acme.fly.dev", code = "AAAA-BBBB-CCCC";
+  const origin = "https://lingqitu-u-acme.example.test", code = "AAAA-BBBB-CCCC";
   assert.equal(f.client.state().teams, undefined, "in no team: nothing added");
   f.teams = [{ id: "team-acme", name: "Acme", role: "member", machine: { state: "ready", origin, pairingAvailable: true, status: "ready" } }, { id: "team-x", name: "Later", role: "admin", machine: null }];
   await f.client.refresh();
@@ -696,7 +696,7 @@ test("the session's teams come with a verified session, each with its Cloud; a t
   assert.deepEqual(await f.client.pairTeam("team-acme"), { origin, code, expiresAt: f.now + 300_000 });
   const asked = f.requests.filter(request => request.route.includes("/teams/"));
   assert.deepEqual(asked.map(request => [request.route, request.method, request.token]), [["/api/cloud/desktop/teams/team-acme/pairing", "POST", `Bearer ${accessToken}`]]);
-  f.teamPairing = { status: 200, body: { cloudContractVersion: 1, origin: "https://other.fly.dev", code, expiresAt: f.now + 300_000 } };
+  f.teamPairing = { status: 200, body: { cloudContractVersion: 1, origin: "https://other.example.test", code, expiresAt: f.now + 300_000 } };
   await assert.rejects(f.client.pairTeam("team-acme"), { message: "Invalid Cloud pairing response." }, "a code for another address never connects");
   f.teamPairing = { status: 409, body: { error: "cloud_unavailable" } };
   await assert.rejects(f.client.pairTeam("team-acme"), { message: "Acme isn't running right now." });

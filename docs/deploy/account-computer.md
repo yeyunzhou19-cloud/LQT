@@ -1,0 +1,33 @@
+# 一账号一台电脑
+
+这次只写接口、归属和镜像规格。没有在阿里云上创建实例，没有注册自定义镜像，没有购买资源，也没有把下面的命令发给任何一台机器。
+
+美国硅谷的产品名对应 ECS 地域 `us-west-1`。每个账号一台，实例名是 `lqt-` 加上账号 id 的 SHA-256 前 20 位十六进制。停机用 `StoppedMode=StopCharging`。画面端口默认 `6901`。浏览器直接打开实例的公网地址，地址的片段是深圳签的短时凭证，像素不经过深圳。
+
+## 镜像里要有什么
+
+基础系统是 Ubuntu 24.04，带 X11 桌面。侧栏截图沿用现有的 `DISPLAY`、`scrot`、`xdotool` 和 `ffmpeg`，所以桌面必须是 X11，不能只装一个没有显示的服务器。
+
+镜像里要有：
+
+- Xorg 和 XFCE，开机自动登录到一个专用桌面用户
+- Firefox
+- noVNC 和 websockify，监听 `6901`，只提供这一台桌面
+- 阿里云助手（RunCommand 用来在实例里执行命令）
+- 深圳验签用的公钥。页面从 `location.hash` 读取凭证并在实例上验签。片段不会出现在发往实例的 HTTP 请求里
+
+登录后的欢迎文字不要写其他云厂商的名字。镜像里不要放访问密钥。
+
+`deploy/computer/build-desktop-image.sh` 只在本地写下软件包清单。它不调用阿里云，也不创建实例或镜像。传入 `--create` 会直接退出。
+
+## 还要在阿里云上做、这次没做的事
+
+按这个顺序，并且先确认再操作：
+
+1. 在 `us-west-1` 准备专有网络、交换机，以及安全组。安全组对公网开放 `6901`，SSH 不要对公网全开。
+2. 用上面的软件包做出桌面镜像，上传或注册成自定义镜像，记下镜像 id。这次仓库里没有镜像 id。
+3. 选一个按量实例规格，记下规格 id。
+4. 在美国这台进程的环境里填上这六项，不要写进仓库：`LINGQITU_ALIYUN_ACCESS_KEY_ID`、`LINGQITU_ALIYUN_ACCESS_KEY_SECRET`、`LINGQITU_ALIYUN_IMAGE_ID`、`LINGQITU_ALIYUN_INSTANCE_TYPE`、`LINGQITU_ALIYUN_VSWITCH_ID`、`LINGQITU_ALIYUN_SECURITY_GROUP_ID`。地域默认 `us-west-1`。
+5. 账号的 `turns` 大于 0 才会开机。没买额度，美国这边不会向 ECS 发请求。
+
+现有的深圳和美国轻量应用服务器是步骤 1 的运行环境，不是这台按账号分配的桌面。不要在那两台上创建这台电脑。

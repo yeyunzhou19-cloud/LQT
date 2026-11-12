@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { createCloudAccountClient } from "./cloud-account.mjs";
-import { CLOUD_HOME_NAME, cloudHomeConnectUrl, cloudPlanDisk, cloudUnreachableText, isCloudHomeEntry, parseCloudCredit, parseCloudOffer, parseCloudPower, parseCloudPurchase, parseCloudSummary, parseCloudTeams, teamRoleLabel, CLOUD_TEAM_ROLES, parseCloudTrial, parsePairingGrant, parsePublicOffer, rememberedCloudHome, savedCloudHomeOrigin, withCloudHome, withoutTrial } from "./cloud-home.mjs";
+import { CLOUD_HOME_NAME, cloudHomeConnectUrl, cloudPlanDisk, cloudUnreachableText, isCloudHomeEntry, parseCloudCredit, parseCloudOffer, parseCloudPower, parseCloudPurchase, parseCloudSummary, parseCloudTeams, teamRoleLabel, CLOUD_TEAM_ROLES, parseCloudTrial, parsePairingGrant, parsePublicOffer, readyCloudOrigin, rememberedCloudHome, retiredFlyHome, savedCloudHomeOrigin, withCloudHome, withoutTrial } from "./cloud-home.mjs";
 import environments from "./environments.cjs";
 import { handSaved } from "./own-home-main.mjs";
 import { homeLook, withoutOldCloudHome } from "./cloud-list.mjs";
@@ -12,7 +12,7 @@ import nativeText from "./native-text.cjs";
 import { pairingPageUrl, parseServerInput } from "./server-address.mjs";
 
 const NOW = 1_800_000_000_000;
-const origin = "https://lingqitu-u-1a2b3c4d5e6f.fly.dev";
+const origin = "https://lingqitu-u-1a2b3c4d5e6f.example.test";
 const code = "ABCD-EFGH-JK23";
 
 test("the Admin says whether this account may move to its Cloud, and when an ended Cloud it still holds is deleted", () => {
@@ -512,4 +512,12 @@ test("the session's teams are read with their role and their Cloud as the machin
   for (const none of [undefined, null, {}, "x", 3]) assert.deepEqual(parseCloudTeams(none), [], String(none));
   assert.deepEqual(CLOUD_TEAM_ROLES, ["owner", "admin", "member"]);
   assert.deepEqual(["owner", "admin", "member", "x", undefined].map((role) => teamRoleLabel(role)), ["Super admin", "Admin", "User", "User", "User"]);
+});
+
+test("a fly.dev address is not a computer this app opens", () => {
+  const fly = "https://lingqitu-u-1.fly.dev";
+  assert.equal(retiredFlyHome(fly), true);
+  assert.equal(retiredFlyHome(origin), false);
+  assert.equal(readyCloudOrigin({ status: "connected", machine: { status: "ready", origin: fly } }), null);
+  assert.equal(readyCloudOrigin({ status: "connected", machine: { status: "ready", origin } }), origin);
 });

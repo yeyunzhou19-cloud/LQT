@@ -1,0 +1,201 @@
+/** Aliyun ECS in 美国（硅谷）(`us-west-1`), one instance per account.
+ * RPC signing follows Aliyun's HMAC-SHA1 rule: sorted parameters, RFC 3986 encoding,
+ * string-to-sign `METHOD&%2F&<encoded canonical query>`, key `secret&`.
+ * This module never creates an image and never calls Aliyun unless `fetch` is given a reachable endpoint.
+ * A start is refused until `allowed` is true (Shenzhen already checked that the account has quota). */
+
+import { createHash, createHmac, randomBytes } from "node:crypto";
+
+const DESKTOP_PORT_DEFAULT = "6901";
+
+export function percentEncode(value) {
+  return encodeURIComponent(String(value)).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+export function rpcSignature(method, params, secret) {
+  const canonical = Object.keys(params).sort().map((key) => `${percentEncode(key)}=${percentEncode(params[key])}`).join("&");
+  const stringToSign = `${method}&${percentEncode("/")}&${percentEncode(canonical)}`;
+  return createHmac("sha1", `${secret}&`).update(stringToSign).digest("base64");
+}
+
+function clock(now) {
+  const value = typeof now === "function" ? now() : now;
+  return value instanceof Date ? value : new Date(value);
+}
+
+export function signedQuery(method, actionParams, { accessKeyId, accessKeySecret, now = new Date(), nonce = randomBytes(16).toString("hex") }) {
+  const params = {
+    Format: "JSON",
+    Version: "2014-05-26",
+    AccessKeyId: accessKeyId,
+    SignatureMethod: "HMAC-SHA1",
+    SignatureVersion: "1.0",
+    SignatureNonce: nonce,
+    Timestamp: clock(now).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    ...actionParams,
+  };
+  const signed = { ...params, Signature: rpcSignature(method, params, accessKeySecret) };
+  return Object.keys(signed).sort().map((key) => `${percentEncode(key)}=${percentEncode(signed[key])}`).join("&");
+}
+
+export function computerSettings(env = process.env) {
+  return {
+    endpoint: String(env.LINGQITU_ALIYUN_ECS_ENDPOINT || "https://ecs.us-west-1.aliyuncs.com").replace(/\/+$/, ""),
+    region: env.LINGQITU_ALIYUN_REGION || "us-west-1",
+    accessKeyId: env.LINGQITU_ALIYUN_ACCESS_KEY_ID || "",
+    accessKeySecret: env.LINGQITU_ALIYUN_ACCESS_KEY_SECRET || "",
+    imageId: env.LINGQITU_ALIYUN_IMAGE_ID || "",
+    instanceType: env.LINGQITU_ALIYUN_INSTANCE_TYPE || "",
+    vswitchId: env.LINGQITU_ALIYUN_VSWITCH_ID || "",
+    securityGroupId: env.LINGQITU_ALIYUN_SECURITY_GROUP_ID || "",
+    desktopPort: env.LINGQITU_COMPUTER_DESKTOP_PORT || DESKTOP_PORT_DEFAULT,
+  };
+}
+
+export function computerConfigured(env = process.env) {
+  const settings = computerSettings(env);
+  return Boolean(settings.accessKeyId && settings.accessKeySecret && settings.imageId && settings.instanceType && settings.vswitchId && settings.securityGroupId);
+}
+
+export function instanceNameFor(accountId) {
+  return `lqt-${createHash("sha256").update(String(accountId)).digest("hex").slice(0, 20)}`;
+}
+
+function refuse(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+function instancesOf(body) {
+  const list = body?.Instances?.Instance;
+  return Array.isArray(list) ? list : [];
+}
+
+function publicIp(instance) {
+  const list = instance?.PublicIpAddress?.IpAddress;
+  return Array.isArray(list) ? list.find((ip) => typeof ip === "string" && ip) ?? "" : "";
+}
+
+function mappedState(status) {
+  if (status === "Running") return "idle";
+  if (status === "Stopped" || status === "Stopping") return "archived";
+  if (status === "Pending" || status === "Starting") return "provisioning";
+  return "error";
+}
+
+async function call(settings, method, actionParams, fetchImpl, now) {
+  const query = signedQuery(method, { Action: actionParams.Action, RegionId: settings.region, ...actionParams }, {
+    accessKeyId: settings.accessKeyId,
+    accessKeySecret: settings.accessKeySecret,
+    now,
+  });
+  const response = await fetchImpl(`${settings.endpoint}/?${query}`, { method });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || (body && typeof body.Code === "string")) {
+    throw refuse("provider", "云端电脑暂时打不开");
+  }
+  return body;
+}
+
+async function describeNamed(settings, name, fetchImpl, now) {
+  const body = await call(settings, "GET", { Action: "DescribeInstances", InstanceName: name }, fetchImpl, now);
+  const found = instancesOf(body).filter((row) => row?.InstanceName === name);
+  if (found.length > 1) throw refuse("provider", "云端电脑暂时打不开");
+  return found[0] ?? null;
+}
+
+function view(instance, settings) {
+  const ip = publicIp(instance);
+  const state = mappedState(instance.Status);
+  return {
+    id: instance.InstanceId,
+    name: instance.InstanceName,
+    state,
+    joinUrl: state === "idle" && ip ? `https://${ip}:${settings.desktopPort}/` : null,
+  };
+}
+
+async function waitRunning(settings, name, fetchImpl, now, pollDelays) {
+  let instance = null;
+  for (const delay of pollDelays) {
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    instance = await describeNamed(settings, name, fetchImpl, now);
+    if (instance && mappedState(instance.Status) === "idle") return instance;
+  }
+  return instance;
+}
+
+/** Find, create, or wake the account's one instance. `allowed` is the quota gate: false makes no request. */
+export async function openComputer(accountId, { allowed = false, env = process.env, fetch: fetchImpl = fetch, now = () => new Date(), pollDelays = [0, 50, 100] } = {}) {
+  if (!accountId) throw refuse("quota", "还没购买额度，云端电脑不会开机。");
+  if (!allowed) throw refuse("quota", "还没购买额度，云端电脑不会开机。");
+  if (!computerConfigured(env)) throw refuse("unconfigured", "云端电脑还没有镜像和机器配置。");
+  const settings = computerSettings(env);
+  const name = instanceNameFor(accountId);
+  let instance = await describeNamed(settings, name, fetchImpl, now);
+  if (!instance) {
+    await call(settings, "POST", {
+      Action: "RunInstances",
+      ImageId: settings.imageId,
+      InstanceType: settings.instanceType,
+      SecurityGroupId: settings.securityGroupId,
+      VSwitchId: settings.vswitchId,
+      InstanceName: name,
+      Amount: "1",
+      ClientToken: name,
+      InternetMaxBandwidthOut: "1",
+      "Tag.1.Key": "lingqitu-account",
+      "Tag.1.Value": name,
+    }, fetchImpl, now);
+    instance = await describeNamed(settings, name, fetchImpl, now);
+  }
+  if (!instance) throw refuse("provider", "云端电脑暂时打不开");
+  if (mappedState(instance.Status) === "archived") {
+    await call(settings, "POST", { Action: "StartInstance", InstanceId: instance.InstanceId }, fetchImpl, now);
+    instance = await waitRunning(settings, name, fetchImpl, now, pollDelays);
+  } else if (mappedState(instance.Status) === "provisioning") {
+    instance = await waitRunning(settings, name, fetchImpl, now, pollDelays);
+  }
+  if (!instance) throw refuse("provider", "云端电脑暂时打不开");
+  return view(instance, settings);
+}
+
+export async function findComputer(accountId, opts = {}) {
+  if (!computerConfigured(opts.env)) return null;
+  const settings = computerSettings(opts.env);
+  const instance = await describeNamed(settings, instanceNameFor(accountId), opts.fetch ?? fetch, opts.now ?? (() => new Date()));
+  return instance ? view(instance, settings) : null;
+}
+
+export async function sleepComputer(accountId, opts = {}) {
+  if (!computerConfigured(opts.env)) throw refuse("unconfigured", "云端电脑还没有镜像和机器配置。");
+  const settings = computerSettings(opts.env);
+  const fetchImpl = opts.fetch ?? fetch;
+  const now = opts.now ?? (() => new Date());
+  const instance = await describeNamed(settings, instanceNameFor(accountId), fetchImpl, now);
+  if (!instance) throw refuse("missing", "这台云端电脑还没有");
+  if (mappedState(instance.Status) !== "archived") {
+    await call(settings, "POST", { Action: "StopInstance", InstanceId: instance.InstanceId, StoppedMode: "StopCharging" }, fetchImpl, now);
+  }
+  return { ok: true };
+}
+
+export async function execOnComputer(accountId, command, opts = {}) {
+  if (!computerConfigured(opts.env)) throw refuse("unconfigured", "云端电脑还没有镜像和机器配置。");
+  const settings = computerSettings(opts.env);
+  const fetchImpl = opts.fetch ?? fetch;
+  const now = opts.now ?? (() => new Date());
+  const instance = await describeNamed(settings, instanceNameFor(accountId), fetchImpl, now);
+  if (!instance || mappedState(instance.Status) !== "idle") throw refuse("unavailable", "云端电脑还没就绪");
+  const started = await call(settings, "POST", {
+    Action: "RunCommand",
+    Type: "RunShellScript",
+    InstanceId: instance.InstanceId,
+    CommandContent: Buffer.from(command).toString("base64"),
+  }, fetchImpl, now);
+  const invokeId = started?.InvokeId;
+  if (!invokeId) throw refuse("provider", "云端电脑暂时打不开");
+  const result = await call(settings, "GET", { Action: "DescribeInvocationResults", InvokeId: invokeId }, fetchImpl, now);
+  const row = result?.Invocation?.InvocationResults?.InvocationResult?.[0];
+  const output = typeof row?.Output === "string" ? Buffer.from(row.Output, "base64").toString("utf8") : "";
+  return { exitCode: row?.ExitCode ?? (row?.InvocationStatus === "Success" ? 0 : 1), stdout: output, stderr: "" };
+}

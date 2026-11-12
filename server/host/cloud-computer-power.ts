@@ -1,6 +1,7 @@
 // A Boat this installation runs is on only while something uses it: a turn or a person wakes it, and it goes to sleep once
 // it has been idle for CLOUD_COMPUTER_IDLE_MS and no routine that uses it is due within ROUTINE_DUE_SOON_MS. Boat bills
 // while a computer is on, up to its own eight-hour auto-stop.
+import { computerOwnerForBot } from "../account-computer.ts";
 import * as boat from "../boat.ts";
 import { boatCreateRecoverySnapshot } from "../boat-create-idempotency.ts";
 import { BOAT_DELETING, BOAT_DELETION_FINISHED, hasPendingBoatDeletionForBot } from "../boat-delete-journal.ts";
@@ -115,42 +116,43 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   /** `existingOnly`: wake or attach the bot's computer, but never create one (null when it has none). Every wait inside
    * fits `budgetMs`. */
   async function start(bot: BotRecord, turn: TurnOwner, opts: { existingOnly?: boolean; budgetMs?: number } = {}) {
-    attached(turn, bot.id);
-    starting.set(bot.id, (starting.get(bot.id) ?? 0) + 1);
+    const owner = computerOwnerForBot(bot.id);
+    attached(turn, owner);
+    starting.set(owner, (starting.get(owner) ?? 0) + 1);
     try {
-      return await startBotBoat(bot, opts.existingOnly === true, Date.now() + (opts.budgetMs ?? CLOUD_COMPUTER_START_BUDGET_MS));
+      return await startBotBoat(bot, owner, opts.existingOnly === true, Date.now() + (opts.budgetMs ?? CLOUD_COMPUTER_START_BUDGET_MS));
     } finally {
-      const left = (starting.get(bot.id) ?? 1) - 1;
-      if (left > 0) starting.set(bot.id, left);
-      else starting.delete(bot.id);
+      const left = (starting.get(owner) ?? 1) - 1;
+      if (left > 0) starting.set(owner, left);
+      else starting.delete(owner);
     }
   }
 
-  async function startBotBoat(bot: BotRecord, existingOnly: boolean, deadline: number) {
-    let b = await boat.findBoat(cfg, bot.id);
+  async function startBotBoat(bot: BotRecord, owner: string, existingOnly: boolean, deadline: number) {
+    let b = await boat.findBoat(cfg, owner);
     const lifecycleOf = () => boat.boatTurnLifecycleAction(typeof b?.state === "string" ? b.state : null);
     let lifecycle = lifecycleOf();
     if (lifecycle === "provision" && existingOnly) return null;
     if (lifecycle === "provision") {
       broadcast({ kind: "computer", botId: bot.id, state: "provisioning", place: "cloud" });
-      await provisionOnceRemoved(bot, deadline);
-      b = await boat.findBoat(cfg, bot.id);
+      await provisionOnceRemoved(bot, owner, deadline);
+      b = await boat.findBoat(cfg, owner);
       lifecycle = lifecycleOf();
     }
     // An archived Boat answers every action with an error until it resumes: wake it once here.
     if (lifecycle === "wake") {
       broadcast({ kind: "computer", botId: bot.id, state: "waking", place: "cloud" });
-      b = (await boat.readyBoat(cfg, bot.id, Math.max(1_000, deadline - Date.now()))) ?? b;
+      b = (await boat.readyBoat(cfg, owner, Math.max(1_000, deadline - Date.now()))) ?? b;
       lifecycle = lifecycleOf();
     }
     return b && lifecycle === "attach" ? b : null;
   }
 
   /** A start that failed removes the computer it created, so the next one can meet that removal still under way. */
-  async function provisionOnceRemoved(bot: BotRecord, deadline: number): Promise<void> {
+  async function provisionOnceRemoved(bot: BotRecord, owner: string, deadline: number): Promise<void> {
     for (;;) {
       try {
-        await boat.provisionBoat(cfg, bot.id, bot.name);
+        await boat.provisionBoat(cfg, owner, bot.name);
         return;
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;

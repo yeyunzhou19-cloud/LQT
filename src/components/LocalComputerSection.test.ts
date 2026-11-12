@@ -295,10 +295,10 @@ describe("cloud computer inventory UI", () => {
 
   it("keeps disconnected, unavailable, and empty states distinct", () => {
     const disconnected = renderCard({ configured: false });
-    expect(disconnected).toContain("Boat is not connected");
+    expect(disconnected).toContain("The cloud computer is not connected");
     expect(disconnected).not.toContain("No cloud desktops found");
-    expect(disconnected.match(/Boat is not connected/g)).toHaveLength(1);
-    expect(disconnected).toContain("Connect your Boat account");
+    expect(disconnected.match(/The cloud computer is not connected/g)).toHaveLength(1);
+    expect(disconnected).toContain("Buy quota before this account");
     expect(disconnected).not.toContain("aria-busy");
 
     const unavailable = renderCard({ unavailableReason: "boat.dev is unavailable" });
@@ -307,7 +307,7 @@ describe("cloud computer inventory UI", () => {
 
     const endpointFailure = renderCard({ configured: null, unavailableReason: "Computer inventory could not load" });
     expect(endpointFailure).toContain("Computer inventory could not load");
-    expect(endpointFailure).not.toContain("Boat is not connected");
+    expect(endpointFailure).not.toContain("The cloud computer is not connected");
 
     const empty = renderCard();
     expect(empty).toContain("No cloud desktops found");

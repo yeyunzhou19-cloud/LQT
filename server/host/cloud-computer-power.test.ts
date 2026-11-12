@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { PLACE_EN } from "../../shared/place-view.ts";
+import { resetAccountComputers, shareAccountComputer } from "../account-computer.ts";
 import type { ManagedBoatInventory } from "../boat.ts";
 import type { BotRecord } from "../store.ts";
 
@@ -91,8 +92,20 @@ describe("cloud computer power", () => {
   });
 
   afterEach(() => {
+    resetAccountComputers();
     power.close();
     vi.useRealTimers();
+  });
+
+  it("starts every teammate on the account's one computer", async () => {
+    shareAccountComputer("acct-1", ["bot-a", "bot-b"]);
+    fake.states.set("acct-1", "ready");
+    const first = await power.start(bot("bot-a"), turn("thread-a"));
+    const second = await power.start(bot("bot-b"), turn("thread-b"));
+    expect(first).toMatchObject({ id: boxIdOf("acct-1") });
+    expect(second).toMatchObject({ id: boxIdOf("acct-1") });
+    expect(fake.findBoat.mock.calls.map((call) => call[1])).toEqual(["acct-1", "acct-1"]);
+    expect(fake.provisionBoat).not.toHaveBeenCalled();
   });
 
   it("keeps the window in one constant: ten minutes, as the computer's status line says", () => {

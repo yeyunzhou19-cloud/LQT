@@ -76,8 +76,19 @@ export const boatProviderApi = (env: NodeJS.ProcessEnv = process.env): string =>
 export const elevenLabsProviderApi = (env: NodeJS.ProcessEnv = process.env): string =>
   env.LINGQITU_ELEVENLABS_API || ELEVENLABS_API_DEFAULT;
 
+function retiredBoatHost(api: string): boolean {
+  try {
+    const host = new URL(api).hostname;
+    return host === "boat.dev" || host.endsWith(".boat.dev");
+  } catch {
+    return true;
+  }
+}
+
 export function boatCredential(own: string | undefined, env: NodeJS.ProcessEnv = process.env): ServiceCredential | null {
-  return resolve(own, boatProviderApi(env), (held ?? includedFrom(env)).boat);
+  const credential = resolve(own, boatProviderApi(env), (held ?? includedFrom(env)).boat);
+  if (!credential || retiredBoatHost(credential.api)) return null;
+  return credential;
 }
 
 export function voiceCredential(own: string | undefined, env: NodeJS.ProcessEnv = process.env): ServiceCredential | null {

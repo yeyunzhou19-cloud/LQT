@@ -31,6 +31,7 @@ test("a pass names the user and the task, and not the phone", () => {
 test("a pass carries its task's kind, and one signed before kinds reads as a turn", () => {
   assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "helper" }))?.kind, "helper");
   assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "video" }))?.kind, "video");
+  assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "screen" }))?.kind, "screen");
   assert.equal(signPass(szPrivate, { uid: "u", tid: "t", kind: "admin" }), "");
   const seal = (body) => {
     const payload = Buffer.from(JSON.stringify(body)).toString("base64url");

@@ -22,8 +22,8 @@ describe("Boat credential", () => {
     expect(boatCredential("", cloud)).toEqual({ token: "box_lingqitu_included", api: RELAY_BOAT, included: true });
   });
 
-  it("uses the person's own key, sent only to Boat, whenever there is one", () => {
-    expect(boatCredential("box_own", cloud)).toEqual({ token: "box_own", api: "https://boat.dev/api/v1", included: false });
+  it("does not send a person's own key to the retired computer host", () => {
+    expect(boatCredential("box_own", cloud)).toBeNull();
     // LINGQITU_BOAT_API points own keys at a stub for dev and tests.
     expect(boatCredential("box_own", { ...cloud, LINGQITU_BOAT_API: "http://127.0.0.1:9/api/v1" }))
       .toEqual({ token: "box_own", api: "http://127.0.0.1:9/api/v1", included: false });
@@ -151,7 +151,7 @@ describe("holdIncludedServices", () => {
     expect(services.boatCredential(undefined)).toEqual({ token: "box_lingqitu_included", api: RELAY_BOAT, included: true });
     expect(services.voiceCredential(undefined)).toEqual({ token: "lingqitu_voice_included", api: RELAY_VOICE, included: true });
     expect(services.deciderCredential(undefined, undefined)).toEqual({ token: "lingqitu_decide_included", api: RELAY_DECIDER, included: true });
-    expect(services.boatCredential("box_own")).toMatchObject({ token: "box_own", included: false });
+    expect(services.boatCredential("box_own")).toBeNull();
     expect(services.voiceCredential("sk-own")).toMatchObject({ token: "sk-own", included: false });
     expect(services.deciderCredential("tsk_own", undefined)).toEqual({ token: "tsk_own", api: "https://api.typesafe.ai", included: false });
   });

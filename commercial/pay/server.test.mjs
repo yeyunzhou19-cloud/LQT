@@ -388,3 +388,32 @@ test("the server names every missing or unusable setting", () => {
   assert.deepEqual(payConfigProblems(mail), []);
   assert.deepEqual(payMail(mail), { settings: { host: "smtpdm.aliyun.com", port: 465, secure: true, user: "noreply@mail.vgyryo.com", pass: "p@ss" }, from: "noreply@mail.vgyryo.com" });
 });
+
+test("desktops share one computer, a re-pair drops the old desktop, and an empty balance signs nothing", () => {
+  const created = signUp("desks@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const first = handlePay("POST", "/api/cloud/desktops", {}, authorization, clock);
+  const second = handlePay("POST", "/api/cloud/desktops", {}, authorization, clock);
+  assert.equal(first.body.ok, true);
+  assert.equal(second.body.computer.id, first.body.computer.id);
+  assert.notEqual(second.body.desktop.id, first.body.desktop.id);
+  const listed = handlePay("GET", "/api/cloud/computer", {}, authorization, clock);
+  assert.equal(listed.body.desktops.length, 2);
+  assert.equal(listed.body.computer.id, first.body.computer.id);
+  const refused = handlePay("POST", "/api/cloud/computer/screen", { desktopId: first.body.desktop.id }, authorization, clock);
+  assert.equal(refused.status, 402);
+  assert.equal(refused.body.pass, undefined);
+  assert.equal(credit(created.body.user.id, 1), true);
+  const opened = handlePay("POST", "/api/cloud/computer/screen", { desktopId: first.body.desktop.id }, authorization, clock);
+  assert.equal(opened.status, 200);
+  assert.equal(readPass(passKey, opened.body.pass, clock)?.kind, "screen");
+  assert.equal(readPass(passKey, opened.body.pass, clock)?.uid, created.body.user.id);
+  const repaired = handlePay("POST", `/api/cloud/desktops/${first.body.desktop.id}/repair`, {}, authorization, clock);
+  assert.equal(repaired.body.computer.id, first.body.computer.id);
+  assert.equal(handlePay("POST", "/api/cloud/computer/screen", { desktopId: first.body.desktop.id }, authorization, clock).status, 404);
+  assert.equal(handlePay("POST", "/api/cloud/computer/screen", { desktopId: repaired.body.desktop.id }, authorization, clock).status, 200);
+  const after = handlePay("GET", "/api/cloud/computer", {}, authorization, clock);
+  assert.equal(after.body.desktops.some((row) => row.id === first.body.desktop.id), false);
+  assert.equal(after.body.desktops.some((row) => row.id === second.body.desktop.id), true);
+  assert.equal(after.body.computer.id, first.body.computer.id);
+});

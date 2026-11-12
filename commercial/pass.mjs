@@ -63,7 +63,8 @@ function unseal(key, kind, token) {
 const callNumber = (value) => Number.isInteger(value) && value >= 0;
 /** `turn`: a person's turn, charged once. `helper`: free background text (titles, upkeep), never given hosted tools.
  * `video`: one lk666 video job. Quota is frozen when the pass is issued and settled or refunded from the job's outcome. */
-export const PASS_KINDS = new Set(["turn", "helper", "video"]);
+/** `screen`: a short credential that opens the account's computer. It is not a model call. */
+export const PASS_KINDS = new Set(["turn", "helper", "video", "screen"]);
 
 export function signPass(key, { uid, tid, n = 0, kind = "turn" }, now = Date.now()) {
   if (!uid || !tid || !callNumber(n) || !PASS_KINDS.has(kind)) return "";
