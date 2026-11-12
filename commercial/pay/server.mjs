@@ -1,6 +1,10 @@
-/** Shenzhen account sidecar. It does not serve the model and does not
- * collect money: no Alipay credentials are read. Bind is 127.0.0.1:8787 unless
+/** Shenzhen account sidecar. It does not serve the model. Bind is 127.0.0.1:8787 unless
  * LINGQITU_PAY_PORT is set.
+ * Checkout stays closed (`GET /api/packages` returns `payments: false`). No Alipay app id, private key,
+ * or certificate is read, and this process never calls Alipay. LINGQITU_ALIPAY_PUBLIC_KEY, when set to
+ * an RSA public key, verifies a one-shot notify; unset, every notify is failure and changes nothing.
+ * LINGQITU_AWAKE_MS_PER_UNIT, a positive integer of milliseconds per quota unit, prices awake time.
+ * Unset, awake time is still frozen and settled, and the balance does not move.
  *
  * Required settings, exactly one of the two state backends:
  * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
@@ -16,17 +20,21 @@
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { alipayPublicKey, notifyFields, recurringNotify, verifyAlipayNotify } from "../alipay.mjs";
+import { deleteShenzhenAccount } from "../account-delete.mjs";
+import { idleWindow } from "../computer-power.mjs";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
-import { PASS_TTL_MS, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
+import { PASS_TTL_MS, privateKey, publicKey, readAwake, readUsage, signPass } from "../pass.mjs";
+import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 
 const PACKAGES = [
-  { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70 },
-  { id: "p99", title: "灵启途套餐 99", amount: "99.00", currency: "CNY", quota: 99 },
-  { id: "p140", title: "灵启途套餐 140", amount: "140.00", currency: "CNY", quota: 140 },
-  { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700 },
+  { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70, kind: "credit" },
+  { id: "p99", title: "灵启途套餐 99", amount: "99.00", currency: "CNY", quota: 99, kind: "credit" },
+  { id: "p140", title: "灵启途套餐 140", amount: "140.00", currency: "CNY", quota: 140, kind: "credit" },
+  { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700, kind: "credit" },
 ];
 const TASK_HOLD = 1;
 const REPORT_GRACE_MS = 10 * 60 * 1000;
@@ -57,7 +65,8 @@ const feedback = new Map();
 const desktops = new Map();
 const computers = new Map();
 const approvals = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, approvals };
+const awakeNotes = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, approvals, awakeNotes };
 const NOD_CATEGORIES = new Set(["spend", "outbound", "delete"]);
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -237,29 +246,72 @@ function newUser(email, phone) {
   return user;
 }
 
-export function credit(userId, amount) {
+export function credit(userId, amount, now = Date.now()) {
   const user = usersById.get(userId);
   if (!user || !Number.isInteger(amount) || amount <= 0) return false;
-  user.turns += amount;
-  user.total += amount;
+  grantCredit(user, amount, now);
   return true;
 }
 
-function release(task, charge) {
-  const user = usersById.get(task.userId);
-  if (user) user.turns += task.hold - charge;
-  task.charged = charge;
-  task.hold = 0;
+/** A monthly pack expires at `expiresAt`. A credit pack does not. Tests and a verified notify both use this. */
+export function grantPack(userId, spec, now = Date.now()) {
+  const user = usersById.get(userId);
+  const amount = spec?.amount;
+  if (!user || !Number.isInteger(amount) || amount <= 0) return false;
+  if (spec.kind === "monthly") {
+    if (!Number.isInteger(spec.expiresAt)) return false;
+    grantMonthly(user, amount, spec.expiresAt, now);
+    return true;
+  }
+  grantCredit(user, amount, now);
+  return true;
 }
 
-function releaseStale(userId, now) {
+function release(task, charge, now) {
+  const user = usersById.get(task.userId);
+  if (user) {
+    const parts = Array.isArray(task.holdParts) ? task.holdParts : null;
+    if (parts) {
+      const fromHold = Math.min(Math.max(0, charge), task.hold);
+      settleBalance(user, parts, fromHold, now);
+      const late = charge - task.hold;
+      if (late > 0 && user.turns > 0) {
+        const extra = freezeBalance(user, Math.min(late, user.turns), now);
+        const got = extra.parts.reduce((sum, part) => sum + part.amount, 0);
+        if (got > 0) settleBalance(user, extra.parts, got, now);
+      }
+    } else {
+      ensurePacks(user);
+      const pack = user.packs.find((row) => row.kind === "credit");
+      pack.remaining += task.hold - Math.min(charge, task.hold);
+      const late = charge - task.hold;
+      if (late > 0) pack.remaining = Math.max(0, pack.remaining - Math.min(late, pack.remaining));
+      refreshBalance(user, now);
+    }
+  }
+  task.charged = charge;
+  task.hold = 0;
+  task.holdParts = [];
+}
+
+function releaseStale(userId, now, rate) {
+  const user = usersById.get(userId);
+  if (user) refreshBalance(user, now);
   for (const task of tasks.values()) {
-    if (task.userId === userId && task.hold > 0 && now > task.holdUntil) release(task, 0);
+    if (task.userId !== userId || task.hold <= 0 || now <= task.holdUntil) continue;
+    if (task.kind === "awake" && task.status === "running") {
+      const elapsed = Math.max(0, task.holdUntil - task.openedAt);
+      release(task, awakeCharge(elapsed, task.rate ?? rate), now);
+      task.status = "done";
+      task.awakeMs = elapsed;
+      continue;
+    }
+    if (task.hold > 0) release(task, 0, now);
   }
 }
 
 /** One report per issued pass. The first billable call charges the task; the rest only add tokens. */
-function settleUsage(report) {
+function settleUsage(report, now) {
   const task = tasks.get(report.tid);
   if (!task || task.userId !== report.uid || report.n >= (task.calls ?? 1)) return { status: 404, body: { ok: false } };
   task.reported ??= [];
@@ -273,27 +325,16 @@ function settleUsage(report) {
     task.status = "done";
     if (report.ok) {
       task.billed = true;
-      if (task.hold > 0) release(task, task.hold);
-      else {
-        const user = usersById.get(task.userId);
-        const late = Math.min(TASK_HOLD, Math.max(0, user?.turns ?? 0));
-        if (user) user.turns -= late;
-        task.charged = late;
-      }
-    } else if (task.hold > 0) release(task, 0);
+      if (task.hold > 0) release(task, task.hold, now);
+      else release(task, TASK_HOLD, now);
+    } else if (task.hold > 0) release(task, 0, now);
     return { status: 200, body: { ok: true } };
   }
   const billable = report.ok && report.usage.prompt_tokens + report.usage.completion_tokens > 0;
   if (!billable || task.billed || task.kind === "helper") return { status: 200, body: { ok: true } };
   task.billed = true;
-  if (task.hold > 0) {
-    release(task, task.hold);
-  } else {
-    const user = usersById.get(task.userId);
-    const late = Math.min(TASK_HOLD, Math.max(0, user?.turns ?? 0));
-    if (user) user.turns -= late;
-    task.charged = late;
-  }
+  if (task.hold > 0) release(task, task.hold, now);
+  else release(task, TASK_HOLD, now);
   return { status: 200, body: { ok: true } };
 }
 
@@ -303,9 +344,107 @@ function helpersToday(userId, now) {
   return count;
 }
 
+function runningAwake(userId) {
+  for (const task of tasks.values()) {
+    if (task.userId === userId && task.kind === "awake" && task.status === "running") return task;
+  }
+  return null;
+}
+
+function beginAwake(user, now, rate, windowMs) {
+  refreshBalance(user, now);
+  const open = runningAwake(user.id);
+  if (open) {
+    open.holdUntil = Math.max(open.holdUntil, now + windowMs + REPORT_GRACE_MS);
+    return { ok: true, started: false, turns: user.turns };
+  }
+  const hold = rate ? Math.ceil(windowMs / rate) : 0;
+  if (hold > user.turns) return { ok: false, started: false, turns: user.turns };
+  const frozen = freezeBalance(user, hold, now);
+  if (!frozen.ok) return { ok: false, started: false, turns: user.turns };
+  const task = {
+    id: crypto.randomUUID(),
+    userId: user.id,
+    kind: "awake",
+    title: "",
+    body: "",
+    status: "running",
+    openedAt: now,
+    hold,
+    holdUntil: now + windowMs + REPORT_GRACE_MS,
+    charged: 0,
+    billed: false,
+    calls: 1,
+    reported: [],
+    usage: null,
+    holdParts: frozen.parts,
+    rate,
+  };
+  tasks.set(task.id, task);
+  return { ok: true, started: true, turns: user.turns };
+}
+
+function endAwake(user, now, rate) {
+  const open = runningAwake(user.id);
+  if (!open) return { ok: true, asleep: true, charged: 0, turns: user.turns };
+  const elapsed = Math.max(0, now - open.openedAt);
+  const charge = awakeCharge(elapsed, open.rate ?? rate);
+  release(open, charge, now);
+  open.status = "done";
+  open.awakeMs = elapsed;
+  return { ok: true, asleep: false, charged: charge, awakeMs: elapsed, turns: user.turns };
+}
+
+function awakeResult(user, phase, now, rate, windowMs) {
+  if (!user) return { status: 404, body: { ok: false } };
+  releaseStale(user.id, now, rate);
+  const result = phase === "start" ? beginAwake(user, now, rate, windowMs) : endAwake(user, now, rate);
+  if (!result.ok) return { status: 402, body: { ok: false, message: "额度已用完。", turns: result.turns } };
+  return { status: 200, body: { ok: true, phase, started: result.started === true, asleep: result.asleep === true, charged: result.charged ?? 0, turns: result.turns } };
+}
+
+const PAID_STATUSES = new Set(["TRADE_SUCCESS", "TRADE_FINISHED"]);
+
+function alipayNotify(body, key, now) {
+  if (!verifyAlipayNotify(body, key) || recurringNotify(body)) return { status: 200, body: "failure", type: "text" };
+  const order = orders.get(String(body.out_trade_no ?? ""));
+  if (!order) return { status: 200, body: "failure", type: "text" };
+  if (order.status === "paid") return { status: 200, body: "success", type: "text" };
+  const tradeStatus = String(body.trade_status ?? "");
+  if (!PAID_STATUSES.has(tradeStatus)) return { status: 200, body: "success", type: "text" };
+  if (String(body.total_amount ?? "") !== String(order.amount ?? "")) return { status: 200, body: "failure", type: "text" };
+  const pack = PACKAGES.find((item) => item.id === order.packageId);
+  const user = usersById.get(order.accountId);
+  if (!user || !pack || !Number.isInteger(pack.quota) || pack.quota <= 0) return { status: 200, body: "failure", type: "text" };
+  if (pack.kind === "monthly" && !Number.isInteger(pack.expiresAt)) return { status: 200, body: "failure", type: "text" };
+  order.status = "paid";
+  order.paidAt = new Date(now).toISOString();
+  order.granted = pack.quota;
+  if (pack.kind === "monthly") grantMonthly(user, pack.quota, pack.expiresAt, now);
+  else grantCredit(user, pack.quota, now);
+  return { status: 200, body: "success", type: "text" };
+}
+
+function supportView(tracking, now) {
+  const order = orders.get(String(tracking ?? ""));
+  if (!order) return { status: 404, body: { ok: false, message: "没有这张订单" } };
+  const user = usersById.get(order.accountId);
+  if (user) refreshBalance(user, now);
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      tracking: order.id,
+      order: { status: order.status, createdAt: order.createdAt },
+      usage: user ? { turns: user.turns, total: user.total } : { turns: null, total: order.granted ?? null },
+    },
+  };
+}
+
 /** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet.
- * `mail` says a mail server is set; a reply carrying `mail` is answered only once that email has gone out. */
-export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false } = {}) {
+ * `mail` says a mail server is set; a reply carrying `mail` is answered only once that email has gone out.
+ * `alipayPublicKey` verifies a notify. Unset, a notify is failure. `awakeMsPerUnit` prices awake time; unset, it settles at zero. */
+export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow() } = {}) {
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: false } };
   if (method === "POST" && path === "/api/feedback") return takeFeedback(body, authorization, now);
@@ -356,9 +495,9 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (raw) sessions.delete(sessionKey(raw));
     return { status: 200, body: { ok: true } };
   }
-  // Unsigned Alipay callbacks stay failure and do not change an order.
+  // A notify that does not verify is failure and does not change an order. One order id is applied once.
   if (method === "POST" && (path === "/api/alipay/notify" || path === "/api/alipay/notify/")) {
-    return { status: 200, body: "failure", type: "text" };
+    return alipayNotify(body, notifyKey, now);
   }
   if (method === "POST" && path === "/api/accounts") {
     const clientId = String(body.clientId ?? "");
@@ -411,20 +550,22 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   if (method === "GET" && path === "/api/board") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    releaseStale(user.id, now);
-    const mine = [...tasks.values()].filter((task) => task.userId === user.id && task.kind !== "helper").map(({ id, title, body: text, status }) => ({ id, title, body: text, status }));
+    releaseStale(user.id, now, awakeMsPerUnit);
+    const mine = [...tasks.values()].filter((task) => task.userId === user.id && task.kind !== "helper" && task.kind !== "awake").map(({ id, title, body: text, status }) => ({ id, title, body: text, status }));
     return { status: 200, body: { ok: true, tasks: mine, turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/tasks") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    releaseStale(user.id, now);
+    releaseStale(user.id, now, awakeMsPerUnit);
     if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     const helper = body.kind === "helper";
     if (helper && helpersToday(user.id, now) >= HELPER_DAILY) return { status: 429, body: { ok: false, message: "网络错误，稍后重试" } };
     const hold = helper ? 0 : TASK_HOLD;
+    const frozen = freezeBalance(user, hold, now);
+    if (!frozen.ok) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
     const task = {
       id: crypto.randomUUID(),
       userId: user.id,
@@ -440,8 +581,8 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       calls: 1,
       reported: [],
       usage: null,
+      holdParts: frozen.parts,
     };
-    user.turns -= hold;
     tasks.set(task.id, task);
     const pass = signPass(key, { uid: user.id, tid: task.id, kind: task.kind }, now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
@@ -449,10 +590,12 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   if (method === "POST" && path === "/api/cloud/videos") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    releaseStale(user.id, now);
+    releaseStale(user.id, now, awakeMsPerUnit);
     if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+    const frozen = freezeBalance(user, TASK_HOLD, now);
+    if (!frozen.ok) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
     const task = {
       id: crypto.randomUUID(),
       userId: user.id,
@@ -468,8 +611,8 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       calls: 1,
       reported: [],
       usage: null,
+      holdParts: frozen.parts,
     };
-    user.turns -= TASK_HOLD;
     tasks.set(task.id, task);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass: signPass(key, { uid: user.id, tid: task.id, kind: "video" }, now), turns: user.turns, total: user.total } };
   }
@@ -507,6 +650,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     const desktopId = String(body.desktopId ?? "");
     if (!desktopOwned(desktops, user.id, desktopId)) return { status: 404, body: { ok: false, message: "这台桌面已经失效" } };
+    refreshBalance(user, now);
     if (!canStartComputer(user)) return { status: 402, body: { ok: false, message: "还没购买额度，云端电脑不会开机。" } };
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
@@ -528,7 +672,44 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   if (method === "POST" && path === "/api/cloud/usage") {
     const report = readUsage(payKeys().usage, body.report);
     if (!report) return { status: 401, body: { ok: false } };
-    return settleUsage(report);
+    return settleUsage(report, now);
+  }
+  if (method === "POST" && path === "/api/cloud/awake") {
+    const note = readAwake(payKeys().usage, body.report);
+    if (!note) return { status: 401, body: { ok: false } };
+    const key = `${note.uid}:${note.n}:${note.phase}`;
+    const user = usersById.get(note.uid);
+    if (!user) return { status: 404, body: { ok: false } };
+    if (awakeNotes.has(key)) {
+      refreshBalance(user, now);
+      return { status: 200, body: { ok: true, duplicate: true, charged: 0, turns: user.turns } };
+    }
+    const result = awakeResult(user, note.phase, now, awakeMsPerUnit, idleMs);
+    if (result.status === 200) awakeNotes.set(key, true);
+    return result;
+  }
+  if (method === "POST" && path === "/api/cloud/computer/awake") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const phase = body.phase === "start" || body.phase === "stop" ? body.phase : "";
+    if (!phase) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    return awakeResult(user, phase, now, awakeMsPerUnit, idleMs);
+  }
+  if (method === "POST" && path === "/api/support") return supportView(body.tracking, now);
+  if (method === "POST" && path === "/api/account/delete") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (body.confirm !== true) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    const key = payKeys().pass;
+    if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
+    const pass = signPass(key, { uid: user.id, tid: user.id, kind: "delete" }, now);
+    const email = user.email;
+    deleteShenzhenAccount(TABLES, user.id);
+    if (email) {
+      emailCodes.delete(`register:${email}`);
+      emailCodes.delete(`reset:${email}`);
+    }
+    return { status: 200, body: { ok: true, pass } };
   }
   const taskMatch = path.match(/^\/api\/cloud\/tasks\/([^/]+)(?:\/(settle|pass))?$/);
   if (taskMatch) {
@@ -549,7 +730,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     }
     if (method === "POST" && taskMatch[2] === "settle") {
       task.status = "done";
-      if (task.hold > 0 && !task.billed) release(task, 0);
+      if (task.hold > 0 && !task.billed) release(task, 0, now);
       return { status: 200, body: { ok: true, task: view() } };
     }
     if (method === "GET") return { status: 200, body: { ok: true, task: view() } };
@@ -567,10 +748,17 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    let body = {};
-    try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { body = {}; }
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const body = notifyFields(raw, request.headers["content-type"]);
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    let result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), { testPhoneCodes, mail: Boolean(mailer) });
+    const awakeMsPerUnit = Number(env.LINGQITU_AWAKE_MS_PER_UNIT);
+    const rate = Number.isInteger(awakeMsPerUnit) && awakeMsPerUnit > 0 ? awakeMsPerUnit : null;
+    let result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), {
+      testPhoneCodes,
+      mail: Boolean(mailer),
+      alipayPublicKey: alipayPublicKey(env.LINGQITU_ALIPAY_PUBLIC_KEY),
+      awakeMsPerUnit: rate,
+    });
     await store.write(paySnapshot());
     if (result.mail && mailer) {
       const { codeKey, ...message } = result.mail;

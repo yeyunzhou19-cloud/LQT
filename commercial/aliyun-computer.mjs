@@ -219,15 +219,20 @@ export async function findComputer(accountId, opts = {}) {
   return instance ? view(instance, settings) : null;
 }
 
+/** Deletes the account's instance. No request unless `allowed` is true and the six Aliyun settings are set. */
 export async function deleteComputer(accountId, opts = {}) {
-  if (!computerConfigured(opts.env)) throw refuse("unconfigured", "云端电脑还没有镜像和机器配置。");
+  if (opts.allowed !== true || !computerConfigured(opts.env)) return { ok: true, remote: false };
   const settings = computerSettings(opts.env);
   const fetchImpl = opts.fetch ?? fetch;
   const now = opts.now ?? (() => new Date());
   const instance = await describeNamed(settings, instanceNameFor(accountId), fetchImpl, now);
-  if (!instance) return { ok: true };
+  if (!instance) return { ok: true, remote: true };
   await call(settings, "POST", { Action: "DeleteInstance", InstanceId: instance.InstanceId }, fetchImpl, now);
-  return { ok: true };
+  return { ok: true, remote: true };
+}
+
+export async function destroyComputer(accountId, opts = {}) {
+  return deleteComputer(accountId, opts);
 }
 
 export async function sleepComputer(accountId, opts = {}) {

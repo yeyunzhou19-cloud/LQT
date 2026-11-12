@@ -54,6 +54,7 @@
             <a href="#passkeys">通行密钥</a>
             <a href="#web">网页端</a>
             <a href="#faq">常见问题</a>
+            <a href="#support">订单追踪号</a>
           </nav>
 
           <div class="doc-body">
@@ -84,11 +85,11 @@
 
             <section id="pricing" aria-labelledby="pricing-title">
               <h2 id="pricing-title">套餐和额度</h2>
-              <p>注册免费。对话按次数计，先买套餐：70、99、140、700 元，多少元就是多少次对话。</p>
+              <p>注册免费。对话、视频和云端电脑醒着的时间共用一个余额：先冻结，做完再按实际结算，没用到的退回。电脑睡着的时候余额不动。包月在到期时停，剩下的不结转；额度包不到期。扣的时候先扣还没到期的包月，再扣额度包。</p>
               <ul>
                 <li>你每交代一件事，灵启途从开始做到给出答复算一次对话，不管中间用了几步。</li>
-                <li>在网页端登录后，或在应用的“设置 → 通用 → 灵启途账户”里购买，用支付宝付款。</li>
-                <li>付完款回到网页端或应用，额度会自动更新；没变的话，点“查看是否已支付”。</li>
+                <li>购买入口在网页端登录后，或在应用的“设置 → 通用 → 灵启途账户”。现在还不能付款。</li>
+                <li>付款开放之后，回到网页端或应用，额度会更新。</li>
               </ul>
             </section>
 
@@ -113,7 +114,7 @@
               <h2 id="passkeys-title">通行密钥</h2>
               <p>有些网站登录时会要一个“通行密钥”，它保存在你的手机或电脑上。灵启途用的浏览器拿不到它，所以这一步没法在那里完成。可以这样办：</p>
               <ul>
-                <li>如果是 Google 或 Microsoft 的邮箱、日历、网盘，把它作为应用连接，之后就不用在浏览器里登录。</li>
+                <li>如果是邮箱、日历或网盘，把它作为应用连接，之后就不用在浏览器里登录。</li>
                 <li>仍想在那里登录：在登录页选“尝试其他方式”或“其他登录方式”，改用密码加验证码。</li>
               </ul>
             </section>
@@ -129,11 +130,24 @@
               <h3>收不到验证码</h3>
               <p>先看看垃圾邮件文件夹。还没有的话，确认邮箱地址拼写正确，1 分钟后再点“发送验证码”。同一个邮箱 1 小时内最多发 5 次。</p>
               <h3>付了钱，额度没变</h3>
-              <p>回到网页端或应用，点“查看是否已支付”。支付宝通知到账可能要等一会儿；过了 10 分钟还没变，请<a href="/feedback/">反馈</a>，写上付款时间。</p>
+              <p>付款还没开放。用<a href="#support">订单追踪号</a>查询订单状态和用量，结果里没有对话，也没有屏幕。</p>
               <h3>提示“额度已用完”</h3>
               <p>这次对话没有扣额度。购买套餐后，再发一次就好。</p>
               <h3>关掉之后，之前的对话还在吗？</h3>
               <p>在。关掉、重启或意外退出后，再打开灵启途，上次的对话都还在。</p>
+            </section>
+
+            <section id="support" aria-labelledby="support-title">
+              <h2 id="support-title">订单追踪号</h2>
+              <p>查订单和用量只凭订单追踪号。这里没有对话，也没有屏幕。</p>
+              <form class="form" id="support-form" novalidate>
+                <label class="field" for="tracking">
+                  订单追踪号
+                  <input class="input" id="tracking" name="tracking" autocomplete="off" maxlength="80" required />
+                </label>
+                <button class="btn btn-primary" type="submit">查询</button>
+                <p class="status" id="support-status" role="status"></p>
+              </form>
             </section>
           </div>
         </div>
@@ -153,5 +167,36 @@
         </nav>
       </div>
     </footer>
+
+    <script type="module">
+      const local = location.hostname === "localhost" || location.hostname === "127.0.0.1"
+      const payOrigin = local ? "http://127.0.0.1:8787" : ""
+      const form = document.querySelector("#support-form")
+      const status = document.querySelector("#support-status")
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault()
+        const tracking = form.tracking.value.trim()
+        if (!tracking) return
+        status.textContent = "正在查询…"
+        let result = null
+        try {
+          const response = await fetch(payOrigin + "/api/support", {
+            method: "POST",
+            headers: { accept: "application/json", "content-type": "application/json" },
+            body: JSON.stringify({ tracking }),
+          })
+          result = await response.json()
+        } catch {
+          result = null
+        }
+        if (!result || result.ok !== true) {
+          status.textContent = result && typeof result.message === "string" && result.message ? result.message : "没有这张订单"
+          return
+        }
+        const usage = result.usage && Number.isInteger(result.usage.turns) ? `还可使用 ${result.usage.turns} 次。` : "账号已经注销，这里只保留订单状态。"
+        const orderStatus = result.order && result.order.status === "paid" ? "已支付" : "待支付"
+        status.textContent = `订单${orderStatus}。${usage}`
+      })
+    </script>
   </body>
 </html>

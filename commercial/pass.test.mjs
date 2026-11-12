@@ -32,6 +32,7 @@ test("a pass carries its task's kind, and one signed before kinds reads as a tur
   assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "helper" }))?.kind, "helper");
   assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "video" }))?.kind, "video");
   assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "screen" }))?.kind, "screen");
+  assert.equal(readPass(szPublic, signPass(szPrivate, { uid: "u", tid: "t", kind: "delete" }))?.kind, "delete");
   assert.equal(signPass(szPrivate, { uid: "u", tid: "t", kind: "admin" }), "");
   const seal = (body) => {
     const payload = Buffer.from(JSON.stringify(body)).toString("base64url");

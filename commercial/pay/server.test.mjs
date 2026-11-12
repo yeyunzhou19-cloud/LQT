@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { credit, handlePay, loadPayState, payConfigProblems, payMail, savePayState } from "./server.mjs";
-import { newKeyPair, privateKey, publicKey, readPass, signUsage } from "../pass.mjs";
+import { alipayPublicKey, alipaySignContent } from "../alipay.mjs";
+import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
+import { credit, grantPack, handlePay, loadPayState, payConfigProblems, payMail, savePayState } from "./server.mjs";
 
 const TEST_CODES = { testPhoneCodes: true };
 const MAIL = { mail: true };
@@ -446,4 +448,131 @@ test("a video hold past two hours is refunded when the board is read", () => {
   assert.equal(handlePay("GET", "/api/board", {}, authorization, clock).body.turns, 0);
   const later = handlePay("GET", "/api/board", {}, authorization, clock + 2 * 60 * 60 * 1000 + 1);
   assert.equal(later.body.turns, 1);
+});
+
+const { publicKey: alipayPem, privateKey: alipaySecret } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const alipayKey = alipayPublicKey(alipayPem.export({ type: "spki", format: "pem" }));
+
+function signedNotify(params) {
+  const sign = createSign("RSA-SHA256").update(alipaySignContent(params)).sign(alipaySecret).toString("base64");
+  return { ...params, sign_type: "RSA2", sign };
+}
+
+test("a verified one-shot notify grants quota once, and a bad signature, a mismatch, or a recurring notify does not", () => {
+  const created = signUp("alipay@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const placed = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization);
+  const order = placed.body.order;
+  assert.equal(order.status, "pending");
+  assert.equal(order.payUrl, undefined);
+  assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
+  const opts = { alipayPublicKey: alipayKey };
+  const paid = signedNotify({ out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS" });
+  const first = handlePay("POST", "/api/alipay/notify", paid, "", clock, opts);
+  assert.equal(first.body, "success");
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+  const again = handlePay("POST", "/api/alipay/notify", paid, "", clock, opts);
+  assert.equal(again.body, "success");
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+  const forged = handlePay("POST", "/api/alipay/notify", { ...paid, total_amount: "71.00" }, "", clock, opts);
+  assert.equal(forged.body, "failure");
+  const recurring = signedNotify({ out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS", agreement_no: "a-1" });
+  assert.equal(handlePay("POST", "/api/alipay/notify", recurring, "", clock, opts).body, "failure");
+  const other = handlePay("POST", "/api/orders", { packageId: "p99" }, authorization);
+  const mismatch = signedNotify({ out_trade_no: other.body.order.id, total_amount: "1.00", trade_status: "TRADE_SUCCESS" });
+  assert.equal(handlePay("POST", "/api/alipay/notify", mismatch, "", clock, opts).body, "failure");
+  assert.equal(handlePay("GET", `/api/orders/${other.body.order.id}`, {}, authorization).body.order.status, "pending");
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+});
+
+test("awake time is frozen, settled, and refunded, and asleep time does not move the balance", () => {
+  const created = signUp("awake@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const uid = created.body.user.id;
+  credit(uid, 5);
+  const rate = { awakeMsPerUnit: 1000, idleMs: 1000 };
+  const at = clock;
+  const start = handlePay("POST", "/api/cloud/computer/awake", { phase: "start", elapsed: 999999 }, authorization, at, rate);
+  assert.equal(start.body.ok, true);
+  assert.equal(start.body.turns, 4);
+  const again = handlePay("POST", "/api/cloud/computer/awake", { phase: "start" }, authorization, at + 100, rate);
+  assert.equal(again.body.started, false);
+  assert.equal(again.body.turns, 4);
+  const stop = handlePay("POST", "/api/cloud/computer/awake", { phase: "stop" }, authorization, at + 2500, rate);
+  assert.equal(stop.body.asleep, false);
+  assert.equal(stop.body.charged, 3);
+  assert.equal(stop.body.turns, 2);
+  const asleep = handlePay("POST", "/api/cloud/computer/awake", { phase: "stop" }, authorization, at + 9_000, rate);
+  assert.equal(asleep.body.asleep, true);
+  assert.equal(asleep.body.charged, 0);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at + 9_000).body.turns, 2);
+  const quiet = handlePay("POST", "/api/cloud/computer/awake", { phase: "start" }, authorization, at + 9_000, {});
+  assert.equal(quiet.body.turns, 2);
+  const still = handlePay("POST", "/api/cloud/computer/awake", { phase: "stop" }, authorization, at + 99_000, {});
+  assert.equal(still.body.turns, 2);
+});
+
+test("a signed awake note is applied once, and a monthly pack is spent before credit", () => {
+  const created = signUp("packs@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const uid = created.body.user.id;
+  const at = clock;
+  assert.equal(grantPack(uid, { kind: "monthly", amount: 2, expiresAt: at + 1_000 }, at), true);
+  assert.equal(credit(uid, 1, at), true);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at).body.turns, 3);
+  const note = signAwake(privateKey(us.privateKey), { uid, n: 1, phase: "start" });
+  const rate = { awakeMsPerUnit: 1000, idleMs: 1000 };
+  const start = handlePay("POST", "/api/cloud/awake", { report: note }, "", at, rate);
+  assert.equal(start.body.turns, 2);
+  const duplicate = handlePay("POST", "/api/cloud/awake", { report: note }, "", at + 10, rate);
+  assert.equal(duplicate.body.duplicate, true);
+  assert.equal(duplicate.body.turns, 2);
+  const stop = signAwake(privateKey(us.privateKey), { uid, n: 1, phase: "stop" });
+  assert.equal(handlePay("POST", "/api/cloud/awake", { report: stop }, "", at + 100, rate).body.turns, 2);
+  assert.equal(handlePay("POST", "/api/cloud/awake", { report: stop }, "", at + 100, rate).body.duplicate, true);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at + 1_000).body.turns, 1);
+  const opened = handlePay("POST", "/api/cloud/tasks", {}, authorization, at + 1_000);
+  assert.equal(opened.body.turns, 0);
+  handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/settle`, {}, authorization, at + 1_000);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at + 1_000).body.turns, 1);
+});
+
+test("support answers with the order and the balance for a tracking number, and nothing else", () => {
+  const created = signUp("support@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  credit(created.body.user.id, 3);
+  const placed = handlePay("POST", "/api/orders", { packageId: "p140" }, authorization);
+  const tracking = placed.body.order.id;
+  const found = handlePay("POST", "/api/support", { tracking }, "");
+  assert.equal(found.body.ok, true);
+  assert.equal(found.body.order.status, "pending");
+  assert.equal(found.body.usage.turns, 3);
+  const text = JSON.stringify(found.body);
+  assert.equal(text.includes("support@b.c"), false);
+  assert.equal(text.includes("long-enough"), false);
+  assert.equal(text.includes("messages"), false);
+  assert.equal(text.includes("screen"), false);
+  assert.equal(handlePay("POST", "/api/support", { tracking: "missing" }, "").status, 404);
+});
+
+test("deleting the account removes the Shenzhen login and keeps the order lookup", () => {
+  const created = signUp("gone@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const other = handlePay("POST", "/api/auth/login", { email: "gone@b.c", password: "long-enough" }, "");
+  const placed = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization);
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, authorization, clock);
+  assert.equal(handlePay("POST", "/api/account/delete", {}, authorization).status, 400);
+  assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 200);
+  const deleted = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock);
+  assert.equal(deleted.body.ok, true);
+  assert.equal(readPass(passKey, deleted.body.pass, clock)?.kind, "delete");
+  assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 401);
+  assert.equal(handlePay("GET", "/api/auth/me", {}, `Bearer ${other.body.token}`).status, 401);
+  assert.equal(handlePay("GET", "/api/cloud/computer", {}, authorization).status, 401);
+  assert.equal(handlePay("POST", "/api/auth/login", { email: "gone@b.c", password: "long-enough" }, "").body.ok, false);
+  const found = handlePay("POST", "/api/support", { tracking: placed.body.order.id }, "");
+  assert.equal(found.body.order.status, "pending");
+  assert.equal(found.body.usage.turns, null);
+  assert.equal(JSON.stringify(found.body).includes("gone@b.c"), false);
+  assert.equal(JSON.stringify(deleted.body).includes(paired.body.token), false);
 });
