@@ -40,7 +40,7 @@ describe("a turn the trial's Claude credit refused", () => {
     const usedUp = show(stored("used_up"));
     expect(usedUp.html).toContain("Dein Claude-Guthaben der Testphase ist aufgebraucht.");
     expect(usedUp.html).not.toContain("Your trial Claude credit is used up");
-    expect(usedUp.buttons).toEqual(["Eigene KI verbinden"]);
+    expect(usedUp.buttons).toEqual([]);
     expect(show(stored("ended")).html).toContain("Das Claude-Guthaben der Testphase ist in der Cloud nicht mehr verfügbar.");
     expect(show(stored("too_low")).html).toContain("reicht für diesen Chat nicht aus");
     const paused = show(stored("paused"), vi.fn());
@@ -53,7 +53,7 @@ describe("a turn the trial's Claude credit refused", () => {
       const { html, buttons } = show(stored(kind));
       expect(html).toContain(`role="note" data-trial-credit-notice="${kind}"`);
       expect(html).not.toMatch(/danger|lucide-triangle-alert|lucide-alert-triangle/);
-      expect(buttons).toEqual(["Connect your own AI"]);
+      expect(buttons).toEqual([]);
     }
     for (const kind of ["paused", "too_low"] as const) expect(show(stored(kind), vi.fn()).html).toContain("danger");
   });
@@ -61,6 +61,6 @@ describe("a turn the trial's Claude credit refused", () => {
   it("is told apart by its words alone, whichever engine the turn ran on", () => {
     const html = renderToStaticMarkup(createElement(FailedTurnRow, { tool: stored("used_up"), engine: undefined }));
     expect(html).toContain("Your trial Claude credit is used up. Sign in with your own Claude or ChatGPT account, or add an API key, to keep your bots working.");
-    expect(html).toContain("Connect your own AI");
+    expect(html).not.toContain("Connect your own AI");
   });
 });

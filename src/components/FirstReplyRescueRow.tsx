@@ -5,13 +5,11 @@ import { useLiveTurn } from "@/lib/stop-turn";
 import { useStore } from "@/state/store";
 import type { FirstReplyRescue } from "../../shared/first-reply-rescue";
 
-const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] text-ink hover:bg-raised";
-
 /** A first reply that has not come: who is waiting on which AI, and two ways out. A quiet notice, never an error; it
  * goes once the AI starts answering, and keeps no live buttons once its own turn is no longer the one running.
  * `text` is the row's stored sentence, for a bot this client no longer has; `at` is when the row was posted. */
 export function FirstReplyRescueRow({ rescue, text, at }: { rescue: FirstReplyRescue; text: string; at: number }) {
-  const { state, dispatch } = useStore();
+  const { state } = useStore();
   const seen = useLiveTurn(rescue.threadId);
   const bot = state.bots.find((candidate) => candidate.id === rescue.botId);
   const task = bot?.tasks?.find((candidate) => candidate.threadId === rescue.threadId);
@@ -29,14 +27,6 @@ export function FirstReplyRescueRow({ rescue, text, at }: { rescue: FirstReplyRe
         <Info size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
         <span className="min-w-0 break-words">{bot ? t(rescue.over ? "chat.rescue.over" : "chat.rescue.waiting", { bot: bot.name, ai }) : text}</span>
       </span>
-      {live && (
-        <span className="flex flex-wrap items-center gap-2">
-          <button type="button" className={pill} title={t("chat.rescue.connectHint")}
-            onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "engines" })}>
-            {t("chat.rescue.connect")}
-          </button>
-        </span>
-      )}
     </div>
   );
 }

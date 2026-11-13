@@ -1,27 +1,24 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { createPortal } from "react-dom";
 import { BookOpen, Crown, Pencil, Sparkles, Wand2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { emailGateDone } from "@/lib/analytics";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { DEFAULT_BOT_NAME, myDefaultBot, setWelcomingBot, useViewerEmail } from "@/lib/default-bot";
 import { landInSidebar } from "@/lib/lingqitu-landing";
-import { firstReplyPending } from "@/lib/corner-popup";
-import { launchDialogShown, markLaunchDialog } from "@/lib/launch-dialogs";
-import { welcomeDue, welcomeFinishedThisLaunch, type WelcomeViewer } from "@/lib/onboarding";
+import { type WelcomeViewer } from "@/lib/onboarding";
 import { useStore, type Bot } from "@/state/store";
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile";
 import { BotAvatar } from "./Avatar";
 import { useAvatarImage } from "./avatar-editing";
 import { LingqituCustomize } from "./LingqituCustomize";
 import { usePrefersReducedMotion } from "./mascot-clock";
+import { UI_MOTION_EASE, UI_MOTION_MS } from "./mascot-motion";
 
 const LOOK = ["name", "color", "mascotBody", "avatarUrl", "avatarCrop", "avatarZoom", "avatarFocusX", "avatarFocusY"] as const;
 export type WelcomeDraft = Pick<Bot, (typeof LOOK)[number]>;
-const RECEDE_MS = 240;
-const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+const RECEDE_MS = UI_MOTION_MS;
+const EASE = UI_MOTION_EASE;
 
 export const welcomeName = (name: string): string => name.trim().slice(0, BOT_PROFILE_LIMITS.name) || DEFAULT_BOT_NAME;
 
@@ -44,42 +41,16 @@ export function mausBotWelcomeDue(input: { bot: Pick<Bot, "welcomed" | "hidden">
   return Boolean(input.bot && !input.bot.welcomed && !input.bot.hidden && !input.onboardingDue && !input.welcomeOpen && !input.tourOpen);
 }
 
-/** lingqitu's first-launch card is due now (mausBotWelcomeDue), and, like the Cloud Pro popup and the product-updates
- * question, waits for the first reply (unknown until the bots load), for a launch after the one whose welcome finished, and
- * for a launch the notices queue has not already used. The notices queue asks this too, so the card goes first. */
+/** The first-launch card stays off. Notices must not wait for a card that never opens. */
 export function useLingqituWelcomeDue(viewer: WelcomeViewer | null): { bot: Bot | undefined; due: boolean } {
   const { state } = useStore();
-  const bot = myDefaultBot(state.bots, useViewerEmail());
-  // The app tour runs only when Settings starts it; one never taken does not hold this back.
-  const touring = state.tourOpen;
-  const onboardingDue = !viewer || welcomeDue(state.config, {
-    remoteClient: window.ogb?.remoteClient?.active === true, legacyDone: emailGateDone(),
-    hosted: viewer.hosted, canSave: viewer.canSave, cloudHome: viewer.cloudHome,
-  });
-  const due = Boolean(state.config) && mausBotWelcomeDue({ bot, onboardingDue, welcomeOpen: state.welcomeOpen, tourOpen: touring })
-    && firstReplyPending(state) === false && !welcomeFinishedThisLaunch() && launchDialogShown() !== "notices";
-  return { bot, due };
+  void viewer;
+  return { bot: myDefaultBot(state.bots, useViewerEmail()), due: false };
 }
 
 export function LingqituWelcome({ viewer }: { viewer: WelcomeViewer | null }) {
-  const { state } = useStore();
-  const { bot, due: ready } = useLingqituWelcomeDue(viewer);
-  const [shownFor, setShownFor] = useState<string | null>(null);
-  const [closed, setClosed] = useState(false);
-  const due = !closed && ready;
-  useEffect(() => {
-    if (!due || !bot) return;
-    markLaunchDialog("lingqitu");
-    setShownFor(bot.id);
-  }, [due, bot]);
-  useEffect(() => {
-    if (!shownFor || closed) return;
-    setWelcomingBot(shownFor);
-    return () => setWelcomingBot(null);
-  }, [shownFor, closed]);
-  const shown = shownFor && !closed ? state.bots.find((candidate) => candidate.id === shownFor) : undefined;
-  if (!shown) return null;
-  return createPortal(<LingqituWelcomeCard bot={shown} onClose={() => setClosed(true)} />, document.body);
+  void viewer;
+  return null;
 }
 
 export function LingqituWelcomeCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {

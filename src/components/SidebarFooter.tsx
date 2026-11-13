@@ -8,10 +8,9 @@ import { AccountMoveStatus, useAccountMoveLine } from "./AccountMove";
 import { CloudRoomCard } from "./CloudRoomCard";
 import { CloudUsageCard } from "./CloudUsageMeter";
 import { endCloudHowTo, useWorkspacePlace, type WorkspacePlace } from "./DesktopWorkspaceSwitcher";
-import { LingqituQuotaCard } from "./LingqituQuotaNotice";
+import { LingqituPaidNote, LingqituQuotaCard } from "./LingqituQuotaNotice";
 import { SidebarConnectApps } from "./SidebarConnectApps";
 import { SidebarBottomButtons, SidebarFooterNav } from "./SidebarFooterNav";
-import { phoneSettingsAction, SidebarPhoneButton } from "./SidebarPhoneButton";
 import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
 import { UpdateIndicator } from "./UpdateIndicator";
 
@@ -38,6 +37,7 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
     <div ref={footer} data-sidebar-footer="simple" className="px-4 pb-4 pt-2">
       <CloudRoomCard />
       <CloudUsageCard />
+      <LingqituPaidNote />
       <LingqituQuotaCard />
       <SidebarPlaceStatus place={place} className="mb-2 px-1" />
       <AccountMoveStatus kind={move.kind} place={move.place} retry={move.retry} onOpen={openAccount} className="ps-1" />
@@ -58,14 +58,12 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
   toolsCollapsed: boolean;
   onToggleTools?: () => void;
 }) {
-  const { dispatch } = useStore();
   if (simple) return <SimpleSidebarFooter owner={owner} archived={archived} />;
   return (
     <div className={cn("pb-3 pt-2", density === "icons" ? "flex flex-col items-center gap-1 px-2" : "px-3")}>
       <SidebarFooterNav density={density} collapsed={toolsCollapsed} onToggleCollapsed={onToggleTools} />
       {density === "icons" ? (
         <>
-          <SidebarPhoneButton density={density} onOpen={() => dispatch(phoneSettingsAction())} />
           <div className="flex flex-col items-center justify-center gap-1">
             <UpdateIndicator />
             <SidebarProfileMenu iconOnly />
@@ -75,6 +73,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
         <>
           <CloudRoomCard />
           <CloudUsageCard />
+          <LingqituPaidNote />
           <LingqituQuotaCard />
           <div className="flex items-center gap-1 not-first:mt-3">
             <div className="min-w-0 flex-1">

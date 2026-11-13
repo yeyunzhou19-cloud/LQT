@@ -18,7 +18,7 @@ export function CloudScreenPreview({ src, name, error, starting, opening, disabl
   const [loaded, setLoaded] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => { setFailed(null); }, [retry]);
-  const visible = Boolean(src && loaded === src && failed !== src);
+  const visible = Boolean(src && loaded === src && failed !== src && !starting && !opening);
   const problem = error ?? (src && failed === src ? t("computer.preview.imageFailed") : null);
 
   return (
@@ -49,8 +49,8 @@ export function CloudScreenPreview({ src, name, error, starting, opening, disabl
         </button>
       )}
       {!visible && !problem && (
-        <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-[12px] text-ink-secondary">
-          <Loader2 size={18} className="animate-spin" />
+        <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card px-6 text-center text-[12px] text-ink-secondary">
+          <Loader2 size={18} className="animate-spin motion-reduce:animate-none" />
           {starting ? t("computer.phase.starting") : t("computer.preview.connectingScreen")}
         </div>
       )}

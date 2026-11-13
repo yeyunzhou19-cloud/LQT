@@ -34,13 +34,13 @@ beforeEach(() => setLocale("en"));
 afterEach(() => setLocale("en"));
 
 describe("a turn Shenzhen refused for an empty balance", () => {
-  it("is a quiet note that says nothing was charged, with buying a package as the one way on", () => {
-    setLocale("zh");
+  it("is a quiet note that says nothing was charged, and does not offer checkout while purchases are closed", () => {
     const { html, buttons } = show(failedTurnTool(LINGQITU_QUOTA_SPENT, { terminal: true }), vi.fn());
     expect(html).toContain('role="note" data-lingqitu-quota-notice');
-    expect(html).toContain("这次没有扣额度");
+    expect(html).toContain("this turn was not charged");
+    expect(html).toContain("Purchases are not open yet.");
     expect(html).not.toMatch(/danger|lucide-triangle-alert|lucide-alert-triangle/);
-    expect(buttons).toEqual(["购买套餐"]);
+    expect(buttons).toEqual(["Purchases are not open yet."]);
   });
 
   it("opens the account page's packages when Buy is pressed", async () => {
@@ -55,7 +55,8 @@ describe("a turn Shenzhen refused for an empty balance", () => {
     try {
       await act(async () => root.render(createElement(FailedTurnRow, { tool: failedTurnTool(LINGQITU_QUOTA_SPENT), engine })));
       (host.querySelector("button") as unknown as HTMLButtonElement).click();
-      expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "usage" });
+      expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "general" });
+      expect(fixture.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ section: "engines" }));
     } finally {
       await act(async () => root.unmount());
       await window.happyDOM.close();

@@ -109,21 +109,21 @@ describe("Settings rail groups", () => {
   it("shows every desktop page under its labelled group", () => {
     vi.stubGlobal("window", { ogb: { environments: {}, organization: {}, cloudAccount: {} } });
     const html = render();
-    for (const label of ["You", "AI", "Devices", "Account"]) expect(html).toContain(`>${label}</div>`);
+    for (const label of ["You", "Devices", "Account"]) expect(html).toContain(`>${label}</div>`);
+    expect(html).not.toContain(">AI</div>");
     expect(html).toContain("glass-surface");
     expect(rail(html)).toEqual({
-      you: ["general", "appearance", "companion"],
-      ai: ["decisionModel", "imageGeneration"],
-      computers: ["desktopWorkspaces", "computer", "logins"],
-      account: ["cloudAccount", "organization", "usage", "backups", "import", "experimental"],
+      you: ["general", "appearance"],
+      computers: ["computer", "logins"],
+      account: ["usage", "experimental"],
     });
-    expect(html).toContain('<optgroup label="AI">');
+    expect(html).not.toContain('<optgroup label="AI">');
   });
 
   it("keeps the browser-only pages for a hosted workspace's admins", () => {
     fixture.ownerOrAdmin = true;
     const groups = rail(render());
-    expect(groups.account).toEqual(["usage", "backups", "import", "people", "activity", "experimental"]);
+    expect(groups.account).toEqual(["usage", "activity", "experimental"]);
     expect(Object.values(groups).flat()).not.toContain("desktopWorkspaces");
     expect(Object.values(groups).flat()).not.toContain("cloudAccount");
   });
@@ -131,7 +131,7 @@ describe("Settings rail groups", () => {
   it("gives a team's admins its Bot access page, and nobody else", () => {
     fixture.config = { team: { id: "team-acme", name: "Acme" }, cloudHome: true };
     fixture.ownerOrAdmin = true;
-    expect(rail(render()).account).toContain("botAccess");
+    expect(Object.values(rail(render())).flat()).not.toContain("botAccess");
     fixture.ownerOrAdmin = false;
     expect(Object.values(rail(render())).flat()).not.toContain("botAccess");
     fixture.config = {};
@@ -141,16 +141,20 @@ describe("Settings rail groups", () => {
 
   it("shows a paired remote client only Appearance, Remote access and Servers", () => {
     vi.stubGlobal("window", { ogb: { remoteClient: { active: true }, environments: {}, organization: {}, cloudAccount: {} } });
-    expect(rail(render())).toEqual({ you: ["appearance", "companion"], computers: ["desktopWorkspaces"] });
+    expect(rail(render())).toEqual({ you: ["appearance"] });
   });
 
   it("lands the old deep links where their cards now live", () => {
+    fixture.config = { rooms: { turnTimeoutMinutes: 5 } };
     vi.stubGlobal("window", { ogb: { environments: {} } });
     fixture.section = "remote" as AppSettingsSection;
-    expect(render()).toContain('data-settings-section="desktopWorkspaces" aria-current="page"');
+    expect(render()).toContain('data-settings-section="general" aria-current="page"');
+    expect(render()).not.toContain('data-settings-section="desktopWorkspaces"');
     vi.stubGlobal("window", { ogb: {} });
-    expect(render()).toContain('data-settings-section="companion" aria-current="page"');
+    expect(render()).toContain('data-settings-section="general" aria-current="page"');
+    expect(render()).not.toContain('data-settings-section="companion"');
     fixture.section = "connections";
+    fixture.config = { rooms: { turnTimeoutMinutes: 5 } };
     const connections = render();
     expect(connections).not.toContain('data-settings-section="connections"');
     expect(connections).toContain("灵启途 account");

@@ -1,8 +1,5 @@
 import { useEffect, useState } from "react";
 import { Cloud, Laptop, Users, X } from "lucide-react";
-import { freeFallback } from "../../shared/ai-ranking";
-import { engineReady } from "@/components/EngineLibrary";
-import { ConnectAiDialog } from "@/components/onboarding/ConnectAi";
 import { t } from "@/lib/i18n";
 import { HOME_LINE_NOTICE, homeLineShown, homeLineStage } from "@/lib/notices";
 import { hintSeenPatch } from "@/lib/onboarding";
@@ -17,16 +14,6 @@ export function homeLineText(line: Line, platform?: string): string {
   if (line.kind === "profile") return line.name ? t("homeLine.local", { name: line.name }) : t("homeLine.profile", { name: computerName({ profile: "default" }, platform) });
   if (line.kind === "clean") return t(line.saved ? "homeLine.cleanSaved" : "homeLine.clean");
   return t("homeLine.left", { name: line.name });
-}
-
-/** The clean workspace and a profile skip the new-user setup, so connecting an AI is offered here while none is ready. Nothing
- * is sent to test one: nothing starts by itself in this workspace. */
-function ConnectAiLink() {
-  const [open, setOpen] = useState(false);
-  return <>
-    <button type="button" data-home-line-ai className="underline underline-offset-2 hover:text-ink" onClick={() => setOpen(true)}>{t("onboarding.meet.connectAi")}</button>
-    {open && <ConnectAiDialog tested={null} onClose={() => setOpen(false)} />}
-  </>;
 }
 
 /** In the desktop app, never in a browser: one plain line main has for the next page, served once (home-places.mjs):
@@ -58,12 +45,10 @@ export function HomeLine() {
   if (!line) return null;
   // Until this workspace's config says how often the words were shown, they wait, so a line already closed never flashes.
   const words = !informational || (stage === "due" && !closed);
-  const aiMissing = line.kind !== "left" && !state.instances.some((instance) => engineReady(instance) && !freeFallback(instance));
-  if (!words && !aiMissing) return null;
+  if (!words) return null;
   return <div role="status" data-home-line={line.kind} className={`relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel ${informational ? "px-8" : "px-3"} py-1.5 text-[13px] text-ink-secondary`}>
     {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}
     {words && <span dir="auto">{homeLineText(line, window.ogb?.platform)}</span>}
-    {aiMissing && <ConnectAiLink />}
     {informational && words && <button type="button" data-home-line-close aria-label={t("common.close")} title={t("common.close")}
       className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 hover:bg-hairline/40 hover:text-ink" onClick={() => { setClosed(true); save(hintSeenPatch(record, HOME_LINE_NOTICE)); }}>
       <X size={14} aria-hidden="true" />

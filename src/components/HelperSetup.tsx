@@ -7,9 +7,6 @@ import { t } from "@/lib/i18n";
 import { phonePairingSettingsAction } from "@/lib/phone-pairing";
 import type { LocaleKey } from "@/locales";
 import { useStore, type Action } from "@/state/store";
-import { engineReady } from "./EngineLibrary";
-import { ConnectAiDialog } from "./onboarding/ConnectAi";
-import { useWelcomeAi } from "./onboarding/welcome-ai";
 
 const STEPS: Record<SetupStep, { label: LocaleKey; icon: LucideIcon }> = {
   ai: { label: "helperIntro.step.ai", icon: Sparkles },
@@ -34,12 +31,12 @@ export function setupAction(step: SetupStep): Action {
 export function HelperSetup() {
   const { state, dispatch } = useStore();
   const steps = setupSteps({
-    aiReady: state.instances.some(engineReady),
+    aiReady: true,
     ownBots: state.bots.filter((bot) => !bot.hidden && !bot.defaultBot).length,
     onCloud: state.config?.cloudHome === true,
     team: Boolean(state.config?.team),
     remote: typeof window !== "undefined" && window.ogb?.remoteClient?.active === true,
-  });
+  }).filter((step) => step !== "ai" && step !== "phone" && step !== "cloud");
   if (!steps.length) return null;
   return (
     <div role="group" aria-label={t("helperIntro.setup")} data-helper-setup="" className="flex max-w-full flex-col items-start gap-1.5">
@@ -80,22 +77,15 @@ export function chipAction(chip: Exclude<IntroChip, "ai">): Action {
   }
 }
 
-function IntroConnectAi({ onClose }: { onClose: () => void }) {
-  const { state } = useStore();
-  return <ConnectAiDialog tested={useWelcomeAi(state.instances, true)} onClose={onClose} />;
-}
-
 /** What is still missing, as chips under lingqitu's follow-up (Simple mode): at most INTRO_CHIPS, and one that was tapped
- * leaves for the next. */
+ * leaves for the next. Connect an AI, phone pairing, and a cloud trial are not offered. */
 export function IntroChips({ chips }: { chips: readonly IntroChip[] }) {
   const { dispatch } = useStore();
   const [tapped, setTapped] = useState<ReadonlySet<IntroChip>>(new Set());
-  const [connecting, setConnecting] = useState(false);
-  const shown = chips.filter((chip) => !tapped.has(chip)).slice(0, INTRO_CHIPS);
+  const shown = chips.filter((chip) => chip !== "ai" && chip !== "phone" && chip !== "cloud" && !tapped.has(chip)).slice(0, INTRO_CHIPS);
   const tap = (chip: IntroChip) => {
     setTapped((now) => new Set([...now, chip]));
-    if (chip === "ai") return setConnecting(true);
-    if (chip === "cloud") track("onboarding_cloud", { action: "start_trial" });
+    if (chip === "ai" || chip === "phone" || chip === "cloud") return;
     dispatch(chipAction(chip));
   };
   return (
@@ -113,7 +103,6 @@ export function IntroChips({ chips }: { chips: readonly IntroChip[] }) {
           })}
         </div>
       )}
-      {connecting && <IntroConnectAi onClose={() => setConnecting(false)} />}
     </>
   );
 }

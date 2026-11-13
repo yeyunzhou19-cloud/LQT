@@ -36,6 +36,12 @@ describe("stateForBot", () => {
     })).toBe("alerting");
   });
 
+  it("thinks while busy with no tool in progress, and works once a tool is running", () => {
+    expect(stateForBot({ name: "Atlas", busy: true, messages: [] })).toBe("thinking");
+    expect(stateForBot({ name: "Atlas", busy: true, messages: [{ kind: "activity", tool: { ok: true } }] })).toBe("thinking");
+    expect(stateForBot({ name: "Atlas", busy: true, messages: [{ kind: "activity", tool: {} }] })).toBe("working");
+  });
+
   it("keeps reading a pending card as curious behind a live call's record", () => {
     expect(stateForBot({ name: "Atlas", messages: [{ kind: "options" }, { kind: "call" }] })).toBe("curious");
   });

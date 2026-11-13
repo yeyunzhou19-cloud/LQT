@@ -102,6 +102,11 @@ export function readLingqituQuota(body: unknown): LingqituQuota {
   return { ...(turns === undefined ? {} : { turns }), ...(total === undefined ? {} : { total }) };
 }
 
+/** Checkout is open only when the package catalog says so. A missing flag stays closed. */
+export function paymentsOpenFrom(body: unknown): boolean {
+  return Boolean(body && typeof body === "object" && (body as { payments?: unknown }).payments === true);
+}
+
 /** Catalog amounts are yuan with two decimals. Purchased turns equal that yuan amount. */
 export function packageTurns(amount: string): number | null {
   if (!/^\d+\.\d{2}$/.test(amount)) return null;

@@ -146,11 +146,9 @@ describe("Settings in Simple mode", () => {
   it("gives a team's admins Bot access as its own page, found by its search words, and nobody else", () => {
     fixture.config = { ...fixture.config, team: { id: "team-acme", name: "Acme" }, cloudHome: true };
     fixture.ownerOrAdmin = true;
-    expect(pages(render())).toContain("botAccess");
-    expect(pages(render())[1]).toBe("botAccess");
-    expect(blocks(render())).not.toContain("botAccess");
+    expect(pages(render())).not.toContain("botAccess");
     fixture.section = "botAccess";
-    expect(currentPage(render())).toBe("botAccess");
+    expect(currentPage(render())).not.toBe("botAccess");
     fixture.section = "general";
     fixture.ownerOrAdmin = false;
     expect(pages(render())).not.toContain("botAccess");
@@ -167,7 +165,7 @@ describe("Settings in Simple mode", () => {
   it("opens General on Account, then Appearance, Language and typing, Notifications, System and Import, with More settings last as a plain row and no Advanced mode", () => {
     const html = render();
     expect(currentPage(html)).toBe("general");
-    expect(groupLabels(html)).toEqual(["Account", "Appearance", "Language and typing", "Notifications", "System", "Import", "Organization"]);
+    expect(groupLabels(html)).toEqual(["Account", "Appearance", "Language and typing", "Notifications", "System"]);
     expect(blocks(html).at(-1)).toBe("more");
     expect(blocks(html)).not.toContain("advanced-mode");
     expect(html).toContain(">More settings<");
@@ -252,12 +250,11 @@ describe("Settings in Simple mode", () => {
     expect(placement(html, "Check for updates")).toBe("shown");
   });
 
-  it("opens the fold that holds a linked setting: API keys, Servers or this app as a client", () => {
+  it("keeps API keys, servers, and phone pairing off the open page", () => {
     expect(open("connections")).toContain("灵启途 account");
     expect(open("engines")).not.toContain("MARKER:apiKey;");
-    expect(placement(open("desktopWorkspaces"), "MARKER:desktopWorkspaces;")).toBe("shown");
-    expect(placement(open("remote"), "MARKER:companion;")).toBe("shown");
-    expect(placement(open("companion"), "MARKER:companion;")).toBe("folded");
+    expect(open("desktopWorkspaces")).not.toContain("MARKER:desktopWorkspaces;");
+    expect(open("companion")).not.toContain("MARKER:companion;");
     expect(SIMPLE_FOLDED).toEqual({ connections: "ai-keys", remote: "computer-elsewhere", desktopWorkspaces: "computer-elsewhere" });
   });
 
@@ -270,23 +267,23 @@ describe("Settings in Simple mode", () => {
     expect(html).not.toContain("API keys and connections");
   });
 
-  it("orders Computer as your bots' computers, Phone & devices, the browser, logins, then Connect from elsewhere", () => {
-    fixture.section = "companion";
+  it("orders Computer as this computer, the browser, and saved logins", () => {
+    fixture.section = "computer";
     const html = render();
     expect(currentPage(html)).toBe("computer");
-    expect(blocks(html)).toEqual(["computer", "companion", "browser", "logins", "elsewhere", "desktopWorkspaces", "remote"]);
-    expect(groupLabels(html)).toEqual(["Your bots’ computers", "Phone &amp; devices", "Built-in browser"].map((label) => label.replace("’", "&#x27;")));
+    expect(blocks(html)).toEqual(["computer", "browser", "logins"]);
+    expect(html).toContain("This computer");
+    expect(html).toContain("My cloud computers");
+    expect(html).not.toContain("Phone &amp; devices");
     expect(html).toContain('aria-label="Enable the built-in browser"');
   });
 
-  it("leads Usage & billing with one usage block, folds the limits, then shows the plan", () => {
-    fixture.section = "cloudAccount";
+  it("keeps the upstream cloud account off Usage", () => {
+    fixture.section = "usage";
     const html = render();
     expect(currentPage(html)).toBe("billing");
-    expect(blocks(html)).toEqual(["usage", "cloudAccount"]);
-    expect(html.indexOf("See all limits")).toBeLessThan(html.indexOf("MARKER:cloudAccount;"));
-    expect(placement(html, "MARKER:usage;")).toBe("folded");
-    expect(groupLabels(html)).toContain("Plan");
+    expect(blocks(html)).toEqual(["usage"]);
+    expect(html).not.toContain("MARKER:cloudAccount;");
   });
 
   it("shows a hosted workspace's admins People in Account and Activity as its own group", () => {
@@ -296,7 +293,7 @@ describe("Settings in Simple mode", () => {
     const html = render();
     expect(pages(html)).toEqual(["general", "computer", "billing", "updates"]);
     expect(currentPage(html)).toBe("general");
-    expect(placement(html, "MARKER:people;")).toBe("shown");
+    expect(html).not.toContain("MARKER:people;");
     expect(placement(html, "MARKER:activity;")).toBe("shown");
     expect(groupLabels(html)).toContain("Activity");
   });
@@ -305,9 +302,10 @@ describe("Settings in Simple mode", () => {
     vi.stubGlobal("window", { ogb: { ...desktop.ogb, remoteClient: { active: true } } });
     fixture.section = "desktopWorkspaces";
     const html = render();
-    expect(pages(html)).toEqual(["general", "computer"]);
-    expect(currentPage(html)).toBe("computer");
-    expect(blocks(html)).toEqual(["companion", "elsewhere", "desktopWorkspaces", "remote"]);
+    expect(pages(html)).toEqual(["general"]);
+    expect(currentPage(html)).toBe("general");
+    expect(blocks(html)).not.toContain("companion");
+    expect(blocks(html)).not.toContain("desktopWorkspaces");
     expect(html).not.toContain('aria-label="Enable the built-in browser"');
     fixture.section = "appearance";
     const general = render();
@@ -322,35 +320,35 @@ describe("Settings in Simple mode", () => {
     ["appearance", "general"],
     ["import", "general"],
     ["organization", "general"],
-    ["engines", ""],
-    ["connections", ""],
-    ["companion", "computer"],
-    ["remote", "computer"],
-    ["desktopWorkspaces", "computer"],
+    ["engines", "general"],
+    ["connections", "general"],
+    ["companion", "general"],
+    ["remote", "general"],
+    ["desktopWorkspaces", "general"],
     ["computer", "computer"],
     ["logins", "computer"],
     ["usage", "billing"],
-    ["cloudAccount", "billing"],
+    ["cloudAccount", "general"],
     ["updates", "updates"],
   ])("lands a deep link to %s on %s", (section, page) => {
     fixture.section = section;
     const html = render();
     expect(currentPage(html) ?? "").toBe(page);
-    expect(blocks(html)).toContain(section === "remote" ? "remote" : section);
+    const hidden = ["import", "organization", "engines", "connections", "companion", "remote", "desktopWorkspaces", "cloudAccount"];
+    if (hidden.includes(section)) expect(blocks(html)).not.toContain(section === "remote" ? "remote" : section);
+    else expect(blocks(html)).toContain(section);
   });
 
-  it.each<[AppSettingsSection, string]>([
-    ["backups", "backups"],
-    ["experimental", "skillAuthoring"],
-    // The add-a-key suggestion's Add key opens it straight away.
-    ["decisionModel", "decisionModel"],
-  ])("opens a hidden page (%s) for as long as it is the open one", (section, content) => {
-    fixture.section = section;
+  it("opens experimental while it is the open page, and keeps backups and the decision model off the list", () => {
+    fixture.section = "experimental";
     const html = render();
-    expect(pages(html)).toEqual(["general", "computer", "billing", "updates", section]);
-    expect(currentPage(html)).toBe(section);
-    if (content === "skillAuthoring") expect(html).toContain("Bots may write their own skills");
-    else expect(markers(html)).toContain(content);
+    expect(pages(html)).toEqual(["general", "computer", "billing", "updates", "experimental"]);
+    expect(currentPage(html)).toBe("experimental");
+    expect(html).toContain("Bots may write their own skills");
+    fixture.section = "backups";
+    expect(pages(render())).not.toContain("backups");
+    fixture.section = "decisionModel";
+    expect(pages(render())).not.toContain("decisionModel");
   });
 
   it("scrolls a later section of a stacked page to the top of the scroller alone, and starts a page at its top", () => {
@@ -374,7 +372,7 @@ describe("Settings in Advanced mode", () => {
     expect(html).toContain("glass-surface");
     expect(html).toContain('data-settings-look="advanced"');
     expect(html).not.toContain("data-settings-page=");
-    expect([...html.matchAll(/data-settings-group="([^"]+)"/g)].map((match) => match[1])).toEqual(["you", "ai", "computers", "account"]);
+    expect([...html.matchAll(/data-settings-group="([^"]+)"/g)].map((match) => match[1])).toEqual(["you", "computers", "account"]);
     expect(html).not.toContain('aria-label="Advanced mode"');
     expect(html).not.toContain("Show every technical control on this device");
     expect(html).not.toContain("More settings");

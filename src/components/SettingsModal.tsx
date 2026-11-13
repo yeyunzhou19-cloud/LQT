@@ -5,7 +5,7 @@ import { skillsLibraryEnabled } from "@/lib/feature-flags";
 import { type LocaleKey } from "@/locales";
 import { t } from "@/lib/i18n";
 import { AdminOnly } from "./AdminOnly";
-import { LingqituAccountPanel } from "./LingqituAccount";
+import { LingqituAccountPanel, LingqituDesktops } from "./LingqituAccount";
 import { KEY_CATALOG, keyMatches, keySection, type KeyEntry } from "./keys/key-catalog";
 import { openKeySettings, useKeyFocus } from "./keys/key-focus";
 import { AnalyticsRow } from "./AnalyticsRow";
@@ -130,6 +130,13 @@ export const SIMPLE_PAGES: SimpleSettingsPage[] = [
     keywords: ["update", "version", "release", "product updates", "newsletter", "email updates", "welcome", "tour", "diagnostics", "logs", "support"] },
 ];
 
+/** Kept off the settings rail: own-engine setup, phone/VPS/domain, and the upstream account pages. */
+export const USER_HIDDEN_SETTINGS: ReadonlySet<AppSettingsSection> = new Set([
+  "engines", "connections", "decisionModel", "imageGeneration", "skills",
+  "companion", "desktopWorkspaces",
+  "cloudAccount", "organization", "people", "workspaces", "import", "backups", "botAccess",
+]);
+
 export const SIMPLE_HIDDEN_SECTIONS: readonly AppSettingsSection[] = ["backups", "experimental", "workspaces", "skills", "decisionModel", "imageGeneration"];
 
 
@@ -213,20 +220,23 @@ export function SettingsModal() {
     .filter((entry) => entry.id !== "activity" || (!window.ogb && ownerOrAdmin === true))
     .filter((entry) => entry.id !== "botAccess" || (Boolean(state.config?.team) && ownerOrAdmin === true));
   const availableSections = baseSections
-    .filter((entry) => entry.id !== "engines" && entry.id !== "connections")
+    .filter((entry) => !USER_HIDDEN_SETTINGS.has(entry.id))
     .filter((entry) => entry.id !== "skills" || skillsLibraryEnabled(state.config));
+  const visibleSection: AppSettingsSection = availableSections.some((entry) => entry.id === section) || (!advanced && section === "updates")
+    ? section
+    : (availableSections[0]?.id ?? "general");
   const visibleSections = availableSections.filter((entry) => sectionMatches(entry, q));
 
   const simpleAvailable = new Set<AppSettingsSection>([...availableSections.map((entry) => entry.id), ...(remoteActive ? [] : ["updates" as const])]);
-  const simplePages = advanced ? [] : simpleSettingsPages(simpleAvailable, section);
+  const simplePages = advanced ? [] : simpleSettingsPages(simpleAvailable, visibleSection);
   const visiblePages = simplePages.filter((page) => simplePageMatches(page, q));
-  const currentPage = simplePages.find((page) => page.sections.includes(section));
+  const currentPage = simplePages.find((page) => page.sections.includes(visibleSection));
 
   const sectionLabelKey = advanced
-    ? sectionsHere.find((entry) => entry.id === section)?.labelKey
+    ? sectionsHere.find((entry) => entry.id === visibleSection)?.labelKey
     : currentPage?.labelKey;
   const nextVisibleSection = advanced
-    ? visibleSections.some((entry) => entry.id === section) ? undefined : visibleSections[0]?.id
+    ? visibleSections.some((entry) => entry.id === visibleSection) ? undefined : visibleSections[0]?.id
     : currentPage && visiblePages.includes(currentPage)
       ? undefined
       : visiblePages[0] && (visiblePages[0].sections.find((id) => visibleSections.some((entry) => entry.id === id)) ?? visiblePages[0].sections[0]);
@@ -257,7 +267,7 @@ export function SettingsModal() {
     </button>
   ));
 
-  const sectionIndex = currentPage?.sections.indexOf(section) ?? 0;
+  const sectionIndex = currentPage?.sections.indexOf(visibleSection) ?? 0;
   const revealBlock = !advanced && requested === "remote" ? "remote" : section;
   useEffect(() => {
     if (scrollRef.current) revealSettingsBlock(scrollRef.current, revealBlock as AppSettingsSection, advanced ? 0 : revealBlock === section ? sectionIndex : 1);
@@ -427,7 +437,7 @@ export function SettingsModal() {
       case "companion":
         return <>{remoteAccess.companion}{remoteAccess.pairing}{remoteAccess.domain}{window.ogb?.environments ? null : remoteAccess.client}</>;
       case "computer":
-        return <><BuiltInBrowserRow /><ServerSitesRow /><BrowserProfilesRow /><AdminOnly><LocalComputerSection /></AdminOnly></>;
+        return <><LingqituDesktops /><BuiltInBrowserRow /><ServerSitesRow /><BrowserProfilesRow /><AdminOnly><LocalComputerSection /></AdminOnly></>;
       case "logins":
         return <VaultSettings />;
       case "usage":
@@ -664,10 +674,10 @@ export function SettingsModal() {
                     key={id}
                     data-settings-section={id}
                     onClick={() => openSection(id)}
-                    aria-current={section === id ? "page" : undefined}
+                    aria-current={visibleSection === id ? "page" : undefined}
                     className={cn(
                       "flex h-8 shrink-0 cursor-pointer items-center gap-[9px] rounded-lg px-[9px] text-left text-[13px] text-ink transition-colors motion-reduce:transition-none",
-                      section === id ? "bg-ink/[0.08]" : "hover:bg-ink/[0.06]",
+                      visibleSection === id ? "bg-ink/[0.08]" : "hover:bg-ink/[0.06]",
                     )}
                   >
                     <Icon size={15} className="shrink-0" />
@@ -684,7 +694,7 @@ export function SettingsModal() {
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-hairline/30 px-3 py-3 sm:pl-9">
             <Select className="min-w-0 sm:hidden"
               aria-label={t("settings.title")}
-              value={section}
+              value={visibleSection}
               onChange={(event) => {
                 setQuery("");
                 openSection(event.target.value as AppSettingsSection);
@@ -716,7 +726,7 @@ export function SettingsModal() {
 
           <div ref={scrollRef} className="flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-4 sm:px-5 sm:pb-5">
             <LicenseExpiryBanner config={state.config} />
-            {renderSection(section)}
+            {renderSection(visibleSection)}
           </div>
         </div>
       </div>

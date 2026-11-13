@@ -52,7 +52,9 @@ export function localeTag(language: string, system: string | undefined = globalT
 }
 
 export function startupLocaleTag(system: string | undefined = globalThis.navigator?.language): string | undefined {
-  return localeTag(effectiveLanguage(languageChoice(), undefined), system);
+  const choice = languageChoice();
+  if (choice === null) return "zh";
+  return localeTag(choice, system);
 }
 
 function notify() {
@@ -111,7 +113,9 @@ export function useLanguageChoice(): string | null {
 
 /** The person's own language, loaded before a page first draws, so they never see another one first. */
 export function loadPageLanguage(): Promise<string> {
-  return loadLocale(effectiveLanguage(languageChoice(), undefined) || globalThis.navigator?.language);
+  const choice = languageChoice();
+  if (choice === null) return loadLocale("zh");
+  return loadLocale(choice || globalThis.navigator?.language);
 }
 
 /** Shows `language` (the system's when empty) once its pack has loaded, and draws the caller again then. `windowPage`:

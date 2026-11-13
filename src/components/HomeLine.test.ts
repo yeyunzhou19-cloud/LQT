@@ -73,13 +73,12 @@ it("the clean workspace's line says the bots are safe in their Cloud, on every l
   expect(homeLineText({ kind: "clean", saved: true })).toBe("Your bots are in your other account's Cloud. Click its icon on the left of the app to get them.");
 });
 
-it("with the new-user setup skipped, the clean workspace still offers connecting an AI while none is ready", async () => {
+it("with the new-user setup skipped, the clean workspace does not offer connecting an AI", async () => {
   ais.instances = [{ ready: false, instanceId: "claude", driver: "claudeCode" }];
   await mount(vi.fn().mockResolvedValue({ kind: "clean" }));
-  await vi.waitFor(() => expect(host.querySelector("[data-home-line-ai]")?.textContent).toBe("Connect an AI"));
+  await vi.waitFor(() => expect(host.querySelector("[data-home-line='clean']")).not.toBeNull());
+  expect(host.querySelector("[data-home-line-ai]")).toBeNull();
   expect(host.querySelector("[data-connect-ai]")).toBeNull();
-  flushSync(() => (host.querySelector("[data-home-line-ai]") as HTMLButtonElement).click());
-  expect(host.querySelector("[data-connect-ai]")).not.toBeNull();
 });
 
 it("a team's line never offers it", async () => {
@@ -96,7 +95,7 @@ it("in This Mac's own place, the line says it is separate from My Cloud, where t
   await vi.waitFor(() => expect(host.querySelector("[data-home-line='profile']")).not.toBeNull());
   expect(homeLineText({ kind: "profile" }, "darwin")).toBe("This Mac starts fresh, separate from My Cloud. The bots you had here are on My Cloud; to bring in an older copy, import its backup in Settings → Backups.");
   expect(homeLineText({ kind: "profile" }, "win32")).toMatch(/^This PC starts fresh/);
-  expect(host.querySelector("[data-home-line-ai]")?.textContent, "a fresh place offers connecting an AI while none is ready").toBe("Connect an AI");
+  expect(host.querySelector("[data-home-line-ai]")).toBeNull();
   setLocale("pt-br");
   expect(homeLineText({ kind: "profile" }, "darwin")).toMatch(/^Este Mac começa do zero/);
 });
@@ -119,9 +118,8 @@ it("a workspace's line closes for good with its ✕, saved in that workspace's o
   ais.config = { onboarding: { hintsSeen: [HOME_LINE_NOTICE] } };
   ais.instances = [{ ready: false, instanceId: "claude", driver: "claudeCode" }];
   await mount(vi.fn().mockResolvedValue({ kind: "profile" }));
-  await vi.waitFor(() => expect(host.querySelector("[data-home-line-ai]")).not.toBeNull());
-  expect(host.querySelector("[data-home-line]")?.textContent, "closed: only the action is left").toBe("Connect an AI");
-  expect(host.querySelector("[data-home-line-close]")).toBeNull();
+  await vi.waitFor(() => expect(host.querySelector("[data-home-line]")).toBeNull());
+  expect(host.querySelector("[data-home-line-ai]")).toBeNull();
 });
 
 it("a workspace's line waits for its config, so one already closed never flashes; the clean workspace's line and a team's have no ✕", async () => {

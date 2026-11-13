@@ -83,6 +83,10 @@ function whole(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
+export function paymentsOpen(body) {
+  return Boolean(body && typeof body === "object" && body.payments === true);
+}
+
 export function quotaOf(body) {
   const record = body && typeof body === "object" ? body : {};
   const nested = record.quota && typeof record.quota === "object" ? record.quota : record;
@@ -91,7 +95,7 @@ export function quotaOf(body) {
 
 export function quotaLine(body) {
   const { turns, total } = quotaOf(body);
-  if (total === 0 && turns !== undefined) return turns > 0 ? `还可对话 ${turns} 次。` : "还没有购买套餐。";
+  if (total === 0 && turns !== undefined) return turns > 0 ? `还可对话 ${turns} 次。` : "购买尚未开放。";
   if (total !== undefined && total > 0) return `已购 ${total} 次，还可对话 ${turns ?? 0} 次。`;
   if (turns !== undefined) return `还可对话 ${turns} 次。`;
   return "";

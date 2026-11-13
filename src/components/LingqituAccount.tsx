@@ -7,6 +7,7 @@ import {
   LINGQITU_SITE_ORIGIN,
   lingqituUserId,
   packageTurns,
+  paymentsOpenFrom,
   startLingqituCheckout,
   type LingqituChatTurn,
   type LingqituPackage,
@@ -29,7 +30,8 @@ import {
   rememberLingqituUserId,
   signOutOfLingqitu,
 } from "@/lib/lingqitu-chat";
-import { LINGQITU_QUOTA_CHANGED } from "./LingqituQuotaNotice";
+import { rememberAccountDesktopId, readAccountDesktopId } from "@/lib/account-screen";
+import { LINGQITU_PAID, LINGQITU_QUOTA_CHANGED } from "./LingqituQuotaNotice";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
 export const LINGQITU_TERMS_URL = `${LINGQITU_SITE_ORIGIN}/terms/`;
@@ -270,17 +272,23 @@ function usePaymentWatch(onPaid: () => void): (orderId: string) => void {
 
 export function LingqituAccountPanel() {
   const [packages, setPackages] = useState<LingqituPackage[]>([]);
+  const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [quota, setQuota] = useState<LingqituQuota>({});
   const [note, setNote] = useState("");
   const [paid, setPaid] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [deleteStep, setDeleteStep] = useState<0 | 1>(0);
+  const [deleting, setDeleting] = useState(false);
   const token = readLingqituSession();
   const email = readLingqituEmail();
   const load = useCallback(() => {
     void fetch(`${lingqituPayOrigin()}/api/packages`, { headers: { accept: "application/json" } })
       .then((response) => response.json())
-      .then((body: { packages?: LingqituPackage[] }) => setPackages(Array.isArray(body.packages) ? body.packages : []))
-      .catch(() => setPackages([]));
+      .then((body: { packages?: LingqituPackage[] }) => {
+        setPaymentsOpen(paymentsOpenFrom(body));
+        setPackages(Array.isArray(body.packages) ? body.packages : []);
+      })
+      .catch(() => { setPaymentsOpen(false); setPackages([]); });
     if (!token) return;
     void fetchLingqituBoard(lingqituPayOrigin(), token)
       .then((board) => setQuota(board?.quota ?? {}))
@@ -291,6 +299,7 @@ export function LingqituAccountPanel() {
     setNote("");
     load();
     window.dispatchEvent(new Event(LINGQITU_QUOTA_CHANGED));
+    window.dispatchEvent(new Event(LINGQITU_PAID));
   }, [load]);
   const watchPayment = usePaymentWatch(arrived);
   const refreshOrder = useCallback((orderId: string) => {
@@ -339,6 +348,23 @@ export function LingqituAccountPanel() {
     await signOutOfLingqitu();
     window.location.reload();
   };
+  const removeAccount = async () => {
+    const session = readLingqituSession();
+    if (!session || deleting) return;
+    setDeleting(true);
+    const response = await fetch(`${lingqituPayOrigin()}/api/account/delete`, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${session}` },
+      body: JSON.stringify({ confirm: true }),
+    }).catch(() => null);
+    const body = await response?.json().catch(() => null) as { ok?: boolean; message?: string } | null;
+    if (!response?.ok || body?.ok !== true) {
+      setDeleting(false);
+      setNote(body?.message || t("lingqitu.gate.network"));
+      return;
+    }
+    await signOut();
+  };
   const turns = typeof quota.turns === "number" ? quota.turns : null;
   const line = quotaLine(quota);
   return (
@@ -362,26 +388,38 @@ export function LingqituAccountPanel() {
         </p>
         {line && <p className="mt-2 text-[13px] text-ink-secondary">{line}</p>}
         {paid && <p role="status" className="mt-3 rounded-xl bg-success/10 px-3 py-2 text-[13px] text-success">{t("lingqitu.pay.paid")}</p>}
-        {turns === 0 && !paid && <p className="mt-3 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t("lingqitu.account.empty")}</p>}
+        {turns === 0 && !paid && <p className="mt-3 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t(paymentsOpen ? "lingqitu.account.empty" : "lingqitu.quota.cardBodyClosed")}</p>}
       </div>
       {packages.length > 0 && (
         <div>
           <h3 className="text-[14px] font-medium text-ink">{t("lingqitu.account.packages")}</h3>
+          {!paymentsOpen && <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.pay.closed")}</p>}
           <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {packages.map((item) => {
               const count = packageTurns(item.amount);
+              const body = (
+                <>
+                  <span className="text-[18px] font-semibold text-ink">{Number(item.amount) || item.amount}<span className="ml-0.5 text-[13px] font-normal">{t("lingqitu.account.yuan")}</span></span>
+                  {count !== null && <span className="mt-0.5 text-[12px] text-ink-secondary">{t("lingqitu.account.packageTurns", { count: String(count) })}</span>}
+                  <span className="mt-2 text-[13px] font-medium text-accent-text">{t(paymentsOpen ? "lingqitu.pay.buy" : "lingqitu.pay.closed")}</span>
+                </>
+              );
               return (
                 <li key={item.id}>
-                  <button
-                    type="button"
-                    data-lingqitu-package={item.id}
-                    className="flex w-full flex-col items-start rounded-2xl border border-hairline/60 bg-card px-3.5 py-3 text-left transition-colors hover:border-accent-border hover:bg-accent/5"
-                    onClick={() => { void buy(item.id); }}
-                  >
-                    <span className="text-[18px] font-semibold text-ink">{Number(item.amount) || item.amount}<span className="ml-0.5 text-[13px] font-normal">{t("lingqitu.account.yuan")}</span></span>
-                    {count !== null && <span className="mt-0.5 text-[12px] text-ink-secondary">{t("lingqitu.account.packageTurns", { count: String(count) })}</span>}
-                    <span className="mt-2 text-[13px] font-medium text-accent-text">{t("lingqitu.pay.buy")}</span>
-                  </button>
+                  {paymentsOpen ? (
+                    <button
+                      type="button"
+                      data-lingqitu-package={item.id}
+                      className="flex w-full flex-col items-start rounded-2xl border border-hairline/60 bg-card px-3.5 py-3 text-left transition-colors hover:border-accent-border hover:bg-accent/5"
+                      onClick={() => { void buy(item.id); }}
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div data-lingqitu-package={item.id} className="flex w-full flex-col items-start rounded-2xl border border-hairline/60 bg-card px-3.5 py-3 text-left">
+                      {body}
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -390,6 +428,75 @@ export function LingqituAccountPanel() {
       )}
       {note && <p role="status" className="text-[13px] text-ink-secondary">{note}</p>}
       <p className="text-[12px] leading-relaxed text-ink-tertiary">{t("lingqitu.account.model")}</p>
+      {token && (
+        <div className="rounded-2xl border border-hairline/60 p-4">
+          {deleteStep === 0 ? (
+            <button type="button" className="text-[13px] text-danger underline-offset-2 hover:underline" onClick={() => setDeleteStep(1)}>
+              {t("lingqitu.account.delete")}
+            </button>
+          ) : (
+            <div>
+              <p className="text-[13px] leading-relaxed text-ink">{t("lingqitu.account.deleteWarn")}</p>
+              <button type="button" disabled={deleting} data-lingqitu-delete-confirm className="ui-button ui-button-md mt-3 text-danger" onClick={() => void removeAccount()}>
+                {t("lingqitu.account.deleteConfirm")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+const DESKTOP_ID = /^dsk_[a-f0-9]{16}$/;
+
+export function LingqituDesktops() {
+  const [rows, setRows] = useState<Array<{ id: string; pairedAt: number }>>([]);
+  const [note, setNote] = useState("");
+  const here = readAccountDesktopId();
+  const load = useCallback(() => {
+    const session = readLingqituSession();
+    if (!session) { setRows([]); return; }
+    void fetch(`${lingqituPayOrigin()}/api/cloud/computer`, {
+      headers: { accept: "application/json", authorization: `Bearer ${session}` },
+    })
+      .then((response) => response.json())
+      .then((body: { desktops?: Array<{ id?: unknown; pairedAt?: unknown }> }) => {
+        const list = Array.isArray(body?.desktops) ? body.desktops.flatMap((row) => {
+          if (!row || typeof row.id !== "string" || !DESKTOP_ID.test(row.id)) return [];
+          return [{ id: row.id, pairedAt: typeof row.pairedAt === "number" ? row.pairedAt : 0 }];
+        }) : [];
+        setRows(list);
+      })
+      .catch(() => setRows([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const end = async (id: string) => {
+    const session = readLingqituSession();
+    if (!session) return;
+    const response = await fetch(`${lingqituPayOrigin()}/api/cloud/desktops/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { accept: "application/json", authorization: `Bearer ${session}` },
+    }).catch(() => null);
+    if (!response?.ok) { setNote(t("lingqitu.gate.network")); return; }
+    if (id === readAccountDesktopId()) rememberAccountDesktopId("");
+    setNote(t("lingqitu.desktops.ended"));
+    load();
+  };
+  return (
+    <section data-lingqitu-desktops className="rounded-2xl border border-hairline/60 bg-card p-4">
+      <h2 className="text-[15px] font-medium text-ink">{t("lingqitu.desktops.title")}</h2>
+      {rows.length === 0 ? <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.desktops.empty")}</p> : (
+        <ul className="mt-2 space-y-2">
+          {rows.map((row) => (
+            <li key={row.id} className="flex items-center justify-between gap-3 text-[13px]">
+              <span className="min-w-0 truncate text-ink">{row.id === here ? t("lingqitu.desktops.this") : row.id}</span>
+              <button type="button" className="shrink-0 text-danger" onClick={() => void end(row.id)}>{t("lingqitu.desktops.end")}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {note && <p role="status" className="mt-2 text-[12px] text-ink-secondary">{note}</p>}
     </section>
   );
 }
