@@ -1,9 +1,13 @@
 /** Shenzhen account sidecar. It does not serve the model. Bind is 127.0.0.1:8787 unless
  * LINGQITU_PAY_PORT is set.
  * Checkout stays closed (`GET /api/packages` returns `payments: false`). A notify can be signature-checked,
- * and while payments are closed it does not mark an order paid or grant quota. No Alipay app id, private
- * key, or certificate is read, and this process never calls Alipay. LINGQITU_ALIPAY_PUBLIC_KEY, when set
- * to an RSA public key, verifies a one-shot notify; unset, every notify is failure and changes nothing.
+ * and while payments are closed it does not mark an order paid, grant quota, or return a pay URL.
+ * LINGQITU_ALIPAY_PUBLIC_KEY, when set to an RSA public key, verifies a one-shot notify; unset, every
+ * notify is failure and changes nothing. LINGQITU_ALIPAY_APP_ID and LINGQITU_ALIPAY_PRIVATE_KEY are read
+ * from the environment only when checkout is open, and only together with that public key. The order then
+ * includes a signed Alipay page-pay URL (`https://openapi.alipay.com/gateway.do`, `alipay.trade.page.pay`).
+ * The browser opens it. This process does not call Alipay. Missing any of the three, the order stays pending
+ * and has no pay URL. No certificate is read. Creating an order does not grant quota.
  * LINGQITU_AWAKE_MS_PER_UNIT, a positive integer of milliseconds per quota unit, prices awake time.
  * Unset, a signed awake note is still frozen and settled, and the balance does not move.
  * LINGQITU_US_ORIGIN, when set, is where account deletion POSTs the delete pass (`/api/account/delete`).
@@ -20,11 +24,17 @@
  *
  * Settings for sign-up and password reset codes; without them the server runs but sends no email:
  * - LINGQITU_PAY_SMTP_URL: `smtps://user:password@host:465`, user and password URL-encoded.
- * - LINGQITU_PAY_MAIL_FROM: the sender address the mail server allows for that user. */
+ * - LINGQITU_PAY_MAIL_FROM: the sender address the mail server allows for that user.
+ *
+ * Alipay page pay. Leave unset while checkout is closed. Values stay in this environment, never in the repository:
+ * - LINGQITU_ALIPAY_APP_ID
+ * - LINGQITU_ALIPAY_PRIVATE_KEY: application private key. PEM (PKCS#8 or PKCS#1), or headerless PKCS#8.
+ * - LINGQITU_ALIPAY_PUBLIC_KEY: Alipay public key. PEM, or headerless SPKI. Also verifies notifies.
+ * Notify URL is https://vgyryo.com/api/alipay/notify. Browser return is https://vgyryo.com/app/. */
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { alipayPublicKey, notifyFields, recurringNotify, verifyAlipayNotify } from "../alipay.mjs";
+import { alipayCredentials, alipayPublicKey, alipayTradePagePayUrl, notifyFields, recurringNotify, verifyAlipayNotify } from "../alipay.mjs";
 import { deleteShenzhenAccount } from "../account-delete.mjs";
 import { idleWindow } from "../computer-power.mjs";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
@@ -107,6 +117,12 @@ export function savePayState(file) {
 
 export function payKeys(env = process.env) {
   return { pass: privateKey(env.LINGQITU_PASS_SIGNING_KEY), usage: publicKey(env.LINGQITU_USAGE_VERIFY_KEY) };
+}
+
+/** Null while checkout is closed, so the app id and private key are not read. Null when any Alipay setting is missing. */
+export function payAlipay(env = process.env, paymentsOpen = PAYMENTS_OPEN) {
+  if (paymentsOpen !== true) return null;
+  return alipayCredentials(env);
 }
 
 /** Null when no mail server is set, so codes cannot be sent. */
@@ -411,9 +427,9 @@ function awakeResult(user, phase, now, rate, windowMs) {
 
 const PAID_STATUSES = new Set(["TRADE_SUCCESS", "TRADE_FINISHED"]);
 
-function alipayNotify(body, key, now) {
+function alipayNotify(body, key, now, paymentsOpen) {
   if (!verifyAlipayNotify(body, key) || recurringNotify(body)) return { status: 200, body: "failure", type: "text" };
-  if (!PAYMENTS_OPEN) return { status: 200, body: "failure", type: "text" };
+  if (paymentsOpen !== true) return { status: 200, body: "failure", type: "text" };
   const order = orders.get(String(body.out_trade_no ?? ""));
   if (!order) return { status: 200, body: "failure", type: "text" };
   if (order.status === "paid") return { status: 200, body: "success", type: "text" };
@@ -450,10 +466,12 @@ function supportView(tracking, now) {
 
 /** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet.
  * `mail` says a mail server is set; a reply carrying `mail` is answered only once that email has gone out.
- * `alipayPublicKey` verifies a notify. Unset, a notify is failure. `awakeMsPerUnit` prices awake time; unset, it settles at zero. */
-export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow() } = {}) {
+ * `alipayPublicKey` verifies a notify. Unset, a notify is failure.
+ * `paymentsOpen` defaults to the closed constant. `alipay` is page-pay key material; without it an order has no pay URL.
+ * `awakeMsPerUnit` prices awake time; unset, it settles at zero. */
+export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow(), paymentsOpen = PAYMENTS_OPEN, alipay = null } = {}) {
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
-  if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: PAYMENTS_OPEN } };
+  if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: paymentsOpen === true } };
   if (method === "POST" && path === "/api/feedback") return takeFeedback(body, authorization, now);
   if (method === "POST" && path === "/api/auth/email-code") {
     if (!mail) return { status: 503, body: { ok: false, message: "邮件验证暂时不可用，稍后再试" } };
@@ -504,7 +522,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   }
   // A notify that does not verify is failure and does not change an order. One order id is applied once.
   if (method === "POST" && (path === "/api/alipay/notify" || path === "/api/alipay/notify/")) {
-    return alipayNotify(body, notifyKey, now);
+    return alipayNotify(body, notifyKey, now, paymentsOpen);
   }
   if (method === "POST" && path === "/api/accounts") {
     const clientId = String(body.clientId ?? "");
@@ -545,7 +563,8 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       createdAt: new Date().toISOString(),
     };
     orders.set(order.id, order);
-    return { status: 200, body: { ok: true, order } };
+    const payUrl = paymentsOpen === true ? alipayTradePagePayUrl(order, alipay, now) : null;
+    return { status: 200, body: payUrl ? { ok: true, order, payUrl } : { ok: true, order } };
   }
   const orderMatch = path.match(/^\/api\/orders\/([^/]+)$/);
   if (method === "GET" && orderMatch) {
@@ -793,6 +812,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
       testPhoneCodes,
       mail: Boolean(mailer),
       alipayPublicKey: alipayPublicKey(env.LINGQITU_ALIPAY_PUBLIC_KEY),
+      alipay: payAlipay(env),
       awakeMsPerUnit: rate,
     });
     if (result.usDelete) result = await completeAccountDelete(result, { origin: usDeleteOrigin(env) });

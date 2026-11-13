@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { createSign, generateKeyPairSync } from "node:crypto";
+import { createSign, createVerify, generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { alipayPublicKey, alipaySignContent } from "../alipay.mjs";
+import { alipayCredentials, alipayPublicKey, alipayRequestSignContent, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
-import { completeAccountDelete, credit, grantPack, handlePay, loadPayState, payConfigProblems, payMail, savePayState, usDeleteOrigin } from "./server.mjs";
+import { completeAccountDelete, credit, grantPack, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, usDeleteOrigin } from "./server.mjs";
+import { alipayPagePayUrl } from "../../site/public/app/pay.js";
 
 const TEST_CODES = { testPhoneCodes: true };
 const MAIL = { mail: true };
@@ -43,6 +44,7 @@ test("catalog stays the one-time packages and checkout stays closed", () => {
     ["灵启途套餐 1400", "1400.00", "CNY", 1400, "credit"],
   ]);
   assert.equal(catalog.body.payments, false);
+  assert.match(readFileSync(new URL("./server.mjs", import.meta.url), "utf8"), /const PAYMENTS_OPEN = false;/);
   assert.equal(handlePay("POST", "/api/alipay", {}, "").status, 404);
   assert.equal(handlePay("POST", "/api/pay", {}, "").status, 404);
   assert.equal(handlePay("GET", "/api/alipay/notify", {}, "").status, 404);
@@ -495,6 +497,123 @@ test("a verified notify does not pay the order or grant quota while payments are
   assert.equal(handlePay("POST", "/api/alipay/notify", mismatch, "", clock, opts).body, "failure");
   assert.equal(handlePay("GET", `/api/orders/${other.body.order.id}`, {}, authorization).body.order.status, "pending");
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 3);
+});
+
+const pagePayAppId = "8".repeat(16);
+const pagePayPrivatePem = alipaySecret.export({ type: "pkcs8", format: "pem" });
+const pagePayPublicPem = alipayPem.export({ type: "spki", format: "pem" });
+
+function pagePayEnv(extra = {}) {
+  return {
+    LINGQITU_ALIPAY_APP_ID: pagePayAppId,
+    LINGQITU_ALIPAY_PRIVATE_KEY: pagePayPrivatePem,
+    LINGQITU_ALIPAY_PUBLIC_KEY: pagePayPublicPem,
+    ...extra,
+  };
+}
+
+test("a closed checkout does not read Alipay key material or return a pay URL", () => {
+  const example = readFileSync(new URL("./.env.example", import.meta.url), "utf8");
+  assert.match(example, /^LINGQITU_ALIPAY_APP_ID=$/m);
+  assert.match(example, /^LINGQITU_ALIPAY_PRIVATE_KEY=$/m);
+  assert.match(example, /^LINGQITU_ALIPAY_PUBLIC_KEY=$/m);
+  assert.equal(example.includes("BEGIN"), false);
+  const seen = [];
+  const env = new Proxy({}, { get(_target, prop) { seen.push(String(prop)); return undefined; } });
+  assert.equal(payAlipay(env), null);
+  assert.deepEqual(seen, []);
+  assert.equal(payAlipay(pagePayEnv(), true).appId, pagePayAppId);
+  assert.equal(payAlipay(pagePayEnv({ LINGQITU_ALIPAY_PRIVATE_KEY: "" }), true), null);
+  assert.equal(alipayCredentials(pagePayEnv({ LINGQITU_ALIPAY_PUBLIC_KEY: "" })), null);
+  const created = signUp("closed-pay@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (...args) => {
+    calls.push(String(args[0]));
+    return Promise.reject(new Error("stubbed"));
+  };
+  try {
+    const placed = handlePay("POST", "/api/orders", { packageId: "p140" }, authorization, clock, { alipay: payAlipay(pagePayEnv(), true) });
+    assert.equal(placed.body.order.status, "pending");
+    assert.equal(placed.body.payUrl, undefined);
+    assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
+    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+    assert.equal(calls.length, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("an opened test checkout returns a signed page-pay URL and does not grant quota or call Alipay", () => {
+  const created = signUp("page-pay@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const open = { paymentsOpen: true, alipay: payAlipay(pagePayEnv(), true), alipayPublicKey: alipayKey };
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (...args) => {
+    calls.push(String(args[0]));
+    return Promise.reject(new Error("stubbed"));
+  };
+  try {
+    assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
+    assert.equal(handlePay("GET", "/api/packages", {}, "", clock, { paymentsOpen: true }).body.payments, true);
+    const missing = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization, clock, { paymentsOpen: true });
+    assert.equal(missing.body.order.status, "pending");
+    assert.equal(missing.body.payUrl, undefined);
+    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+    const placed = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization, clock, open);
+    const order = placed.body.order;
+    assert.equal(order.status, "pending");
+    assert.equal(order.payUrl, undefined);
+    assert.equal(order.granted, undefined);
+    const payUrl = placed.body.payUrl;
+    const accepted = alipayPagePayUrl(payUrl);
+    assert.equal(accepted.startsWith("https://openapi.alipay.com/gateway.do?"), true);
+    assert.equal(new URL(accepted).hostname, "openapi.alipay.com");
+    assert.equal(new URL(accepted).pathname, "/gateway.do");
+    const params = Object.fromEntries(new URL(accepted).searchParams);
+    assert.equal(params.method, "alipay.trade.page.pay");
+    assert.equal(params.app_id, pagePayAppId);
+    assert.equal(params.notify_url, "https://vgyryo.com/api/alipay/notify");
+    assert.equal(params.return_url, "https://vgyryo.com/app/");
+    const biz = JSON.parse(params.biz_content);
+    assert.equal(biz.out_trade_no, order.id);
+    assert.equal(biz.total_amount, order.amount);
+    assert.equal(biz.total_amount, "70.00");
+    assert.equal(biz.product_code, "FAST_INSTANT_TRADE_PAY");
+    assert.equal(biz.subject, "灵启途套餐 70");
+    assert.equal(createVerify("RSA-SHA256").update(alipayRequestSignContent(params), "utf8").verify(alipayKey, params.sign, "base64"), true);
+    assert.equal(JSON.stringify(placed.body).includes("BEGIN"), false);
+    assert.equal(JSON.stringify(placed.body).includes(pagePayPrivatePem), false);
+    assert.equal(handlePay("GET", `/api/orders/${order.id}`, {}, authorization).body.order.status, "pending");
+    assert.equal(handlePay("GET", `/api/orders/${order.id}`, {}, authorization).body.payUrl, undefined);
+    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+    const file = join(mkdtempSync(join(tmpdir(), "pay-url-")), "state.json");
+    savePayState(file);
+    const disk = readFileSync(file, "utf8");
+    assert.equal(disk.includes("gateway.do"), false);
+    assert.equal(disk.includes(pagePayAppId), false);
+    assert.equal(disk.includes("BEGIN"), false);
+    const paid = signedNotify({ out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS" });
+    assert.equal(handlePay("POST", "/api/alipay/notify", paid, "", clock, { alipayPublicKey: alipayKey }).body, "failure");
+    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+    const mismatch = signedNotify({ out_trade_no: order.id, total_amount: "70.01", trade_status: "TRADE_SUCCESS" });
+    assert.equal(handlePay("POST", "/api/alipay/notify", mismatch, "", clock, open).body, "failure");
+    assert.equal(handlePay("GET", `/api/orders/${order.id}`, {}, authorization).body.order.status, "pending");
+    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+    const first = handlePay("POST", "/api/alipay/notify", paid, "", clock, open);
+    assert.equal(first.body, "success");
+    const after = handlePay("GET", `/api/orders/${order.id}`, {}, authorization).body.order;
+    assert.equal(after.status, "paid");
+    assert.equal(after.granted, 70);
+    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+    assert.equal(handlePay("POST", "/api/alipay/notify", paid, "", clock, open).body, "success");
+    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 70);
+    assert.equal(calls.length, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("awake time moves only from a signed note, and a login cannot start or stop it", () => {
