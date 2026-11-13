@@ -38,9 +38,9 @@ import { openSnapshot, stateSettings } from "../store.mjs";
 const PAYMENTS_OPEN = false;
 const PACKAGES = [
   { id: "p70", title: "灵启途套餐 70", amount: "70.00", currency: "CNY", quota: 70, kind: "credit" },
-  { id: "p99", title: "灵启途套餐 99", amount: "99.00", currency: "CNY", quota: 99, kind: "credit" },
   { id: "p140", title: "灵启途套餐 140", amount: "140.00", currency: "CNY", quota: 140, kind: "credit" },
   { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700, kind: "credit" },
+  { id: "p1400", title: "灵启途套餐 1400", amount: "1400.00", currency: "CNY", quota: 1400, kind: "credit" },
 ];
 const TASK_HOLD = 1;
 const REPORT_GRACE_MS = 10 * 60 * 1000;

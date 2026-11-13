@@ -4,7 +4,7 @@
  * A pay link is opened only for https://openapi.alipay.com/gateway.do.
  * Paid is only status "paid" from GET /api/orders/:id with the session bearer. */
 
-const PACKAGE_ID = /^p(?:70|99|140|700)$/;
+const PACKAGE_ID = /^p(?:70|140|700|1400)$/;
 const SESSION = /^[a-f0-9]{64}$/i;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const VENDOR = /openai|anthropic|claude|gpt-|deepseek|aliyun|grok|qwen/i;

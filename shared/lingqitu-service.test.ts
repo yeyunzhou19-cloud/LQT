@@ -114,14 +114,14 @@ describe("灵启途 hosts", () => {
       ok: true, orderId: "o1", status: "pending", payUrl,
     });
     const omitted = vi.fn(async (_url: unknown, init?: RequestInit) => {
-      expect(JSON.parse(String(init?.body))).toEqual({ packageId: "p99" });
+      expect(JSON.parse(String(init?.body))).toEqual({ packageId: "p1400" });
       return new Response(JSON.stringify({
         ok: true,
-        order: { id: "o2", accountId: "user-1", packageId: "p99", status: "pending" },
+        order: { id: "o2", accountId: "user-1", packageId: "p1400", status: "pending" },
         payUrl,
       }));
     });
-    await expect(startLingqituCheckout("https://vgyryo.com", "p99", { token }, omitted)).resolves.toMatchObject({ ok: true, orderId: "o2" });
+    await expect(startLingqituCheckout("https://vgyryo.com", "p1400", { token }, omitted)).resolves.toMatchObject({ ok: true, orderId: "o2" });
     const read = vi.fn(async (url: unknown, init?: RequestInit) => {
       expect(String(url)).toBe("https://vgyryo.com/api/orders/o1");
       expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
@@ -150,8 +150,8 @@ describe("灵启途 hosts", () => {
     const missing = vi.fn(async (url: unknown) => new Response(JSON.stringify(
       String(url).endsWith("/api/accounts")
         ? { ok: true, account: { id: "acc-1" } }
-        : { ok: true, order: { id: "o2", packageId: "p99", status: "pending" } },
+        : { ok: true, order: { id: "o2", packageId: "p1400", status: "pending" } },
     )));
-    await expect(startLingqituCheckout("https://vgyryo.com", "p99", { clientId: "desk_1" }, missing)).resolves.toEqual({ ok: false, message: "网络错误，稍后重试" });
+    await expect(startLingqituCheckout("https://vgyryo.com", "p1400", { clientId: "desk_1" }, missing)).resolves.toEqual({ ok: false, message: "网络错误，稍后重试" });
   });
 });
