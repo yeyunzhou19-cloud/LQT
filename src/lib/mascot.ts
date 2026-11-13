@@ -157,7 +157,10 @@ export function stateForBot(bot: MascotBotProfile): LingqituState {
   const last = lastNonReceipt(bot.messages);
 
   if (last?.kind === "activity" && last.tool?.ok === false) return "alerting";
-  if (bot.busy) return "working";
+  if (bot.busy) {
+    const acting = bot.messages?.some((message) => message.kind === "activity" && message.tool && message.tool.ok === undefined);
+    return acting ? "working" : "thinking";
+  }
   if (botShowsUnread(bot)) return "notifying";
   if (last?.kind === "options") return "curious";
 

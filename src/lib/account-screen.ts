@@ -4,9 +4,10 @@ import { lingqituPayOrigin, lingqituUsOrigin, readLingqituSession } from "./ling
 
 const DESKTOP_KEY = "lingqitu.desktopId";
 
-export function readAccountDesktopId(storage: Pick<Storage, "getItem"> = localStorage): string {
+export function readAccountDesktopId(storage?: Pick<Storage, "getItem">): string {
   try {
-    const value = storage.getItem(DESKTOP_KEY) ?? "";
+    const box = storage ?? globalThis.localStorage;
+    const value = box?.getItem(DESKTOP_KEY) ?? "";
     return /^dsk_[a-f0-9]{16}$/.test(value) ? value : "";
   } catch {
     return "";

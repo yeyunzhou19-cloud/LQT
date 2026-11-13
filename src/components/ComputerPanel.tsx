@@ -124,8 +124,15 @@ function AccountComputerScreen({ name }: { name: string }) {
     void openAccountComputerFrame().then((frame) => { if (live) setSrc(frame); });
     return () => { live = false; };
   }, []);
-  if (!src) return null;
-  return <iframe title={t("computer.screenOf", { name })} sandbox="allow-scripts" className="absolute inset-0 h-full w-full border-0" src={src} />;
+  if (!src) {
+    return (
+      <div role="status" data-computer-waking className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card px-6 text-center text-[12px] text-ink-secondary">
+        <Loader2 size={18} className="animate-spin motion-reduce:animate-none" />
+        <span>{t("computer.phase.starting")}</span>
+      </div>
+    );
+  }
+  return <iframe title={t("computer.screenOf", { name })} sandbox="allow-scripts" className="absolute inset-0 h-full w-full border-0 bg-card" src={src} />;
 }
 
 export function ComputerPanel({

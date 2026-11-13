@@ -14,7 +14,7 @@ import { TalkShortcutRow } from "./TalkShortcutRow";
 import { AttachmentStorageSettings } from "./AttachmentStorageSettings";
 import { DiagnosticsRow } from "./DiagnosticsRow";
 import { EnginesSettings } from "./EnginesSettings";
-import { LingqituAccountPanel } from "./LingqituAccount";
+import { LingqituAccountPanel, LingqituDesktops } from "./LingqituAccount";
 import { LocalComputerSection } from "./LocalComputerSection";
 import { PeopleSection } from "./PeopleSection";
 import { ActivitySection } from "./ActivitySection";
@@ -68,6 +68,7 @@ export function SimpleGeneralPage({ has, peopleOpen, onLooks, onMore }: { has: H
     <>
       {(has("general") || has("people")) && (
         <SettingsGroup label={t("settings.group.account")} block="general">
+          {has("general") && <LingqituAccountPanel />}
           <SettingsRows>
             {has("general") && <ProfileSummaryRow />}
             {has("general") && <CloudPlanRow place="account" />}
@@ -214,7 +215,8 @@ export type RemoteAccessCards = Record<"client" | "domain" | "pairing" | "compan
 export function SimpleComputerPage({ has, remoteAccess, servers, disclose }: { has: Has; remoteAccess: RemoteAccessCards; servers: ReactNode; disclose: Disclose }) {
   return (
     <>
-      {has("computer") && <SettingsGroup label={t("settings.simple.computer.bots")} block="computer"><AdminOnly><LocalComputerSection /></AdminOnly></SettingsGroup>}
+      {has("computer") && <LingqituDesktops />}
+      {has("computer") && <SettingsGroup label={t("lingqitu.desktops.this")} block="computer"><AdminOnly><LocalComputerSection /></AdminOnly></SettingsGroup>}
       {has("companion") && (
         <SettingsGroup label={t(pageIsThisComputer() ? "settings.section.phoneDevices" : "settings.section.thisServer")} block="companion">
           {remoteAccess.companion}

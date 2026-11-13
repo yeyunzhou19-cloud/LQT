@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>网页端 — 灵启途</title>
-    <meta name="description" content="灵启途网页端：用邮箱登录，和灵启途对话、查看额度、购买套餐。" />
+    <meta name="description" content="灵启途网页端：用邮箱登录，和灵启途对话、查看额度。购买尚未开放。" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <style>
@@ -155,7 +155,7 @@
             </div>
             <button class="ghost" id="refresh-pay" type="button">查看是否已支付</button>
           </div>
-          <p class="empty-quota" id="empty-quota" hidden>还没有可用的对话次数。买一个套餐，就能开始对话。</p>
+          <p class="empty-quota" id="empty-quota" hidden>还没有可用的对话次数。购买尚未开放。</p>
           <div id="package-list" aria-label="套餐"></div>
           <p class="note" id="pay-note" role="status"></p>
         </section>
@@ -176,7 +176,7 @@
       </section>
     </main>
     <script type="module">
-      import { chatUrl, endpoints, packageTurns, publicNote, quotaLine, quotaOf, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
+      import { chatUrl, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -336,21 +336,23 @@
         list.replaceChildren()
         const result = await getJson(ends.pay + "/api/packages", "")
         const rows = result && Array.isArray(result.packages) ? result.packages : []
+        const open = paymentsOpen(result)
         for (const item of rows) {
           if (!item || !/^p(?:70|99|140|700)$/.test(String(item.id))) continue
           const turns = packageTurns(item.amount)
-          const button = document.createElement("button")
-          button.type = "button"
-          button.className = "plan"
+          const card = document.createElement(open ? "button" : "div")
+          if (open) card.type = "button"
+          card.className = "plan"
           const price = document.createElement("b")
           price.textContent = String(Number(item.amount) || item.amount || "") + " 元"
           const count = document.createElement("span")
           count.textContent = turns === null ? String(item.title || item.id) : turns + " 次对话"
-          button.append(price, count)
-          button.setAttribute("aria-label", "购买 " + price.textContent + "，" + count.textContent)
-          button.addEventListener("click", () => { void buy(item.id) })
-          list.append(button)
+          card.append(price, count)
+          card.setAttribute("aria-label", (open ? "购买 " : "购买尚未开放，") + price.textContent + "，" + count.textContent)
+          if (open) card.addEventListener("click", () => { void buy(item.id) })
+          list.append(card)
         }
+        if (!open) setPayNote("购买尚未开放。", false)
       }
 
       function setPayNote(text, failed) {
@@ -435,7 +437,7 @@
         if (!opened || opened.ok !== true || !opened.task || !opened.task.id) {
           draft.value = text
           if (opened && opened.ok === false && quotaOf(opened).turns === 0) {
-            chatNote.textContent = "还没有可用的对话次数，这次没有扣额度。买一个套餐再发。"
+            chatNote.textContent = "还没有可用的对话次数，这次没有扣额度。购买尚未开放。"
             await refreshQuota()
             document.querySelector("#packages").scrollIntoView({ behavior: "smooth", block: "start" })
             return

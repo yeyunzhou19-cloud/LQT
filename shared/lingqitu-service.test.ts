@@ -19,6 +19,7 @@ import {
   loginLingqitu,
   openLingqituTask,
   packageTurns,
+  paymentsOpenFrom,
   readLingqituQuota,
   startLingqituCheckout,
   takeLingqituDelta,
@@ -45,6 +46,9 @@ describe("灵启途 hosts", () => {
     expect(alipayPagePayUrl("http://openapi.alipay.com/gateway.do")).toBeNull();
     expect(alipayPagePayUrl("https://openapi.alipay.com/other")).toBeNull();
     expect(alipayPagePayUrl("https://evil.example/gateway.do")).toBeNull();
+    expect(paymentsOpenFrom({ payments: true })).toBe(true);
+    expect(paymentsOpenFrom({ payments: false })).toBe(false);
+    expect(paymentsOpenFrom({})).toBe(false);
     expect(packageTurns("70.00")).toBe(70);
     expect(packageTurns("700.00")).toBe(700);
     expect(readLingqituQuota({ turns: 3, total: 0 })).toEqual({ turns: 3, total: 0 });

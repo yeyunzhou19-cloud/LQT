@@ -73,7 +73,7 @@ describe("first-reply rescue row", () => {
     expect(host.querySelector('[role="status"]')).not.toBeNull();
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(button("Switch AI")).toBeUndefined();
-    expect(button("Connect your subscription")).toBeDefined();
+    expect(button("Connect your subscription")).toBeUndefined();
   });
 
   it("goes away once the AI starts answering", () => {
@@ -97,10 +97,10 @@ describe("first-reply rescue row", () => {
     expect(host.querySelectorAll("button")).toHaveLength(0);
   });
 
-  it("opens Settings at the AI providers for Connect your subscription", () => {
+  it("does not offer connecting a subscription", () => {
     render(row());
-    act(() => button("Connect your subscription")!.click());
-    expect(dispatch.mock.calls).toEqual([[{ type: "toggleAppSettings", open: true, section: "engines" }]]);
+    expect(button("Connect your subscription")).toBeUndefined();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it("does not offer Switch AI", () => {
@@ -124,7 +124,7 @@ describe("first-reply rescue row", () => {
   ])("offers no Switch AI for %s", (_label, show) => {
     show();
     expect(button("Switch AI")).toBeUndefined();
-    expect(button("Connect your subscription")).toBeDefined();
+    expect(button("Connect your subscription")).toBeUndefined();
   });
 });
 
@@ -140,12 +140,10 @@ describe("stopped row", () => {
 describe("a notice that signing in fixes", () => {
   const notice = (name: string, setup?: true): Message => ({ id: "m-2", at: AT, role: "bot", kind: "activity", tool: { name, ok: true, ...(setup ? { setup } : {}) } } as Message);
 
-  it("offers Sign in, which opens the AI settings; other notices offer nothing", () => {
+  it("shows the notice without a sign-in button", () => {
     render(notice("notice: Claude is signed out on the Cloud. Sign in again in Settings → AI to keep using it.", true));
     expect(host.textContent).toContain("Claude is signed out on the Cloud. Sign in again in Settings → AI to keep using it.");
-    act(() => button("Sign in")!.click());
-    expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "engines" });
-    render(notice("notice: continuing on Codex while Claude is signed out"));
     expect(button("Sign in")).toBeUndefined();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });

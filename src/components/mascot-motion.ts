@@ -1,6 +1,8 @@
 import { FACE_BOX, type Ring } from "./cursor-face-data";
 import type { CursorState, StateEffects } from "./CursorAvatar";
 
+export const UI_MOTION_MS = 240;
+export const UI_MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 export const FULL_FRAME_MS = 1000 / 60;
 export const FRAME_SLACK_MS = 4;
 const FRAME_TIERS_MS = [1000 / 20, 1000 / 30, FULL_FRAME_MS];

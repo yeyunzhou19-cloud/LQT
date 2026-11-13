@@ -177,6 +177,7 @@
      size carries the hierarchy. Measured by pnpm check:contrast. */
   --color-ink-tertiary: #f4f4f896;
   --color-accent: #615fda;
+  --color-blush: #fec1c9;
   --color-accent-border: #8482ea;
   /* the ring a keyboard user follows; sits on the accent so focus reads as
      "the app is talking to you", not as a browser default */
@@ -275,6 +276,7 @@
   --color-ink-secondary: #f4f4f8ab;
   --color-ink-tertiary: #f4f4f896;
   --color-accent: #615fda;
+  --color-blush: #fec1c9;
   --color-accent-border: #8482ea;
   --color-focus: #8f8df0;
   --color-accent-text: #aeacf6;
@@ -758,6 +760,7 @@
   --color-ink-tertiary: #1d1d29a8;
 
   --color-accent: #5755d4;
+  --color-blush: #fec1c9;
   --color-accent-border: #615fda;
   --color-accent-text: #4846c2;
   --color-focus: #4b49c4;

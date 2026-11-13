@@ -81,9 +81,9 @@ describe("app language preference", () => {
     setLocale("en");
   });
 
-  it("starts in the browser's language until this device picks one", async () => {
+  it("starts in Chinese until this device picks one, and an explicit system choice follows the browser", async () => {
     const preference = await import("./language-preference");
-    expect(preference.startupLocaleTag("de-DE")).toBe("de-DE");
+    expect(preference.startupLocaleTag("de-DE")).toBe("zh");
     preference.setLanguageChoice("");
     expect(preference.startupLocaleTag("de-DE")).toBe("de-DE");
   });

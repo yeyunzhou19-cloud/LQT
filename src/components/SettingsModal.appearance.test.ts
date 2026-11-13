@@ -350,7 +350,7 @@ describe("Settings → Appearance", () => {
     vi.stubGlobal("window", { ogb: { remoteClient: { active: true } } });
     const html = render();
     expect(html).toContain('<option value="appearance" selected="">Appearance</option>');
-    expect(html).toContain('<option value="companion">This server</option>');
+    expect(html).not.toContain('<option value="companion">');
     expect(html).not.toContain('<option value="general">');
     expect(html).not.toContain('<option value="connections">');
     expect(html).not.toContain('<option value="engines">');
@@ -362,13 +362,11 @@ describe("Settings → Appearance", () => {
     expect(html).not.toContain('aria-label="Show tool calls in chat"');
   });
 
-  it("offers full backups in local Settings", () => {
+  it("keeps backups off the settings list", () => {
     fixture.section = "backups";
     const html = render();
-    expect(html).toContain('<option value="backups" selected="">Backups</option>');
-    expect(html).toContain("Export full backup");
-    expect(html).toContain('type="file" accept=".ombbackup"');
-    expect(html).toContain("Older team backups and shareable templates");
+    expect(html).not.toContain('<option value="backups"');
+    expect(html).not.toContain("Export full backup");
   });
 
   it("renders Appearance and its controls in Japanese", () => {
@@ -405,14 +403,12 @@ describe("Settings → Appearance", () => {
     }
   });
 
-  it("offers desktop connections as a top-level page without exposing the list remotely", () => {
+  it("keeps servers off the settings list", () => {
     fixture.section = "desktopWorkspaces";
     vi.stubGlobal("window", { ogb: { environments: {} } });
     const local = render();
-    expect(local).toContain('<option value="desktopWorkspaces" selected="">Servers</option>');
-    expect(local).toContain("Your servers");
-    expect(local).toContain("Loading servers…");
-    expect(local, "connecting is the same sheet as ＋, not a form of its own").not.toContain("Name (optional)");
+    expect(local).not.toContain('<option value="desktopWorkspaces"');
+    expect(local).not.toContain("Your servers");
     fixture.section = "general";
     vi.stubGlobal("window", { ogb: { workspaces: {} } });
     expect(render()).not.toContain('<option value="desktopWorkspaces"');
@@ -422,8 +418,8 @@ describe("Settings → Appearance", () => {
     fixture.section = "organization";
     vi.stubGlobal("window", { ogb: { organization: {} } });
     const local = render();
-    expect(local).toContain('<option value="organization" selected="">Organization</option>');
-    expect(local).toContain("personal and local models");
+    expect(local).not.toContain('<option value="organization"');
+    expect(local).not.toContain("personal and local models");
     fixture.section = "appearance";
     vi.stubGlobal("window", {});
     expect(render()).not.toContain('<option value="organization"');
@@ -434,8 +430,8 @@ describe("Settings → Appearance", () => {
   it("offers personal Cloud separately and only through the local desktop bridge", () => {
     fixture.section = "cloudAccount";
     vi.stubGlobal("window", { ogb: { cloudAccount: {} } });
-    expect(render()).toContain('<option value="cloudAccount" selected="">灵启途 Cloud</option>');
-    expect(render()).toContain("Free local use");
+    expect(render()).not.toContain('<option value="cloudAccount"');
+    expect(render()).not.toContain("Free local use");
     fixture.section = "appearance";
     vi.stubGlobal("window", {}); expect(render()).not.toContain('<option value="cloudAccount"');
     vi.stubGlobal("window", { ogb: { cloudAccount: {}, remoteClient: { active: true } } });

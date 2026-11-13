@@ -37,7 +37,7 @@ export async function loadLocale(tag: string | undefined): Promise<string> {
 function show(resolved: string): string {
   activePack = locales[resolved] ?? en;
   active = resolved;
-  // Screen readers choose pronunciation from <html lang>, and index.html ships "en".
+  // Screen readers choose pronunciation from <html lang>, and index.html ships "zh-CN".
   const root = typeof document === "undefined" ? undefined : document?.documentElement;
   if (root) {
     root.lang = documentLanguage(resolved);
