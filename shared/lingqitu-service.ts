@@ -164,7 +164,7 @@ export async function loginLingqitu(email: string, password: string, fetchImpl: 
 }
 
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const PACKAGE_ID = /^p(?:70|99|140|700)$/;
+const PACKAGE_ID = /^p(?:70|140|700|1400)$/;
 
 /** Alipay page pay. Anything else is not opened and is not a paid order. */
 export function alipayPagePayUrl(value: unknown): string | null {

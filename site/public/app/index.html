@@ -338,7 +338,7 @@
         const rows = result && Array.isArray(result.packages) ? result.packages : []
         const open = paymentsOpen(result)
         for (const item of rows) {
-          if (!item || !/^p(?:70|99|140|700)$/.test(String(item.id))) continue
+          if (!item || !/^p(?:70|140|700|1400)$/.test(String(item.id))) continue
           const turns = packageTurns(item.amount)
           const card = document.createElement(open ? "button" : "div")
           if (open) card.type = "button"

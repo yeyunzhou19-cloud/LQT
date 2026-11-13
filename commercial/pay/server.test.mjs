@@ -35,7 +35,13 @@ const usageReport = (uid, tid, ok, tokens, n = 0) => ({ report: signUsage(privat
 
 test("catalog stays the one-time packages and checkout stays closed", () => {
   const catalog = handlePay("GET", "/api/packages", {}, "");
-  assert.deepEqual(catalog.body.packages.map((item) => item.id), ["p70", "p99", "p140", "p700"]);
+  assert.deepEqual(catalog.body.packages.map((item) => item.id), ["p70", "p140", "p700", "p1400"]);
+  assert.deepEqual(catalog.body.packages.map((item) => [item.title, item.amount, item.currency, item.quota, item.kind]), [
+    ["灵启途套餐 70", "70.00", "CNY", 70, "credit"],
+    ["灵启途套餐 140", "140.00", "CNY", 140, "credit"],
+    ["灵启途套餐 700", "700.00", "CNY", 700, "credit"],
+    ["灵启途套餐 1400", "1400.00", "CNY", 1400, "credit"],
+  ]);
   assert.equal(catalog.body.payments, false);
   assert.equal(handlePay("POST", "/api/alipay", {}, "").status, 404);
   assert.equal(handlePay("POST", "/api/pay", {}, "").status, 404);
@@ -62,7 +68,7 @@ test("a signed-in order uses the session user and is hidden without that bearer"
   assert.equal(placed.body.order.accountId, created.body.user.id);
   assert.equal(placed.body.order.status, "pending");
   assert.equal(placed.body.payUrl, undefined);
-  assert.equal(handlePay("POST", "/api/orders", { accountId: created.body.user.id, packageId: "p99" }, authorization).body.ok, true);
+  assert.equal(handlePay("POST", "/api/orders", { accountId: created.body.user.id, packageId: "p1400" }, authorization).body.ok, true);
   assert.equal(handlePay("POST", "/api/orders", { accountId: "someone-else", packageId: "p70" }, authorization).status, 400);
   assert.equal(handlePay("GET", `/api/orders/${placed.body.order.id}`, {}, authorization).body.order.status, "pending");
   assert.equal(handlePay("GET", `/api/orders/${placed.body.order.id}`, {}, "").status, 404);
@@ -484,7 +490,7 @@ test("a verified notify does not pay the order or grant quota while payments are
   assert.equal(forged.body, "failure");
   const recurring = signedNotify({ out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS", agreement_no: "a-1" });
   assert.equal(handlePay("POST", "/api/alipay/notify", recurring, "", clock, opts).body, "failure");
-  const other = handlePay("POST", "/api/orders", { packageId: "p99" }, authorization);
+  const other = handlePay("POST", "/api/orders", { packageId: "p1400" }, authorization);
   const mismatch = signedNotify({ out_trade_no: other.body.order.id, total_amount: "1.00", trade_status: "TRADE_SUCCESS" });
   assert.equal(handlePay("POST", "/api/alipay/notify", mismatch, "", clock, opts).body, "failure");
   assert.equal(handlePay("GET", `/api/orders/${other.body.order.id}`, {}, authorization).body.order.status, "pending");

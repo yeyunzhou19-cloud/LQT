@@ -116,11 +116,27 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
   assert.equal(alipayPagePayUrl("http://openapi.alipay.com/gateway.do"), "");
   assert.equal(alipayPagePayUrl("https://openapi.alipay.com/other"), "");
   assert.equal(alipayPagePayUrl("https://user:pass@openapi.alipay.com/gateway.do"), "");
-  assert.deepEqual(orderBody("p99", "user-1"), { accountId: "user-1", packageId: "p99" });
+  const catalog = handlePay("GET", "/api/packages", {}, "");
+  assert.equal(catalog.body.payments, false);
+  assert.deepEqual(catalog.body.packages.map((item) => item.id), ["p70", "p140", "p700", "p1400"]);
+  assert.deepEqual(catalog.body.packages.map((item) => [item.amount, item.quota, item.currency, item.kind]), [
+    ["70.00", 70, "CNY", "credit"],
+    ["140.00", 140, "CNY", "credit"],
+    ["700.00", 700, "CNY", "credit"],
+    ["1400.00", 1400, "CNY", "credit"],
+  ]);
+  assert.match(home, /70<small>元<\/small><\/div><p>70 次对话<\/p>[\s\S]*140<small>元<\/small><\/div><p>140 次对话<\/p>[\s\S]*700<small>元<\/small><\/div><p>700 次对话<\/p>[\s\S]*1400<small>元<\/small><\/div><p>1400 次对话<\/p>/);
+  assert.match(home, /现有额度是 70、140、700、1400 次，购买尚未开放。/);
+  assert.match(terms, /现有额度是 70、140、700、1400 元对应的 70、140、700、1400 次对话。购买尚未开放。/);
+  assert.equal(home.includes("99 次"), false);
+  assert.equal(terms.includes("99、"), false);
+  assert.deepEqual(orderBody("p1400", "user-1"), { accountId: "user-1", packageId: "p1400" });
   assert.deepEqual(orderBody("p70", ""), { packageId: "p70" });
+  assert.equal(orderBody("p99", "user-1"), null);
   assert.equal(orderBody("p18", "user-1"), null);
   assert.equal(packageTurns("140.00"), 140);
   assert.equal(packageTurns("700.00"), 700);
+  assert.equal(packageTurns("1400.00"), 1400);
   assert.equal(packageTurns("140"), null);
   assert.equal(quotaLine({ turns: 3, total: 0 }), "还可对话 3 次。");
   assert.equal(quotaLine({ turns: 0, total: 0 }), "购买尚未开放。");
@@ -170,13 +186,13 @@ test("signed-in checkout posts the bearer and confirms paid only from the order 
     seen.authorization = new Headers(init?.headers).get("authorization");
     return new Response(JSON.stringify({
       ok: true,
-      order: { id: "o1", status: "pending", packageId: "p99" },
+      order: { id: "o1", status: "pending", packageId: "p1400" },
       payUrl: "https://openapi.alipay.com/gateway.do?out_trade_no=o1",
     }), { status: 200 });
-  }, "https://vgyryo.com", token, "p99", "user-1");
+  }, "https://vgyryo.com", token, "p1400", "user-1");
   assert.deepEqual(opened, { ok: true, orderId: "o1", status: "pending", payUrl: "https://openapi.alipay.com/gateway.do?out_trade_no=o1" });
   assert.equal(seen.url, "https://vgyryo.com/api/orders");
-  assert.deepEqual(JSON.parse(seen.body), { accountId: "user-1", packageId: "p99" });
+  assert.deepEqual(JSON.parse(seen.body), { accountId: "user-1", packageId: "p1400" });
   assert.equal(seen.authorization, `Bearer ${token}`);
 
   const packageOnly = await startCheckout(async (_input, init) => {
