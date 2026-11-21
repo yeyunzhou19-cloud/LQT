@@ -11,10 +11,13 @@ import {
   orderBody,
   packageTurns,
   paymentNote,
+  chatAllowed,
+  ownEngineAllowed,
   paymentsOpen,
   publicNote,
   quotaLine,
   readPayment,
+  showPurchaseGuidance,
   startCheckout,
 } from "./public/app/pay.js";
 
@@ -217,4 +220,29 @@ test("signed-in checkout posts the bearer and confirms paid only from the order 
   const other = await readPayment(async () => new Response(JSON.stringify({ ok: true, order: { id: "o1", status: "closed" } }), { status: 200 }), "https://vgyryo.com", token, "o1");
   assert.equal(other.ok, false);
   assert.equal(other.note, "还不能确认已支付。");
+});
+
+test("an unpaid visitor sees purchase guidance and cannot start a chat until quota is granted", () => {
+  const guidance = app.indexOf('id="purchase-guidance"');
+  const gate = app.indexOf('id="gate"');
+  const desk = app.indexOf('id="desk"');
+  assert.ok(guidance >= 0 && guidance < gate && gate < desk);
+  assert.match(app, /id="chat" hidden/);
+  assert.match(app, /购买后才能开始对话/);
+  assert.match(app, /不能开始对话，也不能接入自己的引擎/);
+  assert.match(app, /不会打开支付宝，也不会自动扣款/);
+  assert.match(app, /70 元[\s\S]*140 元[\s\S]*700 元[\s\S]*1400 元/);
+  assert.match(app, /if \(!chatAllowed\(board\)\)/);
+  assert.match(app, /还没有购买套餐，这次没有开始对话。/);
+  assert.equal(chatAllowed(null), false);
+  assert.equal(chatAllowed({ paid: true, turns: 3 }), false);
+  assert.equal(chatAllowed({ turns: 3, total: 0 }), false);
+  assert.equal(chatAllowed({ turns: 0, total: 70 }), false);
+  assert.equal(chatAllowed({ turns: 70, total: 70 }), true);
+  assert.equal(ownEngineAllowed({ turns: 0, total: 70 }), true);
+  assert.equal(ownEngineAllowed({ paid: true }), false);
+  assert.equal(showPurchaseGuidance(false, null), true);
+  assert.equal(showPurchaseGuidance(true, { turns: 0, total: 0 }), true);
+  assert.equal(showPurchaseGuidance(true, { turns: 70, total: 70 }), false);
+  assert.equal(showPurchaseGuidance(true, { paid: true, turns: 70 }), true);
 });

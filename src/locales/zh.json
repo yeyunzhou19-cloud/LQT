@@ -7740,6 +7740,7 @@
   "lingqitu.quota.cardTitle": "还没有可用的对话次数",
   "lingqitu.quota.cardBody": "买一个套餐，灵启途就能开始干活。",
   "lingqitu.pay.closed": "购买尚未开放",
+  "lingqitu.pay.gate": "还没有购买套餐，这次没有开始对话。",
   "lingqitu.quota.spentClosed": "额度用完了，这次没有扣额度。购买尚未开放。",
   "lingqitu.quota.cardBodyClosed": "还没有可用的对话次数。购买尚未开放。",
   "lingqitu.account.delete": "删除账户",

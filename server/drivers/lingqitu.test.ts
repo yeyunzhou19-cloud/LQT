@@ -1,7 +1,7 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderInstance } from "../contracts.ts";
-import { LINGQITU_QUOTA_SPENT } from "../../shared/lingqitu-service.ts";
+import { LINGQITU_QUOTA_SPENT, LINGQITU_UNPAID } from "../../shared/lingqitu-service.ts";
 import { recordEvents } from "../testing/events.ts";
 import { createLingqituPasses, createLingqituRuntime, LingqituDriver } from "./lingqitu.ts";
 
@@ -29,6 +29,7 @@ describe("灵启途 driver", () => {
   let seen: Seen[];
   let session: string;
   let quotaLeft: boolean;
+  let unpaid: boolean;
   let rounds: Array<(res: ServerResponse) => void>;
   let instances: ProviderInstance[];
   let issued: string[];
@@ -38,6 +39,7 @@ describe("灵启途 driver", () => {
     issued = [];
     session = SESSION;
     quotaLeft = true;
+    unpaid = false;
     rounds = [];
     instances = [];
     let tasks = 0;
@@ -52,7 +54,7 @@ describe("灵启途 driver", () => {
         return pass;
       };
       if (entry.path === "/api/cloud/tasks") {
-        if (!quotaLeft) return json(res, 200, { ok: false, message: "额度已用完。", turns: 0, total: 0 });
+        if (!quotaLeft) return json(res, 200, { ok: false, message: unpaid ? LINGQITU_UNPAID : "额度已用完。", turns: 0, total: unpaid ? 0 : 70, ...(unpaid ? { paid: false } : {}) });
         const id = `t${++tasks}`;
         return json(res, 200, { ok: true, task: { id }, pass: passFor(id) });
       }
@@ -151,6 +153,19 @@ describe("灵启途 driver", () => {
       expect(JSON.stringify(recorder.events)).toContain("请先在灵启途登录。");
     } finally { recorder.stop(); }
     expect(seen).toEqual([]);
+  });
+
+  it("does not call the model when the account has never been granted quota", async () => {
+    quotaLeft = false;
+    unpaid = true;
+    const instance = await create();
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: "th", text: "你好" });
+      await recorder.until(event => event.type === "turn.completed");
+      expect(JSON.stringify(recorder.events)).toContain(LINGQITU_UNPAID);
+    } finally { recorder.stop(); }
+    expect(seen.some(entry => entry.path === "/v1/responses")).toBe(false);
   });
 
   it("fails a turn refused for an empty balance with the one line the chat offers to buy on", async () => {

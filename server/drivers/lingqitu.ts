@@ -6,6 +6,7 @@ import {
   LINGQITU_LOCAL_US_ORIGIN,
   LINGQITU_PRODUCT_NAME,
   LINGQITU_QUOTA_SPENT,
+  LINGQITU_UNPAID,
   LINGQITU_SITE_ORIGIN,
   LINGQITU_US_ORIGIN,
   lingqituTaskUrl,
@@ -38,6 +39,7 @@ interface Answer {
   ok?: unknown;
   message?: unknown;
   pass?: unknown;
+  paid?: unknown;
   task?: { id?: unknown };
   turns?: unknown;
 }
@@ -62,6 +64,7 @@ async function post(url: string, session: string, body: object, fetchImpl: typeo
 
 function refusal({ status, body }: Reply): Error {
   if (status === 401) return new Error(SIGNED_OUT);
+  if (body.paid === false) return new Error(LINGQITU_UNPAID);
   if (typeof body.turns === "number") return new Error(LINGQITU_QUOTA_SPENT);
   return new Error(typeof body.message === "string" && body.message ? body.message : NETWORK);
 }

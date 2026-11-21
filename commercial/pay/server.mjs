@@ -30,7 +30,9 @@
  * - LINGQITU_ALIPAY_APP_ID
  * - LINGQITU_ALIPAY_PRIVATE_KEY: application private key. PEM (PKCS#8 or PKCS#1), or headerless PKCS#8.
  * - LINGQITU_ALIPAY_PUBLIC_KEY: Alipay public key. PEM, or headerless SPKI. Also verifies notifies.
- * Notify URL is https://vgyryo.com/api/alipay/notify. Browser return is https://vgyryo.com/app/. */
+ * Notify URL is https://vgyryo.com/api/alipay/notify. Browser return is https://vgyryo.com/app/.
+ * An account with no granted quota may register and sign in. It cannot open a chat task or connect an engine.
+ * Quota granted by a verified notify, while checkout is open, is what marks the account paid. */
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -42,6 +44,7 @@ import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesk
 import { PASS_TTL_MS, privateKey, publicKey, readAwake, readUsage, signPass } from "../pass.mjs";
 import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
+import { UNPAID_CHAT, UNPAID_ENGINE, accountPaid } from "../payment-gate.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 
 /** Shared with `GET /api/packages`. Closed means a verified notify changes neither the order nor the balance. */
@@ -261,6 +264,15 @@ function userFrom(authorization) {
 
 /** The /terms/ and /privacy/ revision a new account agrees to; bump it whenever either page changes. */
 const TERMS_VERSION = "2026-11-11";
+
+function presentUser(user) {
+  return user ? { ...user, paid: accountPaid(user) } : user;
+}
+
+function chatRefusal(user) {
+  const paid = accountPaid(user);
+  return { status: 200, body: { ok: false, paid, message: paid ? "额度已用完。" : UNPAID_CHAT, turns: user.turns, total: user.total } };
+}
 
 function newUser(email, phone) {
   const user = { id: crypto.randomUUID(), email, phone, createdAt: new Date().toISOString(), turns: 0, total: 0 };
@@ -493,27 +505,27 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       const user = newUser(email, "");
       user.terms = { version: TERMS_VERSION, at: new Date(now).toISOString() };
       users.set(email, { password: hashPassword(password), userId: user.id });
-      return { status: 200, body: { ok: true, token: openSession(user), user } };
+      return { status: 200, body: { ok: true, token: openSession(user), user: presentUser(user) } };
     }
     const user = row ? usersById.get(row.userId) : null;
     if (!user) return { status: 400, body: { ok: false, message: "验证码不对或已过期" } };
     row.password = hashPassword(password);
     for (const [key, userId] of sessions) if (userId === user.id) sessions.delete(key);
-    return { status: 200, body: { ok: true, token: openSession(user), user } };
+    return { status: 200, body: { ok: true, token: openSession(user), user: presentUser(user) } };
   }
   if (method === "POST" && path === "/api/auth/login") {
     const email = String(body.email ?? "").trim().toLowerCase();
     const row = users.get(email);
     const user = row && passwordMatches(row.password, String(body.password ?? "")) ? usersById.get(row.userId) : null;
     if (!user) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    return { status: 200, body: { ok: true, token: openSession(user), user } };
+    return { status: 200, body: { ok: true, token: openSession(user), user: presentUser(user) } };
   }
   if (method === "POST" && path === "/api/auth/code" && testPhoneCodes) {
     const phone = String(body.phone ?? "");
     const code = String(body.code ?? "");
     if (!/^1\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
     const user = newUser("", phone);
-    return { status: 200, body: { ok: true, token: openSession(user), user } };
+    return { status: 200, body: { ok: true, token: openSession(user), user: presentUser(user) } };
   }
   if (method === "POST" && path === "/api/auth/logout") {
     const raw = String(authorization ?? "").replace(/^Bearer /, "");
@@ -537,7 +549,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   if (method === "GET" && path === "/api/auth/me") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    return { status: 200, body: { ok: true, user } };
+    return { status: 200, body: { ok: true, user: presentUser(user) } };
   }
   if (method === "POST" && path === "/api/orders") {
     const sessionUser = userFrom(authorization);
@@ -578,20 +590,32 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     releaseStale(user.id, now, awakeMsPerUnit);
     const mine = [...tasks.values()].filter((task) => task.userId === user.id && task.kind !== "helper" && task.kind !== "awake").map(({ id, title, body: text, status }) => ({ id, title, body: text, status }));
-    return { status: 200, body: { ok: true, tasks: mine, turns: user.turns, total: user.total } };
+    return { status: 200, body: { ok: true, tasks: mine, turns: user.turns, total: user.total, paid: accountPaid(user) } };
+  }
+  if (method === "GET" && path === "/api/cloud/engines") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const paid = accountPaid(user);
+    return { status: 200, body: { ok: true, paid, allowed: paid } };
+  }
+  if (method === "POST" && path === "/api/cloud/engines") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (!accountPaid(user)) return { status: 402, body: { ok: false, paid: false, allowed: false, message: UNPAID_ENGINE } };
+    return { status: 200, body: { ok: true, paid: true, allowed: true } };
   }
   if (method === "POST" && path === "/api/cloud/tasks") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     releaseStale(user.id, now, awakeMsPerUnit);
-    if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
+    if (user.turns < TASK_HOLD) return chatRefusal(user);
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     const helper = body.kind === "helper";
     if (helper && helpersToday(user.id, now) >= HELPER_DAILY) return { status: 429, body: { ok: false, message: "网络错误，稍后重试" } };
     const hold = helper ? 0 : TASK_HOLD;
     const frozen = freezeBalance(user, hold, now);
-    if (!frozen.ok) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
+    if (!frozen.ok) return chatRefusal(user);
     const task = {
       id: crypto.randomUUID(),
       userId: user.id,
