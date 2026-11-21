@@ -53,8 +53,8 @@
       .tabs button[aria-selected="true"] { background: var(--bg); color: var(--indigo-700); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
       .stage-title { margin: 24px 0 0; font-size: 17px; font-weight: 700; }
       label { display: block; margin-top: 16px; color: var(--ink); font-size: 14px; font-weight: 600; }
-      input, textarea { display: block; width: 100%; min-height: 48px; margin-top: 6px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); font-size: 16px; font-weight: 400; }
-      input:focus, textarea:focus { border-color: var(--indigo-600); outline: none; box-shadow: 0 0 0 3px var(--indigo-100); }
+      input, textarea, select { display: block; width: 100%; min-height: 48px; margin-top: 6px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); font-size: 16px; font-weight: 400; }
+      input:focus, textarea:focus, select:focus { border-color: var(--indigo-600); outline: none; box-shadow: 0 0 0 3px var(--indigo-100); }
       .with-button { display: flex; gap: 8px; margin-top: 6px; }
       .with-button input { margin-top: 0; }
       .with-button button { flex: none; min-width: 112px; }
@@ -170,12 +170,39 @@
           <p class="empty-quota" id="empty-quota" hidden>还没有可用的对话次数。购买尚未开放。</p>
         </section>
 
+        <section class="card section" id="own-engine" hidden aria-labelledby="own-engine-title">
+          <h2 id="own-engine-title">接入自己的引擎</h2>
+          <p class="quiet">购买之后可以接入一个兼容接口。密钥只留在这台设备上，不会交给账户服务。用自己的接口发起对话，同样扣一次额度。</p>
+          <p class="quiet" id="own-engine-saved" hidden></p>
+          <form id="own-engine-form">
+            <label>显示名称（可选）<input name="name" maxlength="80" autocomplete="off" /></label>
+            <label>接口地址<input name="baseUrl" type="url" inputmode="url" placeholder="https://example.com/v1" required autocomplete="off" /></label>
+            <label>协议
+              <select name="protocol">
+                <option value="openai">OpenAI 兼容</option>
+                <option value="anthropic">Anthropic 兼容</option>
+                <option value="gemini">Gemini 兼容</option>
+                <option value="openai_responses">Responses 兼容</option>
+              </select>
+            </label>
+            <label>模型标识<input name="model" maxlength="128" autocomplete="off" required /></label>
+            <label>密钥<input name="key" type="password" autocomplete="off" required /></label>
+            <button class="btn wide" type="submit">保存到这台设备</button>
+            <p class="note" id="own-engine-note" role="status"></p>
+          </form>
+          <button class="ghost" id="own-engine-clear" type="button" hidden>从这台设备移除</button>
+        </section>
+
         <section class="card chat section" id="chat" hidden aria-label="对话">
           <p class="quiet">对话记录保存在国内，同一账号换一台设备可以接着聊。</p>
           <div class="log" id="log" aria-live="polite">
             <p class="hello" id="hello">跟灵启途说一件事就好。</p>
           </div>
           <form class="composer" id="composer">
+            <div class="row" id="engine-mode" hidden>
+              <label class="agree"><input type="radio" name="engineMode" value="company" checked /> 灵启途</label>
+              <label class="agree"><input type="radio" name="engineMode" value="own" /> <span id="engine-mode-name"></span></label>
+            </div>
             <label for="draft">要办什么？</label>
             <textarea id="draft" name="draft" placeholder="例如：帮我把这周要做的事排个先后"></textarea>
             <div class="row">
@@ -187,7 +214,8 @@
       </section>
     </main>
     <script type="module">
-      import { accountPaid, chatAllowed, chatUrl, conversationIdOf, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
+      import { accountPaid, chatAllowed, chatUrl, conversationIdOf, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf, ownEngineAllowed } from "./pay.js"
+      import { clearOwnEngine, connectOwnEngine, publicOwnEngine, readOwnEngine, runOwnEngineTurn } from "./own-engine.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -196,6 +224,7 @@
       const SUBMIT = { login: "/api/auth/login", register: "/api/auth/register", reset: "/api/auth/reset" }
       const LABEL = { login: "登录", register: "注册", reset: "重设密码并登录" }
       const ends = endpoints(location.hostname)
+      const allowLoopback = location.hostname === "localhost" || location.hostname === "127.0.0.1"
       const history = []
       let conversationId = ""
       let token = readToken()
@@ -229,6 +258,18 @@
       document.querySelector("#composer").addEventListener("submit", (event) => {
         event.preventDefault()
         void sendDraft()
+      })
+      document.querySelector("#own-engine-form").addEventListener("submit", (event) => {
+        event.preventDefault()
+        void saveEngine()
+      })
+      document.querySelector("#own-engine-clear").addEventListener("click", () => {
+        clearOwnEngine(localStorage)
+        document.querySelector("#own-engine-note").textContent = "已从这台设备移除。"
+        document.querySelector("#own-engine-note").classList.remove("error")
+        const company = document.querySelector("input[name=engineMode][value=company]")
+        if (company) company.checked = true
+        paintOwnEngine()
       })
       document.querySelector("#refresh-pay").addEventListener("click", () => {
         void refreshPay()
@@ -323,6 +364,7 @@
         await postJson(ends.pay + "/api/auth/logout", {}, token)
         localStorage.removeItem(SESSION_KEY)
         sessionStorage.removeItem(ORDER_KEY)
+        clearOwnEngine(localStorage)
         token = ""
         userId = ""
         board = null
@@ -459,6 +501,48 @@
         document.querySelector("#purchase-lead").hidden = !guidance
         document.querySelector("#purchase-title").textContent = guidance ? "购买后才能开始对话" : "套餐"
         document.querySelector("#chat").hidden = !chatAllowed(board)
+        paintOwnEngine()
+      }
+
+      function paintOwnEngine() {
+        const saved = publicOwnEngine(readOwnEngine(localStorage, allowLoopback))
+        const line = document.querySelector("#own-engine-saved")
+        const clear = document.querySelector("#own-engine-clear")
+        const mode = document.querySelector("#engine-mode")
+        document.querySelector("#own-engine").hidden = !ownEngineAllowed(board)
+        if (!saved) {
+          line.hidden = true
+          clear.hidden = true
+          mode.hidden = true
+          return
+        }
+        line.hidden = false
+        line.textContent = "当前接口：" + saved.name
+        clear.hidden = false
+        mode.hidden = !chatAllowed(board)
+        document.querySelector("#engine-mode-name").textContent = saved.name
+      }
+
+      async function saveEngine() {
+        const form = document.querySelector("#own-engine-form")
+        const note = document.querySelector("#own-engine-note")
+        const field = (name) => {
+          const input = form.elements.namedItem(name)
+          return input && "value" in input ? input.value : ""
+        }
+        const result = await connectOwnEngine({
+          fetchImpl: fetch,
+          payOrigin: ends.pay,
+          token,
+          allowLoopback,
+          store: localStorage,
+          engine: { name: field("name"), baseUrl: field("baseUrl"), protocol: field("protocol"), model: field("model"), key: field("key") },
+        })
+        const secret = form.elements.namedItem("key")
+        if (secret && "value" in secret) secret.value = ""
+        note.textContent = result.ok ? "已保存在这台设备上。" : (result.message || "网络错误，稍后重试")
+        note.classList.toggle("error", !result.ok)
+        paintOwnEngine()
       }
 
       function clearChat() {
@@ -504,7 +588,22 @@
         draft.value = ""
         history.push({ role: "user", content: text })
         appendTurn("我", text, true)
-        const node = appendTurn("灵启途", "", false)
+        const mode = document.querySelector("#engine-mode")
+        const ownBox = document.querySelector("input[name=engineMode][value=own]")
+        const ownSelected = Boolean(mode && !mode.hidden && ownBox && ownBox.checked)
+        const own = ownSelected ? readOwnEngine(localStorage, allowLoopback) : null
+        const node = appendTurn(own ? (own.name || own.model) : "灵启途", "", false)
+        if (ownSelected && !own) {
+          node.textContent = "请重新接入你的接口。"
+          return
+        }
+        if (own) {
+          const result = await runOwnEngineTurn({ fetchImpl: fetch, payOrigin: ends.pay, token, allowLoopback, engine: own, messages: history })
+          node.textContent = result.ok ? result.text : (result.message || "网络错误，稍后重试")
+          if (result.ok) history.push({ role: "assistant", content: result.text })
+          await refreshQuota()
+          return
+        }
         const result = await postJson(chatUrl(ends.pay), conversationId ? { message: text, conversationId } : { message: text }, token)
         const choice = result && result.choices && result.choices[0]
         const spoken = choice && choice.message && typeof choice.message.content === "string" ? choice.message.content.trim() : ""

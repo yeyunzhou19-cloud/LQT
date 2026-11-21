@@ -9,6 +9,7 @@ import { LingqituAccountPanel, LingqituDesktops } from "./LingqituAccount";
 import { useOwnEnginesOpen } from "@/lib/chat-payment-gate";
 import { settingsHiddenUntilPaid } from "../../shared/payment-gate";
 import { EnginesSettings } from "./EnginesSettings";
+import { OwnEngineConnect } from "./OwnEngineConnect";
 import { KeysPage } from "./keys/KeysPage";
 import { KEY_CATALOG, keyMatches, keySection, type KeyEntry } from "./keys/key-catalog";
 import { openKeySettings, useKeyFocus } from "./keys/key-focus";
@@ -437,7 +438,7 @@ export function SettingsModal() {
         return enginesOpen ? <KeysPage /> : <LingqituAccountPanel />;
       case "decisionModel": return <AdminOnly><DecisionModelSettings /></AdminOnly>;
       case "imageGeneration": return <AdminOnly><ImageGenerationSettings /></AdminOnly>;
-      case "engines": return enginesOpen ? <EnginesSettings /> : <LingqituAccountPanel />;
+      case "engines": return enginesOpen ? <><OwnEngineConnect /><EnginesSettings /></> : <LingqituAccountPanel />;
       case "backups": return <AdminOnly><WorkspaceBackupSettings /><CompanyBackupSettings /></AdminOnly>;
       case "import": return <AdminOnly><ImportSettings /></AdminOnly>;
       case "companion":

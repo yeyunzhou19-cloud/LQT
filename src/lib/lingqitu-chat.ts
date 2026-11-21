@@ -4,6 +4,7 @@ import {
   type LingqituChatTurn,
 } from "../../shared/lingqitu-service";
 import { messageFromBody } from "../../shared/chat-completion-text";
+import { clearOwnEngine } from "./own-engine";
 import { randomUuid } from "./random-uuid";
 
 export function lingqituPayOrigin(): string {
@@ -73,6 +74,7 @@ export async function signOutOfLingqitu(): Promise<void> {
   for (const key of [SESSION_KEY, USER_KEY, ORDER_KEY]) {
     try { localStorage.removeItem(key); } catch {}
   }
+  try { clearOwnEngine(localStorage); } catch { /* the page store may already be gone */ }
 }
 
 export function rememberLingqituUserId(accountId: string): void {

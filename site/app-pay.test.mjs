@@ -106,6 +106,13 @@ test("the web app posts hosted chat to Shenzhen and buys with the signed-in orde
   assert.match(app, /register" \? \{ email, password, code, agreed: true \}/);
   assert.equal(/ends\.us\)[^\n]*token/.test(app), false);
   assert.equal(/gpt-|claude|模型选择/.test(app), false);
+  assert.match(app, /id="own-engine" hidden/);
+  assert.match(app, /ownEngineAllowed\(board\)/);
+  assert.match(app, /密钥只留在这台设备上/);
+  assert.match(app, /from "\.\/own-engine\.js"/);
+  assert.equal(app.includes("op-5-5"), false);
+  assert.match(app, /value="company" checked/);
+  assert.match(app, /appendTurn\("我", text, true\)/);
 });
 
 test("hosts, package turns, and the Alipay link stay narrow", () => {
