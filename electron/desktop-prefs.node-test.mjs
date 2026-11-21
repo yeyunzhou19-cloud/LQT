@@ -185,6 +185,17 @@ test("the app language picked on any page of the window is the one every page re
   assert.equal(broken.language("local"), null);
 });
 
+test("a Windows desktop with nothing picked speaks Chinese, and macOS and Linux still follow the system", () => {
+  const app = { isReady: () => true, getLocale: () => "en-US", getPath: () => "/unused" };
+  const quiet = (record = null) => createDesktopPrefs({ read: () => record, write: () => {} });
+  assert.equal(createDesktopText(app, quiet(), "win32").language(), "zh");
+  assert.equal(createDesktopText({ ...app, isReady: () => false }, quiet(), "win32").language(), "zh");
+  assert.equal(createDesktopText(app, quiet({ language: "" }), "win32").language(), "en");
+  assert.equal(createDesktopText(app, quiet({ language: "de" }), "win32").language(), "de");
+  assert.equal(createDesktopText(app, quiet(), "darwin").language(), "en");
+  assert.equal(createDesktopText(app, quiet(), "linux").language(), "en");
+});
+
 test("main's own words read this desktop's record from its userData folder, and follow the system's language until a pick", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "lingqitu-desktop-text-"));
   try {

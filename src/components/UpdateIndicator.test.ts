@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setLocale } from "@/lib/i18n";
 import type { UpdaterState } from "@/lib/updater";
 import { UpdateIndicator, updateIndicatorLabel, updateIndicatorShown } from "./UpdateIndicator";
 import { updateHasButton } from "./SidebarProfileMenu";
@@ -120,6 +121,18 @@ describe("the update card", () => {
     await emit({ status: "downloaded", version: "0.2.0", installMode: "restart", installsByItself: false });
     expect(card()!.textContent).toContain("灵启途 closes and reopens in a moment.");
     expect(card()!.textContent).not.toContain("by itself");
+  });
+
+  it("says the phase-1 Windows installer may be unsigned, and stays quiet on a Mac", async () => {
+    (window as unknown as { ogb: { platform?: string } }).ogb.platform = "win32";
+    setLocale("zh");
+    await emit({ status: "downloaded", version: "0.2.0" });
+    await act(async () => button()!.click());
+    expect(card()!.textContent).toContain("阶段一的 Windows 安装包可能没有数字签名。Windows 可能提示未知发布者。");
+    setLocale("en");
+    (window as unknown as { ogb: { platform?: string } }).ogb.platform = "darwin";
+    await emit({ status: "downloaded", version: "0.2.0" });
+    expect(card()!.querySelector("[data-windows-unsigned-installer]")).toBeNull();
   });
 
   it("offers Install where a terminal finishes the update", async () => {

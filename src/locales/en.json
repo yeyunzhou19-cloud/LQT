@@ -1848,6 +1848,7 @@
   "settings.updates.latest": "You're on the latest version we know of.",
   "settings.updates.restart": "Restart and install",
   "settings.updates.check": "Check for updates",
+  "settings.updates.unsigned": "The phase-1 Windows installer may be unsigned. Windows may say the publisher is unknown.",
   "settings.diagnostics.title": "Diagnostics",
   "settings.diagnostics.subtitle": "Versions, which settings are on or off, and the end of the app's logs with secrets removed. Review the file before sharing it.",
   "settings.diagnostics.aria": "Export diagnostics to a text file",

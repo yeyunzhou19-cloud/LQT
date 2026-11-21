@@ -9,6 +9,7 @@ import { productName } from "../lib/brand";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
+import { WindowsInstallerNotice } from "./WindowsInstallerNotice";
 
 export function updateIndicatorShown(state: UpdaterState | null): boolean {
   return Boolean(state && ["downloading", "preparing", "downloaded", "installing"].includes(state.status));
@@ -242,6 +243,7 @@ export function UpdateCard({
         )}
 
         <p id="update-card-note" className="mt-4 text-[13px] leading-5 text-ink-secondary">{note}</p>
+        <WindowsInstallerNotice className="mt-2 text-[13px] leading-5 text-ink-secondary" />
 
         <div className="mt-5 flex items-center justify-end gap-2">
           <button

@@ -9,6 +9,7 @@ import { onboardingHints } from "./onboarding-record.mjs";
 import { DEFAULT_TALK_KEY, isTalkKey } from "./talk-keys.mjs";
 import { createUpdatesConsent, parseUpdatesConsent, registerUpdatesConsent } from "./updates-consent.mjs";
 import { accountFullName } from "./system-name.mjs";
+import { phase1DesktopLanguage } from "./windows-phase.mjs";
 
 export { DESKTOP_PORTS } from "./desktop-ports.mjs";
 /** The only notices a page may record, so no page can write anything else into the file. */
@@ -61,8 +62,9 @@ function parse(raw) {
 
 /** Main's own words in the language this desktop's record keeps, with that record as `prefs`. Electron knows the
  * system's language only once the app is ready. */
-export function createDesktopText(app, prefs = createDesktopPrefs(jsonFile(path.join(app.getPath("userData"), "desktop-prefs.json")))) {
-  return Object.assign(nativeText.createNativeText({ saved: prefs.language(), system: () => (app.isReady() ? app.getLocale() : "") }), { prefs });
+export function createDesktopText(app, prefs = createDesktopPrefs(jsonFile(path.join(app.getPath("userData"), "desktop-prefs.json"))), platform = process.platform) {
+  const system = () => phase1DesktopLanguage(platform, prefs.language()) ?? (app.isReady() ? app.getLocale() : "");
+  return Object.assign(nativeText.createNativeText({ saved: prefs.language(), system }), { prefs });
 }
 
 export function relabelDesktop({ menu, trays, window, title, badge }) {
