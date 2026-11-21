@@ -4,6 +4,7 @@ import { updaterMessage, useUpdaterState } from "@/lib/updater";
 import { productName } from "../lib/brand";
 import { t } from "@/lib/i18n";
 import { NoticeToast } from "./NoticeCard";
+import { WindowsInstallerNotice } from "./WindowsInstallerNotice";
 
 const primaryAction =
   "flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent py-1.5 text-[13px] font-medium text-white transition-colors disabled:cursor-default disabled:bg-control disabled:text-ink-secondary";
@@ -99,6 +100,7 @@ export function UpdateBanner({ sidebarIndicator = false }: UpdateBannerProps) {
           <div className="mt-0.5 text-[13px] text-ink-secondary" title={subtitle}>
             {subtitle}
           </div>
+          <WindowsInstallerNotice className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary" />
         </div>
         {!installing && (
           <button

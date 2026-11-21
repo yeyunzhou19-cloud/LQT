@@ -21,8 +21,10 @@ import { setPinnedCircles, setUniversalPins, usePinnedCircles, useUniversalPins 
 import { setShowRunCard, useShowRunCard } from "@/lib/run-card-preferences";
 import { parseSendKey, SEND_KEYS, sendKeyLabel, setSendKey, useSendKey } from "@/lib/send-key";
 import { alternateSendLabel, parseFollowUpDefault, setFollowUpDefault, useFollowUpDefault } from "@/lib/follow-up";
+import { phase1WindowsDesktop } from "../../electron/windows-phase.mjs";
 import { effectiveLanguage, setLanguageChoice, useLanguageChoice } from "@/lib/language-preference";
 import { Select } from "./Select";
+import { WindowsInstallerNotice } from "./WindowsInstallerNotice";
 
 export function UpdatesRow({ title = t("settings.updates.title") }: { title?: string }) {
   const s = useUpdaterState();
@@ -51,8 +53,13 @@ export function UpdatesRow({ title = t("settings.updates.title") }: { title?: st
                 : s.status === "error"
                   ? t("settings.updates.failed", { message: updaterMessage(s) ?? t("settings.updates.unknownError") })
                   : t("settings.updates.latest");
+  const unsigned = typeof window !== "undefined" && phase1WindowsDesktop(window.ogb?.platform);
   return (
-    <SettingRow title={title} subtitle={label}>
+    <SettingRow
+      title={title}
+      subtitle={label}
+      message={unsigned ? <WindowsInstallerNotice className="text-[12px] leading-relaxed text-ink-secondary" /> : undefined}
+    >
       <button
         onClick={() => {
           if (s.status === "downloaded") return void updater.install();

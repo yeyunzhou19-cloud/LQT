@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { phase1DesktopLanguage } from "../../electron/windows-phase.mjs";
 import { loadLocale } from "@/lib/i18n";
 
 export const LANGUAGE_KEY = "lingqitu-language";
@@ -43,8 +44,8 @@ export function languageChoice(): string | null {
   return bridge ? desktopChoice(bridge) : storedChoice();
 }
 
-export function effectiveLanguage(choice: string | null, serverDefault: string | undefined): string {
-  return choice ?? serverDefault ?? "";
+export function effectiveLanguage(choice: string | null, serverDefault: string | undefined, platform: string | undefined = globalThis.window?.ogb?.platform): string {
+  return phase1DesktopLanguage(platform, choice) ?? choice ?? serverDefault ?? "";
 }
 
 export function localeTag(language: string, system: string | undefined = globalThis.navigator?.language): string | undefined {

@@ -3,6 +3,7 @@ import vm from "node:vm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "@/lib/i18n";
 import type { UpdaterState } from "@/lib/updater";
 
 const fixture = vi.hoisted(() => ({ state: { status: "idle" } as UpdaterState }));
@@ -11,7 +12,7 @@ vi.mock("@/lib/updater", async (original) => ({ ...(await original<typeof import
 vi.mock("../lib/brand", () => ({ brand: () => ({ name: "lingqitu" }), productName: () => "lingqitu" }));
 import { UpdateBanner } from "./UpdateBanner";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { setLocale("en"); vi.unstubAllGlobals(); });
 function render(state: UpdaterState, window: object = { ogb: { updater: {} } }, sidebarIndicator = false) {
   fixture.state = state;
   vi.stubGlobal("window", window);
@@ -66,6 +67,14 @@ describe("UpdateBanner", () => {
     expect(html).toContain("lingqitu installs it by itself the next time you");
     expect(html).toContain("Restart to update");
     expect(render({ status: "downloaded", version: "0.2.0", installMode: "handoff", installsByItself: true })).not.toContain("by itself");
+  });
+
+  it("says the phase-1 Windows installer may be unsigned while an update is ready to install", () => {
+    setLocale("zh");
+    const html = render({ status: "downloaded", version: "0.2.0" }, { ogb: { platform: "win32", updater: {} } });
+    expect(html).toContain("data-windows-unsigned-installer");
+    expect(html).toContain("阶段一的 Windows 安装包可能没有数字签名。Windows 可能提示未知发布者。");
+    expect(render({ status: "downloaded", version: "0.2.0" }, { ogb: { platform: "linux", updater: {} } })).not.toContain("data-windows-unsigned-installer");
   });
 
   it("offers restart only after native preparation is complete", () => {

@@ -81,6 +81,16 @@ describe("app language preference", () => {
     setLocale("en");
   });
 
+  it("uses Chinese on the Windows desktop until a language is picked, and leaves macOS and Linux on the server or the system", async () => {
+    const preference = await import("./language-preference");
+    expect(preference.effectiveLanguage(null, "fr", "win32")).toBe("zh");
+    expect(preference.effectiveLanguage(null, undefined, "win32")).toBe("zh");
+    expect(preference.effectiveLanguage("", "fr", "win32")).toBe("");
+    expect(preference.effectiveLanguage("en", "zh", "win32")).toBe("en");
+    expect(preference.effectiveLanguage(null, "fr", "darwin")).toBe("fr");
+    expect(preference.effectiveLanguage(null, undefined, "linux")).toBe("");
+  });
+
   it("starts in Chinese until this device picks one, and an explicit system choice follows the browser", async () => {
     const preference = await import("./language-preference");
     expect(preference.startupLocaleTag("de-DE")).toBe("zh");
