@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, Loader2, MonitorX } from "lucide-react";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { t } from "@/lib/i18n";
-import { requestLocalComputerNod } from "@/lib/local-computer-nod";
+import { allowLocalExecutionTurnOn } from "@/lib/local-execution";
 import { productName } from "@/lib/brand";
 
 /** On a PC whose screen control isn't running: that bots, and the person's Cloud's bots, can't use its apps and screen,
@@ -15,7 +15,11 @@ export function WindowsLocalControl() {
   if (capabilities.host.platform !== "win32" || local.reasonCode === "remote-server" || local.available) return null;
 
   const start = async () => {
-    if (!(await requestLocalComputerNod())) return;
+    const gate = await allowLocalExecutionTurnOn();
+    if (!gate.ok) {
+      if (gate.message) setError(gate.message);
+      return;
+    }
     setPending(true);
     setError(null);
     try {

@@ -11,7 +11,7 @@ import {
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { requestLocalComputerNod } from "@/lib/local-computer-nod";
+import { allowLocalExecutionTurnOn } from "@/lib/local-execution";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 
 const LINUX_GUIDE_URL =
@@ -37,7 +37,13 @@ export function LinuxLocalControl() {
 
   const run = async (action: "enable" | "disable" | "retry") => {
     if (!window.ogb?.localControl) return;
-    if (action === "enable" && !(await requestLocalComputerNod())) return;
+    if (action === "enable") {
+      const gate = await allowLocalExecutionTurnOn();
+      if (!gate.ok) {
+        if (gate.message) setError(gate.message);
+        return;
+      }
+    }
     setPending(action);
     setError(null);
     try {

@@ -45,7 +45,10 @@
  * Quota granted by a verified notify, while checkout is open, is what marks the account paid.
  * POST /api/cloud/engines/turns freezes one dialogue for an engine the user runs themselves, and
  * POST /api/cloud/engines/turns/:id/settle charges that hold or refunds it. This process does not call
- * the user's upstream. A key, address, or message on those bodies is ignored and is not stored or returned. */
+ * the user's upstream. A key, address, or message on those bodies is ignored and is not stored or returned.
+ * Local execution of this computer stays off. Payment does not turn it on. POST /api/cloud/local-computer
+ * turns it on only when the body confirms the screenshot notice. An unpaid account is refused. The notice
+ * in that reply is product copy; this route does not change the terms or the privacy policy. */
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -62,6 +65,7 @@ import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversation
 import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "../lk666.mjs";
+import { decideLocalExecution, localExecutionDefault } from "../local-execution.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE, accountPaid, canStartChat } from "../payment-gate.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 
@@ -108,7 +112,8 @@ const computerRuns = new Map();
 const approvals = new Map();
 const awakeNotes = new Map();
 const conversations = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations };
+const localExecutions = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const NOD_CATEGORIES = new Set(["spend", "outbound", "delete"]);
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
@@ -319,6 +324,30 @@ function presentUser(user) {
 function chatRefusal(user) {
   const paid = accountPaid(user);
   return { status: 200, body: { ok: false, paid, message: paid ? "额度已用完。" : UNPAID_CHAT, turns: user.turns, total: user.total } };
+}
+
+function localExecutionResponse(user, confirm) {
+  const paid = accountPaid(user);
+  const stored = localExecutions.get(user.id) ?? localExecutionDefault();
+  const decision = decideLocalExecution({
+    paid,
+    enabled: stored.enabled === true,
+    confirmed: stored.confirmed === true,
+    confirm,
+  });
+  if (!paid) localExecutions.delete(user.id);
+  else if (confirm === true && decision.enabled === true) localExecutions.set(user.id, { enabled: true, confirmed: true });
+  return {
+    status: paid ? 200 : 402,
+    body: {
+      ok: decision.ok,
+      paid: decision.paid,
+      enabled: decision.enabled,
+      confirmed: decision.confirmed,
+      notice: decision.notice,
+      ...(decision.message ? { message: decision.message } : {}),
+    },
+  };
 }
 
 function newUser(email, phone) {
@@ -742,6 +771,11 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     if (!accountPaid(user)) return { status: 402, body: { ok: false, paid: false, allowed: false, message: UNPAID_ENGINE } };
     return { status: 200, body: { ok: true, paid: true, allowed: true } };
+  }
+  if ((method === "GET" || method === "POST") && path === "/api/cloud/local-computer") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    return localExecutionResponse(user, method === "POST" && body.confirm === true);
   }
   if (method === "POST" && path === "/api/cloud/engines/turns") {
     const user = userFrom(authorization);

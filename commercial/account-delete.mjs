@@ -13,6 +13,7 @@ export function deleteShenzhenAccount(tables, userId) {
   for (const [key, row] of tables.desktops) if (row.accountId === userId) tables.desktops.delete(key);
   deleteDomesticComputer(tables, userId);
   for (const [key, row] of tables.approvals) if (row.userId === userId) tables.approvals.delete(key);
+  tables.localExecutions?.delete(userId);
   for (const [key, task] of tables.tasks) if (task.userId === userId) tables.tasks.delete(key);
   if (tables.conversations) {
     for (const [key, row] of tables.conversations) if (row.userId === userId) tables.conversations.delete(key);

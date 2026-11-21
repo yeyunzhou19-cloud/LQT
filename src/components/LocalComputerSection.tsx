@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Card, CommandLine } from "./SettingsPrimitives";
 import { MacLocalControl } from "./MacLocalControl";
+import { LocalScreenshotCopy } from "./LocalComputerNod";
 import { Select } from "./Select";
 import { cn } from "@/lib/cn";
 import { localizeComputerProblem } from "@/lib/computer-messages";
@@ -1121,6 +1122,7 @@ export function LocalComputerSection() {
       />
 
       <MacLocalControl />
+      <LocalScreenshotCopy />
 
       {!cloudHome && <>
       <Card
