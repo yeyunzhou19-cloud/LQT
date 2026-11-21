@@ -13,6 +13,7 @@ test("the pay process serves only the web client files and CORS only for loopbac
   assert.equal(page.type, "text/html; charset=utf-8");
   assert.match(page.body.toString("utf8"), /id="computer" hidden/);
   assert.match(page.body.toString("utf8"), /id="chat" hidden/);
+  assert.match(page.body.toString("utf8"), /id="video" hidden/);
   assert.match(page.body.toString("utf8"), /from "\.\/client\.js"/);
   assert.equal(readWebClient("/app/index.html").type, "text/html; charset=utf-8");
   assert.match(readWebClient("/app/client.js").body.toString("utf8"), /chatUrl\(payOrigin\)/);
@@ -52,6 +53,7 @@ test("a local browser can open the client on the pay process and a foreign origi
     assert.match(html, /购买后才能开始对话/);
     assert.match(html, /id="chat" hidden/);
     assert.match(html, /id="computer" hidden/);
+    assert.match(html, /id="video" hidden/);
     assert.equal(html.includes("api.openai.com"), false);
     assert.equal(html.includes("us.vgyryo.com"), false);
 

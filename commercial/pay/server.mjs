@@ -26,6 +26,12 @@
  * GET /app/ serves the web and mobile-browser client from this process. Chat and the computer
  * frame stay on this origin. A loopback page may call this process directly; any other origin
  * receives no CORS headers.
+ * Video jobs are submitted and polled here: POST /api/cloud/videos, GET /api/cloud/videos/:id,
+ * POST /api/cloud/videos/:id/cancel. The media call uses LINGQITU_MEDIA_URL only when that URL
+ * is a public lk666 origin or loopback. An unpaid account is refused with purchase guidance.
+ * Quota uses the existing one-unit hold: frozen on submit, settled when the job finishes,
+ * refunded when it fails, is cancelled, or the hold expires. A failed media call does not call
+ * the US host. POST /api/video on that host remains as backup and is not the default.
  *
  * Required settings, exactly one of the two state backends:
  * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
@@ -69,12 +75,13 @@ import { PASS_TTL_MS, privateKey, publicKey, readAwake, readUsage, signPass } fr
 import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
+import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "../lk666.mjs";
 import { decideLocalExecution, localExecutionDefault } from "../local-execution.mjs";
 import { approvalView, decideNod, grantedApproval } from "../nod.mjs";
-import { UNPAID_CHAT, UNPAID_ENGINE, accountPaid, canStartChat } from "../payment-gate.mjs";
+import { UNPAID_CHAT, UNPAID_ENGINE, UNPAID_VIDEO, accountPaid, canStartChat } from "../payment-gate.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 import { loopbackCorsHeaders, readWebClient } from "./web-client.mjs";
 
@@ -424,6 +431,10 @@ function releaseStale(userId, now, rate) {
       task.awakeMs = elapsed;
       continue;
     }
+    if (task.kind === "video" && task.mediaStatus !== "done" && task.mediaStatus !== "failed") {
+      task.mediaStatus = "cancelled";
+      task.status = "done";
+    }
     if (task.hold > 0) release(task, 0, now);
   }
 }
@@ -440,7 +451,12 @@ function settleUsage(report, now) {
     completion_tokens: (task.usage?.completion_tokens ?? 0) + report.usage.completion_tokens,
   };
   if (task.kind === "video") {
+    if (task.mediaStatus === "done" || task.mediaStatus === "failed" || task.mediaStatus === "cancelled" || task.billed) {
+      task.status = "done";
+      return { status: 200, body: { ok: true } };
+    }
     task.status = "done";
+    task.mediaStatus = report.ok ? "done" : "failed";
     if (report.ok) {
       task.billed = true;
       if (task.hold > 0) release(task, task.hold, now);
@@ -648,6 +664,155 @@ export async function handleDomesticChat(method, path, body, authorization, now 
       total: signed.user.total,
     },
   };
+}
+
+const VIDEO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const videoBusy = new Set();
+const VIDEO_FAILED = "视频没有生成，额度已退回。";
+const VIDEO_CANCELLED = "已取消，额度已退回。";
+
+function videoIdFrom(raw) {
+  let id = "";
+  try { id = decodeURIComponent(String(raw ?? "")); } catch { return ""; }
+  return VIDEO_ID.test(id) ? id : "";
+}
+
+function videoRefusal(user) {
+  const paid = accountPaid(user);
+  return {
+    status: paid ? 200 : 402,
+    body: { ok: false, paid, message: paid ? "额度已用完。" : UNPAID_VIDEO, turns: user.turns, total: user.total },
+  };
+}
+
+function videoTask(user, id) {
+  const task = id ? tasks.get(id) : null;
+  if (!user || !task || task.userId !== user.id || task.kind !== "video") return null;
+  return task;
+}
+
+function videoClosed(task) {
+  return task.mediaStatus === "done" || task.mediaStatus === "failed" || task.mediaStatus === "cancelled";
+}
+
+function closeVideo(task, outcome, now) {
+  if (videoClosed(task)) {
+    task.status = "done";
+    return;
+  }
+  if (outcome === "done" && task.hold > 0 && !task.billed) {
+    release(task, task.hold, now);
+    task.billed = true;
+    task.mediaStatus = "done";
+  } else if (outcome === "done") {
+    task.billed = true;
+    task.mediaStatus = "done";
+  } else {
+    if (task.hold > 0 && !task.billed) release(task, 0, now);
+    task.mediaStatus = outcome === "cancelled" ? "cancelled" : "failed";
+  }
+  task.status = "done";
+}
+
+function videoBody(task, user) {
+  const status = task.mediaStatus === "done" || task.mediaStatus === "failed" || task.mediaStatus === "cancelled" ? task.mediaStatus : "pending";
+  return {
+    ok: true,
+    id: task.id,
+    status,
+    ...(status === "done" && typeof task.mediaResult === "string" ? { result: task.mediaResult } : {}),
+    ...(status === "failed" ? { message: VIDEO_FAILED } : {}),
+    ...(status === "cancelled" ? { message: VIDEO_CANCELLED } : {}),
+    turns: user.turns,
+    total: user.total,
+  };
+}
+
+async function refreshVideo(task, media, now) {
+  if (!task || videoClosed(task) || videoBusy.has(task.id) || !task.mediaId || typeof media?.fetch !== "function") return;
+  videoBusy.add(task.id);
+  try {
+    let row = null;
+    try { row = await media.fetch(task.mediaId); } catch { row = null; }
+    if (!row || row.status === "pending" || videoClosed(task)) return;
+    if (row.status === "done") {
+      if (typeof row.result !== "string" || !row.result.trim()) return;
+      task.mediaResult = row.result.slice(0, 4000);
+      closeVideo(task, "done", now);
+      return;
+    }
+    closeVideo(task, row.status === "cancelled" ? "cancelled" : "failed", now);
+  } finally {
+    videoBusy.delete(task.id);
+  }
+}
+
+/** Submit, poll, or cancel one video job. Null for every other route.
+ * `media` is the domestic interface. A missing or refused one does not call the US host. */
+export async function handleDomesticVideo(method, path, body, authorization, now = Date.now(), { media = null } = {}) {
+  const cancelMatch = method === "POST" ? path.match(/^\/api\/cloud\/videos\/([^/]+)\/cancel$/) : null;
+  const oneMatch = method === "GET" ? path.match(/^\/api\/cloud\/videos\/([^/]+)$/) : null;
+  const submit = method === "POST" && path === "/api/cloud/videos";
+  if (!submit && !oneMatch && !cancelMatch) return null;
+  const user = userFrom(authorization);
+  if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+  releaseStale(user.id, now, null);
+  if (oneMatch || cancelMatch) {
+    const task = videoTask(user, videoIdFrom((oneMatch ?? cancelMatch)[1]));
+    if (!task) return { status: 404, body: { ok: false, message: "没有这个视频。" } };
+    if (cancelMatch) {
+      if (videoClosed(task)) return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
+      if (typeof media?.cancel === "function" && task.mediaId) {
+        try { await media.cancel(task.mediaId); } catch { /* the hold is still refunded */ }
+      }
+      closeVideo(task, "cancelled", now);
+    } else await refreshVideo(task, media, now);
+    return { status: 200, body: videoBody(task, user) };
+  }
+  if (!canStartChat(user)) return videoRefusal(user);
+  const text = videoJobText(body?.job);
+  if (text.problem === "length") return { status: 400, body: { ok: false, message: "这段说明太长了。" } };
+  if (text.problem) return { status: 400, body: { ok: false, message: "先写要生成的视频。" } };
+  if (!media || media.configured !== true) {
+    return { status: 503, body: { ok: false, message: VIDEO_UNAVAILABLE, turns: user.turns, total: user.total } };
+  }
+  const frozen = freezeBalance(user, TASK_HOLD, now);
+  if (!frozen.ok) return videoRefusal(user);
+  const task = {
+    id: crypto.randomUUID(),
+    userId: user.id,
+    kind: "video",
+    title: "视频",
+    body: "",
+    status: "running",
+    openedAt: now,
+    hold: TASK_HOLD,
+    holdUntil: now + VIDEO_HOLD_MS,
+    charged: 0,
+    billed: false,
+    calls: 1,
+    reported: [],
+    usage: null,
+    holdParts: frozen.parts,
+    mediaStatus: "pending",
+  };
+  tasks.set(task.id, task);
+  let submitted = null;
+  try { submitted = await media.submit(text.job); } catch { submitted = null; }
+  if (!submitted || typeof submitted.id !== "string" || !submitted.id || submitted.id.length > 200) {
+    closeVideo(task, "failed", now);
+    tasks.delete(task.id);
+    return { status: 502, body: { ok: false, message: VIDEO_UNAVAILABLE, turns: user.turns, total: user.total } };
+  }
+  task.mediaId = submitted.id;
+  if (submitted.status === "done" && typeof submitted.result === "string" && submitted.result.trim()) {
+    task.mediaResult = submitted.result.slice(0, 4000);
+    closeVideo(task, "done", now);
+  } else if (submitted.status === "failed" || submitted.status === "cancelled") {
+    closeVideo(task, submitted.status === "cancelled" ? "cancelled" : "failed", now);
+  }
+  if (task.mediaStatus === "pending") domestic.wake(user.id, "task", now);
+  return { status: 200, body: videoBody(task, user) };
 }
 
 /** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet.
@@ -860,36 +1025,6 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const pass = signPass(key, { uid: user.id, tid: task.id, kind: task.kind }, now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
   }
-  if (method === "POST" && path === "/api/cloud/videos") {
-    const user = userFrom(authorization);
-    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    releaseStale(user.id, now, awakeMsPerUnit);
-    if (user.turns < TASK_HOLD) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
-    const key = payKeys().pass;
-    if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
-    const frozen = freezeBalance(user, TASK_HOLD, now);
-    if (!frozen.ok) return { status: 200, body: { ok: false, message: "额度已用完。", turns: user.turns, total: user.total } };
-    const task = {
-      id: crypto.randomUUID(),
-      userId: user.id,
-      kind: "video",
-      title: "视频",
-      body: "",
-      status: "running",
-      openedAt: now,
-      hold: TASK_HOLD,
-      holdUntil: now + VIDEO_HOLD_MS,
-      charged: 0,
-      billed: false,
-      calls: 1,
-      reported: [],
-      usage: null,
-      holdParts: frozen.parts,
-    };
-    tasks.set(task.id, task);
-    domestic.wake(user.id, "task", now);
-    return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass: signPass(key, { uid: user.id, tid: task.id, kind: "video" }, now), turns: user.turns, total: user.total } };
-  }
   if (method === "POST" && path === "/api/cloud/desktops") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
@@ -1018,6 +1153,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       return { status: 200, body: { ok: true, pass: signPass(key, { uid: user.id, tid: task.id, n, kind: task.kind }, now) } };
     }
     if (method === "POST" && taskMatch[2] === "settle") {
+      if (task.kind === "video") return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
       task.status = "done";
       if (task.hold > 0 && !task.billed) release(task, 0, now);
       return { status: 200, body: { ok: true, task: view() } };
@@ -1113,7 +1249,9 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     const awakeMsPerUnit = Number(env.LINGQITU_AWAKE_MS_PER_UNIT);
     const rate = Number.isInteger(awakeMsPerUnit) && awakeMsPerUnit > 0 ? awakeMsPerUnit : null;
     const now = Date.now();
+    const media = createDomesticMedia(env);
     let result = await handleDomesticChat(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { env });
+    result ??= await handleDomesticVideo(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { media });
     result ??= handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
       testPhoneCodes,
       mail: Boolean(mailer),

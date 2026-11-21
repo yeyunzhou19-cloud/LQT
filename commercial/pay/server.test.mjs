@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alipayCredentials, alipayPublicKey, alipayRequestSignContent, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
+import { createDomesticMedia, createMockMedia } from "../domestic-video.mjs";
 import { LOCAL_SCREENSHOT_NOTICE, UNPAID_LOCAL } from "../local-execution.mjs";
 import { NOD_REFUSED } from "../nod.mjs";
-import { UNPAID_CHAT, UNPAID_ENGINE } from "../payment-gate.mjs";
-import { accountComputerKept, completeAccountDelete, credit, grantPack, handleDomesticChat, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, tickAccountComputers, usDeleteOrigin } from "./server.mjs";
+import { UNPAID_CHAT, UNPAID_ENGINE, UNPAID_VIDEO } from "../payment-gate.mjs";
+import { accountComputerKept, completeAccountDelete, credit, grantPack, handleDomesticChat, handleDomesticVideo, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, tickAccountComputers, usDeleteOrigin } from "./server.mjs";
 import { alipayPagePayUrl } from "../../site/public/app/pay.js";
 
 const TEST_CODES = { testPhoneCodes: true };
@@ -439,33 +440,131 @@ test("Shenzhen keeps no words of a conversation, and drops any an older state fi
   assert.equal(board.includes("体检") || board.includes("一切正常"), false);
 });
 
-test("a video job freezes one unit at submit and settles or refunds from the US report", () => {
+test("an unpaid session cannot submit a video, and a paid session polls a mock job without the US host", async () => {
   const created = signUp("video@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const uid = created.body.user.id;
-  assert.equal(handlePay("POST", "/api/cloud/videos", { job: "一段产品视频" }, authorization).body.ok, false);
-  credit(uid, 1);
-  const opened = handlePay("POST", "/api/cloud/videos", { job: "一段产品视频" }, authorization);
+  const prompt = "一段产品视频";
+  let submits = 0;
+  const blocked = createMockMedia();
+  const unpaid = await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, authorization, clock, { media: blocked });
+  assert.equal(unpaid.status, 402);
+  assert.equal(unpaid.body.ok, false);
+  assert.equal(unpaid.body.paid, false);
+  assert.equal(unpaid.body.message, UNPAID_VIDEO);
+  assert.equal(unpaid.body.pass, undefined);
+  assert.equal(blocked.jobs.size, 0);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+  assert.equal(handlePay("POST", "/api/cloud/videos", { job: prompt }, authorization).status, 404);
+
+  credit(uid, 3);
+  const media = createMockMedia();
+  let frozenDuring = null;
+  const watching = {
+    configured: true,
+    async submit(job) {
+      submits += 1;
+      frozenDuring = handlePay("GET", "/api/board", {}, authorization).body.turns;
+      return media.submit(job);
+    },
+    fetch: (id) => media.fetch(id),
+    cancel: (id) => media.cancel(id),
+  };
+  const opened = await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, authorization, clock, { media: watching });
+  assert.equal(opened.status, 200);
   assert.equal(opened.body.ok, true);
-  assert.equal(opened.body.task.title, "视频");
-  assert.equal(opened.body.task.body, "");
-  assert.equal(JSON.stringify(opened.body).includes("产品视频"), false);
-  assert.equal(opened.body.turns, 0);
-  const pass = readPass(passKey, opened.body.pass);
-  assert.equal(pass.kind, "video");
-  assert.equal(handlePay("POST", `/api/cloud/tasks/${pass.tid}/pass`, {}, authorization).status, 429);
+  assert.equal(opened.body.status, "pending");
+  assert.equal(opened.body.turns, 2);
+  assert.equal(frozenDuring, 2);
+  assert.equal(opened.body.pass, undefined);
+  assert.equal(opened.body.result, undefined);
+  assert.equal(JSON.stringify(opened.body).includes(prompt), false);
+  assert.equal(handlePay("POST", `/api/cloud/tasks/${opened.body.id}/pass`, {}, authorization).status, 429);
+  assert.equal(handlePay("POST", `/api/cloud/tasks/${opened.body.id}/settle`, {}, authorization).status, 409);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 2);
   const board = handlePay("GET", "/api/board", {}, authorization).body;
   assert.equal(board.tasks[0].title, "视频");
   assert.equal(board.tasks[0].body, "");
-  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, pass.tid, false, 0), "").status, 200);
-  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+  const pending = await handleDomesticVideo("GET", `/api/cloud/videos/${opened.body.id}`, {}, authorization, clock, { media: watching });
+  assert.equal(pending.body.status, "pending");
+  assert.equal(pending.body.turns, 2);
 
-  credit(uid, 1);
-  const delivered = handlePay("POST", "/api/cloud/videos", {}, authorization);
-  const deliveredPass = readPass(passKey, delivered.body.pass);
-  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, deliveredPass.tid, true, 0), "").status, 200);
-  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
-  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.tasks.find((task) => task.id === deliveredPass.tid).status, "done");
+  const upstream = [...media.jobs.keys()][0];
+  assert.equal(media.complete(upstream, "ready-clip"), true);
+  const done = await handleDomesticVideo("GET", `/api/cloud/videos/${opened.body.id}`, {}, authorization, clock, { media: watching });
+  assert.equal(done.body.status, "done");
+  assert.equal(done.body.result, "ready-clip");
+  assert.equal(done.body.turns, 2);
+  assert.equal(JSON.stringify(done.body).includes(prompt), false);
+  const again = await handleDomesticVideo("GET", `/api/cloud/videos/${opened.body.id}`, {}, authorization, clock, { media: watching });
+  assert.equal(again.body.turns, 2);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(uid, opened.body.id, true, 0), "").status, 200);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 2);
+
+  const failing = createMockMedia();
+  const failedOpen = await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, authorization, clock, { media: failing });
+  assert.equal(failedOpen.body.status, "pending");
+  assert.equal(failedOpen.body.turns, 1);
+  assert.equal(failing.fail([...failing.jobs.keys()][0]), true);
+  const failed = await handleDomesticVideo("GET", `/api/cloud/videos/${failedOpen.body.id}`, {}, authorization, clock, { media: failing });
+  assert.equal(failed.body.status, "failed");
+  assert.equal(failed.body.message, "视频没有生成，额度已退回。");
+  assert.equal(failed.body.turns, 2);
+
+  const cancelMedia = createMockMedia();
+  const cancelOpen = await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, authorization, clock, { media: cancelMedia });
+  assert.equal(cancelOpen.body.turns, 1);
+  const cancelled = await handleDomesticVideo("POST", `/api/cloud/videos/${cancelOpen.body.id}/cancel`, {}, authorization, clock, { media: cancelMedia });
+  assert.equal(cancelled.body.status, "cancelled");
+  assert.equal(cancelled.body.message, "已取消，额度已退回。");
+  assert.equal(cancelled.body.turns, 2);
+  assert.equal([...cancelMedia.jobs.values()][0].status, "cancelled");
+  assert.equal(cancelMedia.complete([...cancelMedia.jobs.keys()][0], "too-late"), false);
+  const afterCancel = await handleDomesticVideo("GET", `/api/cloud/videos/${cancelOpen.body.id}`, {}, authorization, clock, { media: cancelMedia });
+  assert.equal(afterCancel.body.status, "cancelled");
+  assert.equal(afterCancel.body.turns, 2);
+
+  const down = {
+    configured: true,
+    async submit() {
+      submits += 1;
+      return null;
+    },
+  };
+  const refused = await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, authorization, clock, { media: down });
+  assert.equal(refused.status, 502);
+  assert.equal(refused.body.ok, false);
+  assert.equal(refused.body.message, "视频暂不可用");
+  assert.equal(refused.body.turns, 2);
+  assert.equal(submits, 2);
+
+  const calls = [];
+  const usMedia = createDomesticMedia({ LINGQITU_MEDIA_URL: "https://us.vgyryo.com/v1/videos" }, async (url) => {
+    calls.push(String(url));
+    return { ok: true, json: async () => ({ id: "should-not-run", status: "done", result: "nope" }) };
+  });
+  const openaiMedia = createDomesticMedia({ LINGQITU_MEDIA_URL: "https://api.openai.com/v1/videos" }, async (url) => {
+    calls.push(String(url));
+    return { ok: true, json: async () => ({ id: "should-not-run", status: "done", result: "nope" }) };
+  });
+  const blockedUs = await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, authorization, clock, { media: usMedia });
+  const blockedOpenAI = await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, authorization, clock, { media: openaiMedia });
+  assert.equal(blockedUs.status, 503);
+  assert.equal(blockedOpenAI.status, 503);
+  assert.equal(blockedUs.body.ok, false);
+  assert.deepEqual(calls, []);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 2);
+
+  const other = signUp("video-other@b.c");
+  assert.equal((await handleDomesticVideo("GET", `/api/cloud/videos/${opened.body.id}`, {}, `Bearer ${other.body.token}`, clock, { media })).status, 404);
+  assert.equal((await handleDomesticVideo("POST", "/api/cloud/videos", { job: prompt }, "", clock, { media })).status, 401);
+  const file = join(mkdtempSync(join(tmpdir(), "pay-video-")), "state.json");
+  savePayState(file);
+  const disk = readFileSync(file, "utf8");
+  assert.equal(disk.includes(prompt), false);
+  assert.equal(disk.includes("ready-clip"), true);
+  assert.equal(disk.includes("us.vgyryo.com"), false);
+  assert.equal(disk.includes("api.openai.com"), false);
 });
 
 test("the server names every missing or unusable setting", () => {
@@ -652,16 +751,22 @@ test("spend, outbound, and delete wait for an exact nod, including under full ac
   assert.equal(JSON.stringify(after.approvals).includes(chat), false);
 });
 
-test("a video hold past two hours is refunded when the board is read", () => {
+test("a video hold past two hours is refunded when the board is read", async () => {
   const created = signUp("stale-video@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const uid = created.body.user.id;
   credit(uid, 1);
-  const opened = handlePay("POST", "/api/cloud/videos", {}, authorization, clock);
+  const media = createMockMedia();
+  const opened = await handleDomesticVideo("POST", "/api/cloud/videos", { job: "稍后才好" }, authorization, clock, { media });
   assert.equal(opened.body.ok, true);
   assert.equal(handlePay("GET", "/api/board", {}, authorization, clock).body.turns, 0);
   const later = handlePay("GET", "/api/board", {}, authorization, clock + 2 * 60 * 60 * 1000 + 1);
   assert.equal(later.body.turns, 1);
+  assert.equal(media.complete([...media.jobs.keys()][0], "late"), true);
+  const polled = await handleDomesticVideo("GET", `/api/cloud/videos/${opened.body.id}`, {}, authorization, clock + 2 * 60 * 60 * 1000 + 2, { media });
+  assert.equal(polled.body.status, "cancelled");
+  assert.equal(polled.body.turns, 1);
+  assert.equal(polled.body.result, undefined);
 });
 
 const { publicKey: alipayPem, privateKey: alipaySecret } = generateKeyPairSync("rsa", { modulusLength: 2048 });
