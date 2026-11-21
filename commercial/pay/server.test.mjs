@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { alipayCredentials, alipayPublicKey, alipayRequestSignContent, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE } from "../payment-gate.mjs";
-import { completeAccountDelete, credit, grantPack, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, usDeleteOrigin } from "./server.mjs";
+import { completeAccountDelete, credit, grantPack, handleDomesticChat, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, usDeleteOrigin } from "./server.mjs";
 import { alipayPagePayUrl } from "../../site/public/app/pay.js";
 
 const TEST_CODES = { testPhoneCodes: true };
@@ -176,7 +176,7 @@ test("a reset code sets a new password and signs out every old session", () => {
   assert.equal(handlePay("POST", "/api/auth/reset", { email: "reset@b.c", password: "third-one!", code }, "", clock).status, 400);
 });
 
-test("a new account gets no quota and cannot open a task", () => {
+test("a new account gets no quota and cannot open a task", async () => {
   const created = signUp("quota@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const refused = handlePay("POST", "/api/cloud/tasks", { messages: [{ role: "user", content: "hi" }] }, authorization);
@@ -186,7 +186,10 @@ test("a new account gets no quota and cannot open a task", () => {
   const order = handlePay("POST", "/api/orders", { packageId: "p70" }, authorization);
   assert.equal(order.body.order.status, "pending");
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.total, 0);
-  assert.equal(handlePay("POST", "/api/chat", { messages: [] }, authorization).status, 404);
+  const chat = await handleDomesticChat("POST", "/api/chat", { message: "你好" }, authorization, clock, { env: {}, fetchImpl: async () => { throw new Error("unpaid chat must not call the network"); } });
+  assert.equal(chat.body.ok, false);
+  assert.equal(chat.body.message, UNPAID_CHAT);
+  assert.equal(chat.body.pass, undefined);
 });
 
 test("an unpaid account can register and sign in, and cannot start a chat or connect an engine until quota is granted", () => {
@@ -789,4 +792,93 @@ test("a set US origin receives the delete pass before the Shenzhen account is re
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+const CHAT_KEY = "fixture-lk666-key";
+const CHAT_ENV = { LINGQITU_LK666_KEY: CHAT_KEY };
+
+function anthropicReply(text) {
+  return {
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ content: [{ type: "text", text }] }),
+  };
+}
+
+test("hosted chat stays on Shenzhen, keeps the thread, and leaves the model name and the key out of the reply", async () => {
+  const source = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
+  assert.match(source, /await handleDomesticChat/);
+  assert.match(source, /const PAYMENTS_OPEN = false;/);
+  const created = signUp("archive@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const other = signUp("archive-other@b.c");
+  const otherAuth = `Bearer ${other.body.token}`;
+  credit(created.body.user.id, 2);
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    seen.push(href);
+    const host = new URL(href).hostname;
+    assert.equal(host === "api.openai.com" || host === "us.vgyryo.com", false, href);
+    assert.equal(JSON.parse(init.body).messages.some((row) => typeof row.content !== "string" || row.content.includes("frame")), false);
+    return anthropicReply(seen.length === 1 ? "先做这一件。" : "然后做第二件。");
+  };
+  const named = await handleDomesticChat("POST", "/api/chat", { message: "你好", model: "op-5-5" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(named.status, 400);
+  assert.equal(JSON.stringify(named.body).includes("op-5-5"), false);
+  assert.equal(seen.length, 0);
+  const screen = await handleDomesticChat("POST", "/api/chat", {
+    message: "帮我排一下", screen: "frame", operations: [{ click: 1 }],
+  }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(screen.body.ok, true);
+  assert.equal(screen.body.choices[0].message.content, "先做这一件。");
+  assert.equal(Object.hasOwn(screen.body, "model"), false);
+  assert.equal(JSON.stringify(screen.body).includes(CHAT_KEY), false);
+  assert.equal(JSON.stringify(screen.body).includes("op-5-5"), false);
+  assert.equal(screen.body.turns, 1);
+  const board = JSON.stringify(handlePay("GET", "/api/board", {}, authorization).body);
+  assert.equal(board.includes("帮我排一下"), false);
+  assert.equal(board.includes("先做这一件"), false);
+  const id = screen.body.conversationId;
+  const again = await handleDomesticChat("POST", "/api/chat", { conversationId: id, message: "然后呢" }, authorization, clock + 1, { env: CHAT_ENV, fetchImpl });
+  assert.equal(again.body.conversationId, id);
+  assert.equal(again.body.turns, 0);
+  const mine = await handleDomesticChat("GET", `/api/conversations/${id}`, {}, authorization);
+  assert.deepEqual(mine.body.conversation.messages.map((turn) => turn.content), ["帮我排一下", "先做这一件。", "然后呢", "然后做第二件。"]);
+  assert.equal((await handleDomesticChat("GET", `/api/conversations/${id}`, {}, otherAuth)).status, 404);
+  assert.equal((await handleDomesticChat("GET", "/api/conversations", {}, otherAuth)).body.conversations.length, 0);
+  const list = await handleDomesticChat("GET", "/api/conversations", {}, authorization);
+  assert.equal(list.body.conversations[0].id, id);
+  const file = join(mkdtempSync(join(tmpdir(), "pay-archive-")), "state.json");
+  savePayState(file);
+  const disk = readFileSync(file, "utf8");
+  assert.equal(disk.includes("帮我排一下"), true);
+  assert.equal(disk.includes(CHAT_KEY), false);
+  assert.equal(disk.includes("op-5-5"), false);
+  loadPayState(join(file, "..", "missing.json"));
+  assert.equal((await handleDomesticChat("GET", `/api/conversations/${id}`, {}, authorization)).status, 401);
+  loadPayState(file);
+  assert.equal((await handleDomesticChat("GET", `/api/conversations/${id}`, {}, authorization)).body.conversation.messages.length, 4);
+  const spent = await handleDomesticChat("POST", "/api/chat", { conversationId: id, message: "还有吗" }, authorization, clock + 2, { env: CHAT_ENV, fetchImpl });
+  assert.equal(spent.body.ok, false);
+  assert.equal(spent.body.message, "额度已用完。");
+  assert.equal(seen.length, 2);
+  const unpaid = signUp("archive-unpaid@b.c");
+  const blocked = await handleDomesticChat("POST", "/api/chat", { message: "你好" }, `Bearer ${unpaid.body.token}`, clock, {
+    env: CHAT_ENV,
+    fetchImpl: async () => { throw new Error("unpaid"); },
+  });
+  assert.equal(blocked.body.message, UNPAID_CHAT);
+  credit(created.body.user.id, 1);
+  const missingKey = await handleDomesticChat("POST", "/api/chat", { message: "你好" }, authorization, clock, {
+    env: {},
+    fetchImpl: async () => { throw new Error("no key"); },
+  });
+  assert.equal(missingKey.body.message, "云端对话暂不可用");
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+  const pending = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock);
+  await completeAccountDelete(pending);
+  assert.equal(readFileSync(file, "utf8").includes("帮我排一下"), true);
+  savePayState(file);
+  assert.equal(readFileSync(file, "utf8").includes("帮我排一下"), false);
 });

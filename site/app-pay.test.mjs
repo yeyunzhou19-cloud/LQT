@@ -7,6 +7,7 @@ import {
   alipayPagePayUrl,
   chatUrl,
   cloudRunUrl,
+  conversationIdOf,
   endpoints,
   orderBody,
   packageTurns,
@@ -84,15 +85,17 @@ test("sign-up links the terms and privacy pages, which say where conversations a
   assert.match(terms, /不会自动续费/);
 });
 
-test("the web app chats on the US host, tells Shenzhen no words, and buys with the signed-in order call", () => {
+test("the web app posts hosted chat to Shenzhen and buys with the signed-in order call", () => {
   assert.match(app, /from "\.\/pay\.js"/);
-  assert.match(app, /chatUrl\(ends\.us\)/);
-  assert.match(app, /postJson\(ends\.pay \+ "\/api\/cloud\/tasks", \{\}, token\)/);
-  assert.match(app, /spoken \? \{\} : \{ error: "网络错误，稍后重试" \}/);
-  assert.equal(/ends\.pay[^\n]*(messages|text: spoken)/.test(app), false);
+  assert.match(app, /chatUrl\(ends\.pay\)/);
+  assert.equal(app.includes("chatUrl(ends.us)"), false);
+  assert.equal(app.includes("us.vgyryo.com"), false);
+  assert.equal(app.includes("api.openai.com"), false);
+  assert.match(app, /conversationId \? \{ message: text, conversationId \} : \{ message: text \}/);
+  assert.match(app, /ends\.pay \+ "\/api\/conversations"/);
+  assert.match(app, /对话记录保存在国内，同一账号换一台设备可以接着聊。/);
+  assert.equal(app.includes("JSON.stringify({ messages, pass, taskId })"), false);
   assert.equal(app.includes("放在云端做"), false);
-  assert.equal(app.includes("vgyryo.com/api/chat"), false);
-  assert.equal(app.includes("8787/api/chat"), false);
   assert.equal(app.includes("真支付暂不开放"), false);
   assert.equal(app.includes("公测期暂不开放真支付"), false);
   assert.equal(app.includes("付费公测"), false);
@@ -100,7 +103,6 @@ test("the web app chats on the US host, tells Shenzhen no words, and buys with t
   assert.match(app, /SUBMIT = \{ login: "\/api\/auth\/login", register: "\/api\/auth\/register", reset: "\/api\/auth\/reset" \}/);
   assert.match(app, /"\/api\/auth\/email-code", \{ email, purpose: stage \}/);
   assert.ok(app.indexOf("window.open(result.payUrl") > app.indexOf("if (!result.ok)"));
-  assert.match(app, /JSON\.stringify\(\{ messages, pass, taskId \}\)/);
   assert.match(app, /register" \? \{ email, password, code, agreed: true \}/);
   assert.equal(/ends\.us\)[^\n]*token/.test(app), false);
   assert.equal(/gpt-|claude|模型选择/.test(app), false);
@@ -109,10 +111,13 @@ test("the web app chats on the US host, tells Shenzhen no words, and buys with t
 test("hosts, package turns, and the Alipay link stay narrow", () => {
   assert.deepEqual(endpoints("localhost"), { pay: "http://127.0.0.1:8787", us: "http://127.0.0.1:8788" });
   assert.deepEqual(endpoints("vgyryo.com"), { pay: "https://vgyryo.com", us: "https://us.vgyryo.com" });
-  assert.equal(chatUrl("https://us.vgyryo.com"), "https://us.vgyryo.com/api/chat");
-  assert.equal(chatUrl("http://127.0.0.1:8788"), "http://127.0.0.1:8788/api/chat");
-  assert.equal(chatUrl("https://vgyryo.com"), "");
-  assert.equal(chatUrl("http://127.0.0.1:8787"), "");
+  assert.equal(chatUrl("https://vgyryo.com"), "https://vgyryo.com/api/chat");
+  assert.equal(chatUrl("http://127.0.0.1:8787"), "http://127.0.0.1:8787/api/chat");
+  assert.equal(chatUrl("https://us.vgyryo.com"), "");
+  assert.equal(chatUrl("http://127.0.0.1:8788"), "");
+  assert.equal(chatUrl("https://api.openai.com"), "");
+  assert.equal(conversationIdOf("11111111-1111-4111-8111-111111111111"), "11111111-1111-4111-8111-111111111111");
+  assert.equal(conversationIdOf("not-a-thread"), "");
   assert.equal(cloudRunUrl("https://us.vgyryo.com"), "https://us.vgyryo.com/api/cloud/run");
   assert.equal(cloudRunUrl("https://vgyryo.com"), "");
   assert.equal(alipayPagePayUrl("https://openapi.alipay.com/gateway.do?x=1"), "https://openapi.alipay.com/gateway.do?x=1");

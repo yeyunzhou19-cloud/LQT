@@ -1,12 +1,9 @@
 import {
-  lingqituChatBody,
-  lingqituDirectChatUrl,
+  lingqituHostedChatUrl,
   lingqituSessionToken,
-  lingqituTaskUrl,
-  openLingqituTask,
   type LingqituChatTurn,
 } from "../../shared/lingqitu-service";
-import { readChatCompletion } from "../../shared/chat-completion-text";
+import { messageFromBody } from "../../shared/chat-completion-text";
 import { randomUuid } from "./random-uuid";
 
 export function lingqituPayOrigin(): string {
@@ -115,42 +112,74 @@ export function readLingqituOrder(): string {
   }
 }
 
-async function settle(payOrigin: string, session: string, taskId: string, answered: boolean): Promise<void> {
-  await fetch(lingqituTaskUrl(taskId, "settle", payOrigin), {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${session}` },
-    body: JSON.stringify(answered ? {} : { error: "网络错误，稍后重试" }),
-  }).catch(() => undefined);
+const CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function conversationIdOf(value: unknown): string {
+  return typeof value === "string" && CONVERSATION.test(value) ? value.toLowerCase() : "";
 }
 
-/** Shenzhen opens and settles the quota task without a word of the chat; the chat is posted only to the US host. */
+function hostedOrigin(): string {
+  return new URL(lingqituHostedChatUrl(lingqituPayOrigin())).origin;
+}
+
+/** The newest domestic thread for this account, so another device can continue it. */
+export async function loadLingqituArchive(): Promise<{ id: string; messages: LingqituChatTurn[] } | null> {
+  const session = lingqituSessionToken(readLingqituSession());
+  if (!session) return null;
+  let origin = "";
+  try { origin = hostedOrigin(); } catch { return null; }
+  const headers = { accept: "application/json", authorization: `Bearer ${session}` };
+  const listResponse = await fetch(`${origin}/api/conversations`, { headers }).catch(() => null);
+  const list = listResponse ? await listResponse.json().catch(() => null) : null;
+  const rows = list && typeof list === "object" && Array.isArray((list as { conversations?: unknown }).conversations)
+    ? (list as { conversations: { id?: unknown }[] }).conversations
+    : [];
+  const id = conversationIdOf(rows[0]?.id);
+  if (!id) return null;
+  const one = await fetch(`${origin}/api/conversations/${id}`, { headers }).catch(() => null);
+  const body = one ? await one.json().catch(() => null) : null;
+  const conversation = body && typeof body === "object" ? (body as { conversation?: { messages?: unknown } }).conversation : null;
+  const messages = Array.isArray(conversation?.messages)
+    ? conversation.messages.flatMap((turn) => {
+      if (!turn || typeof turn !== "object") return [];
+      const row = turn as { role?: unknown; content?: unknown };
+      if ((row.role !== "user" && row.role !== "assistant") || typeof row.content !== "string" || !row.content.trim()) return [];
+      const role: "user" | "assistant" = row.role === "assistant" ? "assistant" : "user";
+      return [{ role, content: row.content }];
+    })
+    : [];
+  return messages.length ? { id, messages } : null;
+}
+
+/** The turn is posted to the domestic host with the session. The US gateway is not called. */
 export async function completeLingqituChat(
   turns: readonly LingqituChatTurn[],
-): Promise<{ ok: true; text: string } | { ok: false; message: string }> {
+  conversationId = "",
+): Promise<{ ok: true; text: string; conversationId: string } | { ok: false; message: string }> {
   const session = lingqituSessionToken(readLingqituSession());
   if (!session) return { ok: false, message: "网络错误，稍后重试" };
-  const pay = lingqituPayOrigin();
-  let chatUrl: string;
-  try { chatUrl = lingqituDirectChatUrl(lingqituUsOrigin()); } catch { return { ok: false, message: "网络错误，稍后重试" }; }
-  const opened = await openLingqituTask(pay, session).catch(() => null);
-  if (!opened?.ok || !opened.taskId || !opened.pass) return { ok: false, message: opened?.message || "网络错误，稍后重试" };
-  let spoken = "";
-  let failure = "网络错误，稍后重试";
+  const message = [...turns].reverse().find((turn) => turn.role === "user" && turn.content.trim())?.content.trim() ?? "";
+  if (!message) return { ok: false, message: "先写一句再发送。" };
+  let chatUrl = "";
+  try { chatUrl = lingqituHostedChatUrl(lingqituPayOrigin()); } catch { return { ok: false, message: "网络错误，稍后重试" }; }
+  const kept = conversationIdOf(conversationId);
+  let body: unknown = null;
   try {
     const response = await fetch(chatUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        accept: "text/event-stream, application/json",
+        accept: "application/json",
+        authorization: `Bearer ${session}`,
       },
-      body: lingqituChatBody(opened.pass, turns, opened.taskId),
+      body: JSON.stringify(kept ? { message, conversationId: kept } : { message }),
     });
-    const read = await readChatCompletion(response);
-    spoken = read.text;
-    if (!spoken) failure = read.error || failure;
+    body = await response.json();
   } catch {
-    spoken = "";
+    return { ok: false, message: "网络错误，稍后重试" };
   }
-  await settle(pay, session, opened.taskId, Boolean(spoken));
-  return spoken ? { ok: true, text: spoken } : { ok: false, message: failure };
+  const record = body && typeof body === "object" ? body as { choices?: { message?: { content?: unknown } }[]; conversationId?: unknown } : null;
+  const text = typeof record?.choices?.[0]?.message?.content === "string" ? record.choices[0].message.content.trim() : "";
+  if (text) return { ok: true, text, conversationId: conversationIdOf(record?.conversationId) };
+  return { ok: false, message: messageFromBody(body) || "网络错误，稍后重试" };
 }

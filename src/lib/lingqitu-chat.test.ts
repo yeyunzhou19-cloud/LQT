@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { completeLingqituChat, rememberLingqituSession } from "./lingqitu-chat";
+import { completeLingqituChat, loadLingqituArchive, rememberLingqituSession } from "./lingqitu-chat";
 
 const memory = new Map<string, string>();
 const localStorage = {
@@ -25,44 +25,81 @@ function install(fetchImpl: (url: string, init?: RequestInit) => Promise<Respons
   return calls;
 }
 
-it("opens a Shenzhen task and streams the completion only to the US host", async () => {
+function domestic(url: string): boolean {
+  return url.startsWith("http://127.0.0.1:8787/") && !url.includes("us.vgyryo.com") && !url.includes("api.openai.com") && !url.includes(":8788");
+}
+
+it("posts the turn to the domestic host and does not call the US gateway", async () => {
   const calls = install(async (url) => {
-    if (url.endsWith("/api/cloud/tasks") && !url.endsWith("/settle")) {
-      return new Response(JSON.stringify({ ok: true, task: { id: "task-1" }, pass: "pass-1", turns: 2, total: 0 }));
+    if (url.endsWith("/api/chat")) {
+      return new Response(JSON.stringify({
+        ok: true,
+        conversationId: "11111111-1111-4111-8111-111111111111",
+        choices: [{ message: { content: "你好" } }],
+      }), { headers: { "content-type": "application/json" } });
     }
-    if (url.endsWith("/api/chat")) return new Response('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n', { headers: { "content-type": "text/event-stream" } });
     return new Response(JSON.stringify({ ok: true }));
   });
-  await expect(completeLingqituChat([{ role: "user", content: "hi" }])).resolves.toEqual({ ok: true, text: "你好" });
-  const chat = calls.find((call) => call.url.endsWith("/api/chat"));
-  expect(chat?.url.includes("127.0.0.1:8788") || chat?.url.includes("us.vgyryo.com")).toBe(true);
-  expect(chat?.url.includes("://vgyryo.com/")).toBe(false);
-  expect(JSON.parse(chat?.body ?? "{}")).toEqual({
-    messages: [{ role: "user", content: "hi" }],
-    pass: "pass-1",
-    taskId: "task-1",
+  await expect(completeLingqituChat([{ role: "user", content: "hi" }])).resolves.toEqual({
+    ok: true,
+    text: "你好",
+    conversationId: "11111111-1111-4111-8111-111111111111",
   });
-  expect(chat?.authorization).toBeNull();
-  expect(chat?.body.includes("ab".repeat(32))).toBe(false);
+  const chat = calls.find((call) => call.url.endsWith("/api/chat"));
+  expect(chat?.url).toBe("http://127.0.0.1:8787/api/chat");
+  expect(domestic(chat?.url ?? "")).toBe(true);
+  expect(JSON.parse(chat?.body ?? "{}")).toEqual({ message: "hi" });
+  expect(chat?.authorization).toBe(`Bearer ${"ab".repeat(32)}`);
   expect(Object.keys(JSON.parse(chat?.body ?? "{}"))).not.toContain("model");
-  expect(calls.some((call) => call.url.endsWith("/settle"))).toBe(true);
-  const toShenzhen = calls.filter((call) => !call.url.endsWith("/api/chat"));
-  expect(toShenzhen.length).toBeGreaterThan(0);
-  expect(toShenzhen.some((call) => call.body.includes("hi") || call.body.includes("你好"))).toBe(false);
+  expect(calls.every((call) => domestic(call.url))).toBe(true);
 });
 
-it("stops before the US host when Shenzhen refuses the task", async () => {
-  const calls = install(async () => new Response(JSON.stringify({ ok: false, message: "额度已用完。", turns: 0, total: 0 })));
-  await expect(completeLingqituChat([{ role: "user", content: "hi" }])).resolves.toEqual({ ok: false, message: "额度已用完。" });
-  expect(calls.some((call) => call.url.endsWith("/api/chat"))).toBe(false);
+it("continues a stored thread without naming a model", async () => {
+  const calls = install(async () => new Response(JSON.stringify({
+    ok: true,
+    conversationId: "11111111-1111-4111-8111-111111111111",
+    choices: [{ message: { content: "接着" } }],
+  }), { headers: { "content-type": "application/json" } }));
+  await expect(completeLingqituChat([{ role: "user", content: "然后" }], "11111111-1111-4111-8111-111111111111")).resolves.toMatchObject({ ok: true, text: "接着" });
+  expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({ message: "然后", conversationId: "11111111-1111-4111-8111-111111111111" });
+  expect(calls[0]?.body.includes("op-5-5")).toBe(false);
+});
+
+it("reads the same account's thread back from the domestic host", async () => {
+  const calls = install(async (url) => {
+    if (url.endsWith("/api/conversations")) {
+      return new Response(JSON.stringify({ ok: true, conversations: [{ id: "11111111-1111-4111-8111-111111111111", title: "你好" }] }));
+    }
+    return new Response(JSON.stringify({
+      ok: true,
+      conversation: { id: "11111111-1111-4111-8111-111111111111", messages: [{ role: "user", content: "你好" }, { role: "assistant", content: "在" }] },
+    }));
+  });
+  await expect(loadLingqituArchive()).resolves.toEqual({
+    id: "11111111-1111-4111-8111-111111111111",
+    messages: [{ role: "user", content: "你好" }, { role: "assistant", content: "在" }],
+  });
+  expect(calls.map((call) => call.url)).toEqual([
+    "http://127.0.0.1:8787/api/conversations",
+    "http://127.0.0.1:8787/api/conversations/11111111-1111-4111-8111-111111111111",
+  ]);
+  expect(calls.every((call) => domestic(call.url))).toBe(true);
+});
+
+it("surfaces the unpaid refusal from the domestic host", async () => {
+  const calls = install(async () => new Response(JSON.stringify({ ok: false, message: "还没有购买套餐，这次没有开始对话。" }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  }));
+  await expect(completeLingqituChat([{ role: "user", content: "hi" }])).resolves.toEqual({ ok: false, message: "还没有购买套餐，这次没有开始对话。" });
+  expect(calls.every((call) => domestic(call.url))).toBe(true);
 });
 
 it("hides an upstream vendor failure", async () => {
-  const calls = install(async (url) => {
-    if (url.endsWith("/api/cloud/tasks") && !url.endsWith("/settle")) return new Response(JSON.stringify({ ok: true, task: { id: "task-1" }, pass: "pass-1" }));
-    if (url.endsWith("/api/chat")) return new Response(JSON.stringify({ error: { message: "openai insufficient_quota" } }), { status: 402, headers: { "content-type": "application/json" } });
-    return new Response(JSON.stringify({ ok: true }));
-  });
+  const calls = install(async () => new Response(JSON.stringify({ ok: false, message: "openai insufficient_quota" }), {
+    status: 502,
+    headers: { "content-type": "application/json" },
+  }));
   await expect(completeLingqituChat([{ role: "user", content: "hi" }])).resolves.toEqual({ ok: false, message: "网络错误，稍后重试" });
-  expect(calls.some((call) => call.url.endsWith("/settle"))).toBe(true);
+  expect(calls.some((call) => call.url.includes("api.openai.com") || call.url.includes("us.vgyryo.com"))).toBe(false);
 });

@@ -9832,7 +9832,7 @@
   "settings.simple.account.yourName": "你的名字",
   "lingqitu.gate.lead": "常駐桌面的隊友。登入後，交代它一件事就好。",
   "lingqitu.gate.newPassword": "設定密碼（至少 8 位）",
-  "lingqitu.account.model": "帳號和付款在 vgyryo.com；對話內容只在美國的伺服器上處理。",
+  "lingqitu.account.model": "帳號和付款在國內。對話記錄也保存在國內，同一帳號換裝置可以接著聊。",
   "lingqitu.account.gift": "還沒有購買套餐。",
   "lingqitu.account.purchased": "累計購買 {total} 次。",
   "lingqitu.account.packageTurns": "{count} 次對話",

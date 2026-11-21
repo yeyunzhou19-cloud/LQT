@@ -11,6 +11,9 @@ export function deleteShenzhenAccount(tables, userId) {
   tables.computers.delete(userId);
   for (const [key, row] of tables.approvals) if (row.userId === userId) tables.approvals.delete(key);
   for (const [key, task] of tables.tasks) if (task.userId === userId) tables.tasks.delete(key);
+  if (tables.conversations) {
+    for (const [key, row] of tables.conversations) if (row.userId === userId) tables.conversations.delete(key);
+  }
   for (const row of tables.feedback.values()) if (row.userId === userId) delete row.userId;
   for (const key of tables.awakeNotes.keys()) if (String(key).startsWith(`${userId}:`)) tables.awakeNotes.delete(key);
   return true;
