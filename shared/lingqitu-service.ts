@@ -1,6 +1,7 @@
 /** 灵启途 public hosts.
- * The model stream is a direct call to the US host. Shenzhen authenticates, opens
- * the quota task, and settles it. Shenzhen does not hold the upstream model key.
+ * Hosted chat is a direct call to the domestic origin. That process holds the company
+ * key, answers the turn, and keeps the conversation. The US host remains for the desktop
+ * harness and the account computer; hosted chat does not call it.
  * Alipay's browser return is an https URL. lingqitu://pay/success is only the
  * in-app follow-up and is not sent to Alipay. */
 
@@ -29,7 +30,7 @@ export const LINGQITU_LOGIN_URL = `${LINGQITU_SITE_ORIGIN}/api/auth/login`;
 export const LINGQITU_LOGOUT_URL = `${LINGQITU_SITE_ORIGIN}/api/auth/logout`;
 export const LINGQITU_BOARD_URL = `${LINGQITU_SITE_ORIGIN}/api/board`;
 export const LINGQITU_CLOUD_TASKS_URL = `${LINGQITU_SITE_ORIGIN}/api/cloud/tasks`;
-export const LINGQITU_CHAT_URL = `${LINGQITU_US_ORIGIN}/api/chat`;
+export const LINGQITU_CHAT_URL = `${LINGQITU_SITE_ORIGIN}/api/chat`;
 export const LINGQITU_CLOUD_RUN_URL = `${LINGQITU_US_ORIGIN}/api/cloud/run`;
 
 /** Marker for 灵启途's own model on the US host. Not an upstream model id; those stay in server env. */
@@ -64,7 +65,17 @@ export function lingqituTaskUrl(taskId: string, action?: "approve" | "deny" | "s
   return action ? `${base}/${action}` : base;
 }
 
-/** Completion URL. Shenzhen's origin is refused: the model stream does not hop through it. */
+/** Hosted chat. Only the domestic origin is accepted, so a turn is not posted to the US gateway. */
+export function lingqituHostedChatUrl(payOrigin: string): string {
+  let url: URL;
+  try { url = new URL(payOrigin); } catch { throw new Error("对话只能发往国内"); }
+  const local = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost") && url.port === "8787";
+  const live = url.protocol === "https:" && url.hostname === "vgyryo.com" && url.port === "";
+  if ((!local && !live) || url.username || url.password || url.pathname !== "/") throw new Error("对话只能发往国内");
+  return `${url.origin}/api/chat`;
+}
+
+/** US harness origin. Cloud run and the account computer are built from this URL. Hosted chat is not. */
 export function lingqituDirectChatUrl(usOrigin: string): string {
   let url: URL;
   try { url = new URL(usOrigin); } catch { throw new Error("模型请求只能发往美区"); }

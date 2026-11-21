@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import {
   completeLingqituChat,
+  loadLingqituArchive,
   handLingqituSessionToServer,
   lingqituPayOrigin,
   readLingqituClientId,
@@ -533,8 +534,20 @@ export function LingqituDesktops() {
 export function LingqituModelNote() {
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<LingqituChatTurn[]>([]);
+  const [conversationId, setConversationId] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!readLingqituSession()) return;
+    let gone = false;
+    void loadLingqituArchive().then((archive) => {
+      if (gone || !archive) return;
+      setConversationId(archive.id);
+      setTurns(archive.messages);
+    });
+    return () => { gone = true; };
+  }, []);
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -550,8 +563,11 @@ export function LingqituModelNote() {
     setDraft("");
     const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
     setTurns(messages);
-    const spoken = await completeLingqituChat(messages);
-    if (spoken.ok) setTurns((current) => [...current, { role: "assistant", content: spoken.text }]);
+    const spoken = await completeLingqituChat(messages, conversationId);
+    if (spoken.ok) {
+      if (spoken.conversationId) setConversationId(spoken.conversationId);
+      setTurns((current) => [...current, { role: "assistant", content: spoken.text }]);
+    }
     else setNote(spoken.message || t("lingqitu.gate.network"));
     setBusy(false);
   };
@@ -561,6 +577,7 @@ export function LingqituModelNote() {
       <header className="border-b border-hairline px-6 py-4">
         <h1 className="text-[18px] font-semibold">{t("lingqitu.model.title")}</h1>
         <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.body")}</p>
+        <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.archive")}</p>
       </header>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
         {turns.map((turn, index) => (

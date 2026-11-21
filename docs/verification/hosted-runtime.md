@@ -1,4 +1,6 @@
-# The 灵启途 runtime: every turn through the US host
+# The 灵启途 runtime: every harness turn through the US host
+
+Plain hosted chat (`POST /api/chat` from the web app and the in-app note) is not this path. That turn is posted to Shenzhen, which runs the lk666 router and keeps the thread. This page is the desktop harness.
 
 Every bot on the `lingqitu-us` engine runs its turn in this computer's harness
 (tools, approval cards, @teammates, goal mode, follow-ups, pointing) and sends
@@ -10,7 +12,7 @@ Shenzhen opens one task per turn and hands out one numbered pass per model
 call, up to 64; the first usage report charges one turn, and a turn that never
 reached the model is refunded when it settles. Background helper text (titles,
 upkeep) runs on free helper tasks, capped per day and only while the account
-has a balance, and never gets the built-in tools. Shenzhen is never sent what
+has a balance, and never gets the built-in tools. On this harness, Shenzhen is never sent what
 the person wrote. Desktop builds that still call `/v1/chat/completions` are
 answered over the Responses API too, without image results. A video is not a
 model call: Shenzhen opens it at `POST /api/cloud/videos` and the US host
@@ -23,7 +25,7 @@ until `LINGQITU_PAY_DATABASE_URL` or `LINGQITU_US_DATABASE_URL` replaces it.
 
 ```sh
 pnpm exec vitest run server/drivers/lingqitu.test.ts server/routes/lingqitu-session.test.ts server/config.test.ts
-node --test commercial/pass.test.mjs commercial/pay/server.test.mjs commercial/us/server.test.mjs
+node --test commercial/pass.test.mjs commercial/conversations.test.mjs commercial/pay/server.test.mjs commercial/us/server.test.mjs
 ```
 
 ## End to end, offline

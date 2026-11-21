@@ -1,5 +1,10 @@
-/** Shenzhen account sidecar. It does not serve the model. Bind is 127.0.0.1:8787 unless
- * LINGQITU_PAY_PORT is set.
+/** Shenzhen account sidecar. Bind is 127.0.0.1:8787 unless LINGQITU_PAY_PORT is set.
+ * Hosted chat (POST /api/chat) is answered here. The company lk666 router runs in this
+ * process, and the conversation is kept in this process's snapshot so the same account
+ * can continue it on another device. The key is LINGQITU_LK666_KEY, or LK666_API_KEY
+ * when that is empty, and is read from the environment only. Account routes still start
+ * when the key is unset; a chat then answers that cloud chat is unavailable.
+ * The US host is not called from this path. Desktop harness calls stay on that host.
  * Checkout stays closed (`GET /api/packages` returns `payments: false`). A notify can be signature-checked,
  * and while payments are closed it does not mark an order paid, grant quota, or return a pay URL.
  * LINGQITU_ALIPAY_PUBLIC_KEY, when set to an RSA public key, verifies a one-shot notify; unset, every
@@ -44,7 +49,11 @@ import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesk
 import { PASS_TTL_MS, privateKey, publicKey, readAwake, readUsage, signPass } from "../pass.mjs";
 import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
-import { UNPAID_CHAT, UNPAID_ENGINE, accountPaid } from "../payment-gate.mjs";
+import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
+import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
+import { routeLk666Chat } from "../lk666-route.mjs";
+import { lk666Key, redactLk666Secret } from "../lk666.mjs";
+import { UNPAID_CHAT, UNPAID_ENGINE, accountPaid, canStartChat } from "../payment-gate.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 
 /** Shared with `GET /api/packages`. Closed means a verified notify changes neither the order nor the balance. */
@@ -85,7 +94,8 @@ const desktops = new Map();
 const computers = new Map();
 const approvals = new Map();
 const awakeNotes = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, approvals, awakeNotes };
+const conversations = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, approvals, awakeNotes, conversations };
 const NOD_CATEGORIES = new Set(["spend", "outbound", "delete"]);
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -476,6 +486,96 @@ function supportView(tracking, now) {
   };
 }
 
+function signedUser(authorization) {
+  const user = userFrom(authorization);
+  return user ? { user } : { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+}
+
+/** Hosted chat and the domestic archive. Null for every other route.
+ * The model call uses the company key in `env` and `fetchImpl`. A caller-supplied model is refused.
+ * Screen and operation fields on the body are not forwarded. */
+export async function handleDomesticChat(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch } = {}) {
+  const record = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  if (method === "GET" && path === "/api/conversations") {
+    const signed = signedUser(authorization);
+    if (!signed.user) return signed;
+    return { status: 200, body: { ok: true, conversations: listConversations(conversations, signed.user.id) } };
+  }
+  const one = path.match(/^\/api\/conversations\/([^/]+)$/);
+  if (method === "GET" && one) {
+    const signed = signedUser(authorization);
+    if (!signed.user) return signed;
+    const row = readConversation(conversations, signed.user.id, decodeURIComponent(one[1]));
+    if (!row) return { status: 404, body: { ok: false, message: "没有这组对话。" } };
+    return { status: 200, body: { ok: true, conversation: row } };
+  }
+  if (method !== "POST" || path !== "/api/chat") return null;
+  const signed = signedUser(authorization);
+  if (!signed.user) return signed;
+  if (Object.prototype.hasOwnProperty.call(record, "model")) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+  releaseStale(signed.user.id, now, null);
+  if (!canStartChat(signed.user)) return chatRefusal(signed.user);
+  const userText = latestUserText(record);
+  if (!userText) return { status: 400, body: { ok: false, message: "先写一句再发送。" } };
+  if (userText.length > CONVERSATION_TEXT_MAX) return { status: 400, body: { ok: false, message: "这句话太长了。" } };
+  const opened = openConversation(conversations, signed.user.id, record.conversationId);
+  if (opened.error) return { status: 404, body: { ok: false, message: "没有这组对话。" } };
+  if (!lk666Key(env)) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
+  const frozen = freezeBalance(signed.user, TASK_HOLD, now);
+  if (!frozen.ok) return chatRefusal(signed.user);
+  const task = {
+    id: crypto.randomUUID(),
+    userId: signed.user.id,
+    kind: "turn",
+    title: "对话",
+    body: "",
+    status: "running",
+    openedAt: now,
+    hold: TASK_HOLD,
+    holdUntil: now + PASS_TTL_MS + REPORT_GRACE_MS,
+    charged: 0,
+    billed: false,
+    calls: 1,
+    reported: [],
+    usage: null,
+    holdParts: frozen.parts,
+  };
+  tasks.set(task.id, task);
+  const messages = [...opened.messages, { role: "user", content: userText }];
+  let result = null;
+  try {
+    result = await routeLk666Chat({ messages }, env, fetchImpl);
+  } catch {
+    result = null;
+  }
+  const spoken = redactLk666Secret(result?.ok === true && typeof result.text === "string" ? result.text.trim() : "", lk666Key(env));
+  if (typeof spoken !== "string" || !spoken.trim()) {
+    release(task, 0, now);
+    task.status = "done";
+    return { status: 502, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
+  }
+  release(task, task.hold, now);
+  task.billed = true;
+  task.status = "done";
+  const reply = spoken.trim();
+  const saved = appendExchange(conversations, signed.user.id, {
+    conversationId: opened.id,
+    userText,
+    assistantText: reply.slice(0, CONVERSATION_TEXT_MAX),
+    now,
+  });
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      ...(saved ? { conversationId: saved.id } : {}),
+      choices: [{ message: { content: reply } }],
+      turns: signed.user.turns,
+      total: signed.user.total,
+    },
+  };
+}
+
 /** `testPhoneCodes` admits any 6-digit code. It is for the local sidecar only; nothing sends SMS yet.
  * `mail` says a mail server is set; a reply carrying `mail` is answered only once that email has gone out.
  * `alipayPublicKey` verifies a notify. Unset, a notify is failure.
@@ -832,7 +932,9 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const awakeMsPerUnit = Number(env.LINGQITU_AWAKE_MS_PER_UNIT);
     const rate = Number.isInteger(awakeMsPerUnit) && awakeMsPerUnit > 0 ? awakeMsPerUnit : null;
-    let result = handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, Date.now(), {
+    const now = Date.now();
+    let result = await handleDomesticChat(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { env });
+    result ??= handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
       testPhoneCodes,
       mail: Boolean(mailer),
       alipayPublicKey: alipayPublicKey(env.LINGQITU_ALIPAY_PUBLIC_KEY),

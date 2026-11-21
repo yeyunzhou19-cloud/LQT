@@ -12,6 +12,7 @@ import {
   fetchLingqituPackages,
   lingqituCloudRunUrl,
   lingqituDirectChatUrl,
+  lingqituHostedChatUrl,
   lingqituEndpoints,
   lingqituSessionToken,
   lingqituTaskUrl,
@@ -30,12 +31,17 @@ describe("灵启途 hosts", () => {
   it("splits Shenzhen account traffic from the US gateway, including the published local ports", () => {
     expect(lingqituEndpoints("vgyryo.com")).toEqual({ pay: "https://vgyryo.com", us: "https://us.vgyryo.com" });
     expect(lingqituEndpoints("localhost")).toEqual({ pay: "http://127.0.0.1:8787", us: "http://127.0.0.1:8788" });
-    expect(LINGQITU_CHAT_URL).toBe(`${LINGQITU_US_ORIGIN}/api/chat`);
+    expect(LINGQITU_CHAT_URL).toBe("https://vgyryo.com/api/chat");
     expect(LINGQITU_CLIENT_URL).toBe("https://vgyryo.com/#client");
   });
 
-  it("sends the model stream only to the US host and does not invent a charge", () => {
-    expect(lingqituDirectChatUrl(LINGQITU_US_ORIGIN)).toBe(LINGQITU_CHAT_URL);
+  it("sends hosted chat only to the domestic origin and keeps the harness on the US host", () => {
+    expect(lingqituHostedChatUrl("https://vgyryo.com")).toBe(LINGQITU_CHAT_URL);
+    expect(lingqituHostedChatUrl("http://127.0.0.1:8787")).toBe("http://127.0.0.1:8787/api/chat");
+    expect(() => lingqituHostedChatUrl(LINGQITU_US_ORIGIN)).toThrow(/国内/);
+    expect(() => lingqituHostedChatUrl("https://api.openai.com")).toThrow(/国内/);
+    expect(() => lingqituHostedChatUrl("http://127.0.0.1:8788")).toThrow(/国内/);
+    expect(lingqituDirectChatUrl(LINGQITU_US_ORIGIN)).toBe("https://us.vgyryo.com/api/chat");
     expect(lingqituDirectChatUrl("http://127.0.0.1:8788")).toBe("http://127.0.0.1:8788/api/chat");
     expect(lingqituCloudRunUrl(LINGQITU_US_ORIGIN)).toBe("https://us.vgyryo.com/api/cloud/run");
     expect(() => lingqituDirectChatUrl("https://vgyryo.com")).toThrow(/美区/);

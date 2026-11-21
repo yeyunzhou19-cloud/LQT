@@ -1,6 +1,6 @@
 /** Chat-completions text, the same delta the OpenAI runtime reads (`choices[].delta.content`).
  * The hosted 灵启途 path also accepts a non-stream `message.content`, which is what
- * POST https://us.vgyryo.com/api/chat returns. No model name is read or sent here. */
+ * The hosted chat returns the same shape from the domestic origin. No model name is read or sent here. */
 
 export function chatCompletionText(content: unknown): string {
   return typeof content === "string" ? content : "";

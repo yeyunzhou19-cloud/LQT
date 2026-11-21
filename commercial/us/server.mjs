@@ -2,9 +2,10 @@
  * Every model call needs a Shenzhen pass, and one pass buys one call. The Shenzhen session token is never accepted here.
  * POST /v1/responses is the route the desktop harness drives, tools and all; the pass is its bearer. It still calls
  * OpenAI's Responses API. POST /v1/chat/completions takes the same pass from desktop builds that speak Chat Completions
- * and is translated onto that same OpenAI call. POST /api/chat is the plain web chat: it is answered by the company
- * lk666 router and does not call OpenAI. A caller of /api/chat may not name a model. Only the signed usage report goes
- * back to Shenzhen; an undelivered report is kept and retried.
+ * and is translated onto that same OpenAI call. POST /api/chat remains as a backup of plain web chat: it is
+ * answered by the company lk666 router and does not call OpenAI. The default hosted chat is the Shenzhen
+ * process, which keeps the conversation. This process does not store conversation bodies. A caller of /api/chat
+ * may not name a model. Only the signed usage report goes back to Shenzhen; an undelivered report is kept and retried.
  *
  * Required settings:
  * - OPENAI_API_KEY, OPENAI_MODEL.

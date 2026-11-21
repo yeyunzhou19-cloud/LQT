@@ -10015,6 +10015,7 @@
   "lingqitu.pay.unavailable": "The account service did not return an Alipay payment link.",
   "lingqitu.model.title": "灵启途",
   "lingqitu.model.body": "灵启途 is the model. There is no third-party provider to connect.",
+  "lingqitu.model.archive": "对话记录保存在国内，同一账号换一台设备可以接着聊。",
   "lingqitu.model.placeholder": "Message 灵启途",
   "lingqitu.model.send": "Send",
   "lingqitu.gate.tabs": "Sign in or sign up",

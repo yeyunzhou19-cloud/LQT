@@ -1,12 +1,13 @@
 /** Signed-in checkout for the public web app.
- * Shenzhen (https://vgyryo.com, local 127.0.0.1:8787) is account, quota, packages, and payment.
- * The model stream is only https://us.vgyryo.com or local 127.0.0.1:8788.
+ * Shenzhen (https://vgyryo.com, local 127.0.0.1:8787) is account, quota, packages, payment, and hosted chat.
+ * Hosted chat is only that domestic origin. The US host is not the chat URL.
  * A pay link is opened only for https://openapi.alipay.com/gateway.do.
  * Paid is only status "paid" from GET /api/orders/:id with the session bearer. */
 
 const PACKAGE_ID = /^p(?:70|140|700|1400)$/;
 const SESSION = /^[a-f0-9]{64}$/i;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VENDOR = /openai|anthropic|claude|gpt-|deepseek|aliyun|grok|qwen/i;
 const BALANCE = /insufficient_quota|insufficient_balance|billing|exceeded your current quota|credit balance/i;
 
@@ -29,14 +30,18 @@ export function payOriginOf(value) {
   return allowedOrigin(value, "vgyryo.com", "8787");
 }
 
-export function chatUrl(usOrigin) {
-  const origin = allowedOrigin(usOrigin, "us.vgyryo.com", "8788");
+export function chatUrl(payOrigin) {
+  const origin = allowedOrigin(payOrigin, "vgyryo.com", "8787");
   return origin ? `${origin}/api/chat` : "";
 }
 
+export function conversationIdOf(value) {
+  return typeof value === "string" && CONVERSATION.test(value) ? value.toLowerCase() : "";
+}
+
 export function cloudRunUrl(usOrigin) {
-  const chat = chatUrl(usOrigin);
-  return chat ? chat.replace(/\/api\/chat$/, "/api/cloud/run") : "";
+  const origin = allowedOrigin(usOrigin, "us.vgyryo.com", "8788");
+  return origin ? `${origin}/api/cloud/run` : "";
 }
 
 export function safeId(value) {

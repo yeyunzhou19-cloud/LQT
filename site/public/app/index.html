@@ -171,6 +171,7 @@
         </section>
 
         <section class="card chat section" id="chat" hidden aria-label="对话">
+          <p class="quiet">对话记录保存在国内，同一账号换一台设备可以接着聊。</p>
           <div class="log" id="log" aria-live="polite">
             <p class="hello" id="hello">跟灵启途说一件事就好。</p>
           </div>
@@ -186,7 +187,7 @@
       </section>
     </main>
     <script type="module">
-      import { accountPaid, chatAllowed, chatUrl, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
+      import { accountPaid, chatAllowed, chatUrl, conversationIdOf, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -196,6 +197,7 @@
       const LABEL = { login: "登录", register: "注册", reset: "重设密码并登录" }
       const ends = endpoints(location.hostname)
       const history = []
+      let conversationId = ""
       let token = readToken()
       let userId = ""
       let board = null
@@ -324,6 +326,7 @@
         token = ""
         userId = ""
         board = null
+        clearChat()
         window.clearInterval(payTimer)
         gate.hidden = false
         desk.hidden = true
@@ -340,6 +343,7 @@
         await loadPackages()
         await refreshPay()
         await refreshQuota()
+        await loadArchive()
         applyGate()
       }
 
@@ -457,6 +461,36 @@
         document.querySelector("#chat").hidden = !chatAllowed(board)
       }
 
+      function clearChat() {
+        conversationId = ""
+        history.length = 0
+        log.replaceChildren()
+        const hello = document.createElement("p")
+        hello.className = "hello"
+        hello.id = "hello"
+        hello.textContent = "跟灵启途说一件事就好。"
+        log.append(hello)
+      }
+
+      async function loadArchive() {
+        if (!token) return
+        const list = await getJson(ends.pay + "/api/conversations", token)
+        const rows = list && Array.isArray(list.conversations) ? list.conversations : []
+        const id = conversationIdOf(rows[0] && rows[0].id)
+        if (!id) return
+        const one = await getJson(ends.pay + "/api/conversations/" + id, token)
+        const messages = one && one.conversation && Array.isArray(one.conversation.messages) ? one.conversation.messages : []
+        if (!messages.length) return
+        conversationId = id
+        history.length = 0
+        log.replaceChildren()
+        for (const turn of messages) {
+          if (!turn || (turn.role !== "user" && turn.role !== "assistant") || typeof turn.content !== "string") continue
+          history.push({ role: turn.role, content: turn.content })
+          appendTurn(turn.role === "user" ? "我" : "灵启途", turn.content, turn.role === "user")
+        }
+      }
+
       async function sendDraft() {
         const draft = document.querySelector("#draft")
         const text = draft.value.trim()
@@ -468,73 +502,27 @@
         }
         chatNote.textContent = ""
         draft.value = ""
-        const messages = history.concat([{ role: "user", content: text }]).slice(-20)
-        const opened = await postJson(ends.pay + "/api/cloud/tasks", {}, token)
-        if (!opened || opened.ok !== true || !opened.task || !opened.task.id) {
-          draft.value = text
-          if (opened && opened.ok === false && quotaOf(opened).turns === 0) {
-            chatNote.textContent = "还没有可用的对话次数，这次没有扣额度。购买尚未开放。"
-            await refreshQuota()
-            document.querySelector("#packages").scrollIntoView({ behavior: "smooth", block: "start" })
-            return
-          }
-          chatNote.textContent = messageOf(opened)
-          return
-        }
         history.push({ role: "user", content: text })
         appendTurn("我", text, true)
-        const taskId = opened.task.id
-        await refreshQuota()
         const node = appendTurn("灵启途", "", false)
-        const spoken = await streamReply(messages, node, taskId, opened.pass)
-        const settle = await postJson(
-          ends.pay + "/api/cloud/tasks/" + taskId + "/settle",
-          spoken ? {} : { error: "网络错误，稍后重试" },
-          token,
-        )
-        if (!spoken) node.textContent = messageOf(settle)
-        else history.push({ role: "assistant", content: spoken })
+        const result = await postJson(chatUrl(ends.pay), conversationId ? { message: text, conversationId } : { message: text }, token)
+        const choice = result && result.choices && result.choices[0]
+        const spoken = choice && choice.message && typeof choice.message.content === "string" ? choice.message.content.trim() : ""
+        if (!result || result.ok !== true || !spoken) {
+          node.textContent = messageOf(result)
+          await refreshQuota()
+          return
+        }
+        const kept = conversationIdOf(result.conversationId)
+        if (kept) conversationId = kept
+        node.textContent = spoken
+        history.push({ role: "assistant", content: spoken })
         await refreshQuota()
-      }
-
-      async function streamReply(messages, node, taskId, pass) {
-        let response
-        try {
-          response = await fetch(chatUrl(ends.us), {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "text/event-stream, application/json",
-            },
-            body: JSON.stringify({ messages, pass, taskId }),
-          })
-        } catch {
-          return ""
-        }
-        if (!response.ok) return ""
-        const reader = response.body && response.body.getReader ? response.body.getReader() : null
-        let buffer = ""
-        if (!reader) {
-          buffer = await response.text()
-          const piece = takeDelta(buffer)
-          node.textContent += piece
-          return node.textContent.trim()
-        }
-        const decoder = new TextDecoder()
-        while (true) {
-          const step = await reader.read()
-          buffer += decoder.decode(step.value || new Uint8Array(), { stream: !step.done })
-          const parts = buffer.split(/\r?\n\r?\n/)
-          buffer = parts.pop() || ""
-          for (const part of parts) node.textContent += takeDelta(part)
-          if (step.done) break
-        }
-        if (buffer.trim()) node.textContent += takeDelta(buffer)
-        return node.textContent.trim()
       }
 
       function appendTurn(who, text, mine) {
-        document.querySelector("#hello").hidden = true
+        const hello = document.querySelector("#hello")
+        if (hello) hello.hidden = true
         const turn = document.createElement("div")
         turn.className = mine ? "turn mine" : "turn"
         const name = document.createElement("p")
@@ -546,23 +534,6 @@
         turn.append(name, bubble)
         log.append(turn)
         return bubble
-      }
-
-      function takeDelta(block) {
-        const data = String(block)
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).trim())
-          .join("\n")
-        if (!data || data === "[DONE]") return ""
-        try {
-          const row = JSON.parse(data)
-          const choice = row.choices && row.choices[0]
-          const source = choice && (choice.delta || choice.message)
-          return source && typeof source.content === "string" ? source.content : ""
-        } catch {
-          return ""
-        }
       }
 
       async function postJson(url, body, bearer) {
