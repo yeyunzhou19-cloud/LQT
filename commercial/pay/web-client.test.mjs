@@ -92,6 +92,25 @@ test("a local browser can open the client on the pay process and a foreign origi
     const screen = await fetch(`${base}/computer`);
     assert.equal(screen.status, 200);
     assert.match(await screen.text(), /这是这个账号的云电脑/);
+
+    const supportPage = await fetch(`${base}/support`);
+    assert.equal(supportPage.status, 200);
+    assert.match(supportPage.headers.get("content-type"), /^text\/html/);
+    const supportHtml = await supportPage.text();
+    assert.match(supportHtml, /订单追踪号/);
+    assert.match(supportHtml, /\/api\/support/);
+    assert.equal(supportHtml.includes("innerHTML"), false);
+    assert.equal(supportHtml.includes("api.openai.com"), false);
+    assert.equal(supportHtml.includes("us.vgyryo.com"), false);
+    const missed = await fetch(`${base}/api/support`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tracking: "not-an-order", messages: [{ role: "user", content: "secret-thread" }] }),
+    });
+    assert.equal(missed.status, 404);
+    const missedBody = await missed.json();
+    assert.deepEqual(missedBody, { ok: false, message: "没有这张订单" });
+    assert.equal(JSON.stringify(missedBody).includes("secret-thread"), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

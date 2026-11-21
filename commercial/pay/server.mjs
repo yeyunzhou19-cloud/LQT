@@ -32,6 +32,12 @@
  * Quota uses the existing one-unit hold: frozen on submit, settled when the job finishes,
  * refunded when it fails, is cancelled, or the hold expires. A failed media call does not call
  * the US host. POST /api/video on that host remains as backup and is not the default.
+ * POST /api/support reads one order by its tracking number. That number is the order id,
+ * which is also the Alipay out_trade_no. There is no support account. A missing, blank,
+ * or unknown number is refused, and so is a conversation id, session, or computer token.
+ * The reply is that order's package, amount, and payment state, plus quota granted,
+ * remaining, used, and held. GET /support is the page for that reply. Neither one returns
+ * conversation text, screenshots, recordings, frame tokens, or operation logs.
  *
  * Required settings, exactly one of the two state backends:
  * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
@@ -560,20 +566,160 @@ function alipayNotify(body, key, now, paymentsOpen) {
   return { status: 200, body: "success", type: "text" };
 }
 
-function supportView(tracking, now) {
-  const order = orders.get(String(tracking ?? ""));
-  if (!order) return { status: 404, body: { ok: false, message: "没有这张订单" } };
-  const user = usersById.get(order.accountId);
-  if (user) refreshBalance(user, now);
+const ORDER_TRACKING = /^o[0-9a-f]{32}$/;
+
+function supportMiss() {
+  return { status: 404, body: { ok: false, message: "没有这张订单" } };
+}
+
+function supportHeld(userId) {
+  let held = 0;
+  for (const task of tasks.values()) {
+    if (task.userId !== userId || task.status !== "running" || task.billed) continue;
+    if (Number.isInteger(task.hold) && task.hold > 0) held += task.hold;
+  }
+  return held;
+}
+
+function supportUsage(user, order, now) {
+  if (!user) {
+    const granted = Number.isInteger(order.granted) ? order.granted : null;
+    return { turns: null, total: granted, granted, remaining: null, used: null, held: null };
+  }
+  refreshBalance(user, now);
+  const granted = Number.isInteger(user.total) ? user.total : 0;
+  const remaining = Number.isInteger(user.turns) ? user.turns : 0;
+  const held = supportHeld(user.id);
+  return { turns: remaining, total: granted, granted, remaining, used: Math.max(0, granted - remaining - held), held };
+}
+
+function supportOrder(order) {
+  const pack = PACKAGES.find((item) => item.id === order.packageId);
+  const amount = typeof order.amount === "string" && /^\d+\.\d{2}$/.test(order.amount) ? order.amount : null;
+  return {
+    status: order.status === "paid" ? "paid" : "pending",
+    createdAt: typeof order.createdAt === "string" ? order.createdAt : null,
+    packageId: pack ? pack.id : null,
+    package: pack ? pack.title : null,
+    amount: amount ?? (pack ? pack.amount : null),
+    currency: pack?.currency === "CNY" || order.currency === "CNY" ? "CNY" : null,
+    paidAt: order.status === "paid" && typeof order.paidAt === "string" ? order.paidAt : null,
+  };
+}
+
+function supportView(body, now) {
+  const record = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  const tracking = typeof record.tracking === "string" ? record.tracking.trim() : "";
+  if (!ORDER_TRACKING.test(tracking)) return supportMiss();
+  const order = orders.get(tracking);
+  if (!order || order.id !== tracking) return supportMiss();
   return {
     status: 200,
     body: {
       ok: true,
       tracking: order.id,
-      order: { status: order.status, createdAt: order.createdAt },
-      usage: user ? { turns: user.turns, total: user.total } : { turns: null, total: order.granted ?? null },
+      order: supportOrder(order),
+      usage: supportUsage(usersById.get(order.accountId), order, now),
     },
   };
+}
+
+function supportPage() {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>订单查询</title>
+<style>
+  :root { color-scheme: light; font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; color: #1d1d29; }
+  body { margin: 0; background: #f7f7fb; }
+  main { width: min(560px, calc(100% - 32px)); margin: 0 auto; padding: 32px 0 64px; }
+  h1 { margin: 0; font-size: 26px; }
+  h2 { margin: 0; font-size: 18px; }
+  p { color: #4a4b5c; }
+  form, .facts { margin-top: 16px; padding: 24px; border: 1px solid #e6e6ef; border-radius: 20px; background: #fff; }
+  label { display: block; font-weight: 700; }
+  input { width: 100%; margin-top: 8px; padding: 12px 14px; border: 1px solid #e6e6ef; border-radius: 12px; font: inherit; }
+  button { margin-top: 16px; padding: 10px 18px; border: 0; border-radius: 999px; background: #615fda; color: #fff; font: inherit; font-weight: 700; }
+  .status { min-height: 1.5em; }
+  dl { display: grid; grid-template-columns: 6em 1fr; gap: 8px 12px; margin: 16px 0 0; }
+  dt { color: #6b6d7c; }
+  dd { margin: 0; }
+  @media (max-width: 420px) { dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>订单查询</h1>
+  <p>只凭订单追踪号查询这一张订单和额度。这里没有对话，也没有屏幕。</p>
+  <form id="support-form">
+    <label for="tracking">订单追踪号
+      <input id="tracking" name="tracking" autocomplete="off" maxlength="80" required>
+    </label>
+    <button type="submit">查询</button>
+    <p class="status" id="support-status" role="status"></p>
+  </form>
+  <section class="facts" id="support-facts" hidden>
+    <h2>这一张订单</h2>
+    <dl>
+      <dt>套餐</dt><dd id="fact-package"></dd>
+      <dt>金额</dt><dd id="fact-amount"></dd>
+      <dt>支付状态</dt><dd id="fact-payment"></dd>
+      <dt>已授予</dt><dd id="fact-granted"></dd>
+      <dt>剩余</dt><dd id="fact-remaining"></dd>
+      <dt>已用</dt><dd id="fact-used"></dd>
+      <dt>冻结中</dt><dd id="fact-held"></dd>
+    </dl>
+  </section>
+</main>
+<script>
+  const form = document.querySelector("#support-form")
+  const status = document.querySelector("#support-status")
+  const facts = document.querySelector("#support-facts")
+  const prices = new Set(["70.00", "140.00", "700.00", "1400.00"])
+  const packages = new Set(["灵启途套餐 70", "灵启途套餐 140", "灵启途套餐 700", "灵启途套餐 1400"])
+  const write = (id, value) => { document.querySelector(id).textContent = value }
+  const count = (value) => Number.isInteger(value) ? String(value) : "—"
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault()
+    const tracking = form.tracking.value.trim()
+    facts.hidden = true
+    if (!tracking) {
+      status.textContent = "没有这张订单"
+      return
+    }
+    status.textContent = "正在查询…"
+    let result = null
+    try {
+      const response = await fetch("/api/support", {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ tracking }),
+      })
+      result = await response.json()
+    } catch {
+      result = null
+    }
+    const order = result && result.ok === true ? result.order : null
+    const usage = result && result.ok === true ? result.usage : null
+    if (!order || !usage) {
+      status.textContent = "没有这张订单"
+      return
+    }
+    write("#fact-package", packages.has(order.package) ? order.package : "—")
+    write("#fact-amount", prices.has(order.amount) ? order.amount + " 元" : "—")
+    write("#fact-payment", order.status === "paid" ? "已支付" : "待支付")
+    write("#fact-granted", count(usage.granted))
+    write("#fact-remaining", count(usage.remaining))
+    write("#fact-used", count(usage.used))
+    write("#fact-held", count(usage.held))
+    facts.hidden = false
+    status.textContent = usage.remaining === null ? "账号已经注销，这里只保留订单状态。" : "查到这一张订单。"
+  })
+</script>
+</body>
+</html>`;
 }
 
 function signedUser(authorization) {
@@ -823,6 +969,7 @@ export async function handleDomesticVideo(method, path, body, authorization, now
 export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow(), paymentsOpen = PAYMENTS_OPEN, alipay = null } = {}) {
   domestic.sweep(now, computerBusy, idleMs);
   if (method === "GET" && path === "/computer") return { status: 200, type: "html", body: domesticComputerPage() };
+  if (method === "GET" && path === "/support") return { status: 200, type: "html", body: supportPage() };
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: paymentsOpen === true } };
   if (method === "POST" && path === "/api/feedback") return takeFeedback(body, authorization, now);
@@ -1125,7 +1272,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (result.status === 200) awakeNotes.set(key, true);
     return result;
   }
-  if (method === "POST" && path === "/api/support") return supportView(body.tracking, now);
+  if (method === "POST" && path === "/api/support") return supportView(body, now);
   if (method === "POST" && path === "/api/account/delete") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
