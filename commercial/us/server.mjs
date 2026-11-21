@@ -1,10 +1,10 @@
 /** US runtime. The OpenAI key and the model name live only in this process.
  * Every model call needs a Shenzhen pass, and one pass buys one call. The Shenzhen session token is never accepted here.
- * Every call goes to OpenAI's Responses API. POST /v1/responses is the route the desktop harness drives, tools and all;
- * the pass is its bearer. POST /v1/chat/completions takes the same pass from desktop builds that speak Chat Completions.
- * POST /api/chat is the plain web chat. A turn's call also gets this host's built-in tools; a helper call gets none.
- * A caller may name only the hosted model, never choose another. Only the signed usage report goes back to Shenzhen; an
- * undelivered report is kept and retried.
+ * POST /v1/responses is the route the desktop harness drives, tools and all; the pass is its bearer. It still calls
+ * OpenAI's Responses API. POST /v1/chat/completions takes the same pass from desktop builds that speak Chat Completions
+ * and is translated onto that same OpenAI call. POST /api/chat is the plain web chat: it is answered by the company
+ * lk666 router and does not call OpenAI. A caller of /api/chat may not name a model. Only the signed usage report goes
+ * back to Shenzhen; an undelivered report is kept and retried.
  *
  * Required settings:
  * - OPENAI_API_KEY, OPENAI_MODEL.
@@ -22,9 +22,11 @@
  *   image_generation. Unset means web_search and image_generation, plus file_search when vector stores are set;
  *   empty means none.
  * - LINGQITU_US_VECTOR_STORES: comma-separated vector store ids that file_search reads.
- * - LINGQITU_LK666_URL, LINGQITU_LK666_KEY: video jobs only. POST /api/video submits one and GET /api/video/:id
- *   fetches it. Speech is not a tool of the Responses API this model is called with, so this runtime does not
- *   synthesize or transcribe speech. */
+ * - LINGQITU_LK666_KEY (or LK666_API_KEY): the company key for POST /api/chat and for video jobs. Chat reads it
+ *   only from the environment. LINGQITU_LK666_URL, when it is a public model-API origin or loopback, is where that
+ *   chat starts; chat does not call any other host. POST /api/video submits one video and GET /api/video/:id fetches it.
+ *   Speech is not a tool of the Responses API this model is called with, so this runtime does not synthesize or
+ *   transcribe speech. */
 
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
@@ -40,6 +42,8 @@ import { missingSettings, readState, writeState } from "../state.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 import { computerUseAction, computerUseRequest } from "./computer-use.mjs";
 import { accountRoutineSnapshot, handleAccountRoutines, readAccountRoutines } from "./routines.mjs";
+import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
+import { routeLk666Chat } from "../lk666-route.mjs";
 import { fetchVideo, submitVideo, videoJob } from "./video.mjs";
 import {
   chatAsResponsesBody, chatStreamTranslator, GENERIC_ERROR, hostedResponsesBody, hostedToolSettings, publicResponse,
@@ -376,7 +380,18 @@ export async function flushReports(payOrigin, fetchImpl = fetch) {
   return true;
 }
 
-/** The web chat's one call: plain messages in, plain text out. */
+const EMPTY_USAGE = { prompt_tokens: 0, completion_tokens: 0 };
+
+/** Plain /api/chat. The lk666 router walks domestic backups; OpenAI is not called from here. */
+export async function completeWithLk666(messages, env = process.env, fetchImpl = fetch) {
+  const result = await routeLk666Chat({ messages }, env, fetchImpl);
+  if (!result?.ok || typeof result.text !== "string" || !result.text.trim()) {
+    return { status: 502, body: { error: { message: result?.message || LK666_CHAT_UNAVAILABLE } }, usage: EMPTY_USAGE };
+  }
+  return { status: 200, body: { choices: [{ message: { content: result.text } }] }, usage: EMPTY_USAGE };
+}
+
+/** OpenAI Responses for a plain message list. POST /api/chat does not call this. */
 export async function completeWithOpenAI(messages, env = process.env, fetchImpl = fetch, hosted = []) {
   if (!env.OPENAI_API_KEY || !env.OPENAI_MODEL) return refusal(503);
   const payload = chatAsResponsesBody({ messages }, env, textOnlyTools(hosted));
@@ -543,7 +558,7 @@ export async function startUsServer(port = Number(process.env.LINGQITU_US_PORT |
       })
       : await handleUs(request.method ?? "GET", url.pathname, body, {
         passKey: keys.pass,
-        complete: (messages, pass) => completeWithOpenAI(messages, env, fetch, toolsFor(pass, hosted)),
+        complete: (messages) => completeWithLk666(messages, env, fetch),
         report,
         saved: persist,
       });

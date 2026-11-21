@@ -1,5 +1,6 @@
 // Shenzhen (127.0.0.1:8787) and the US runtime (127.0.0.1:8788) in one foreground process, with a loopback stand-in
-// for OpenAI, one account holding TURNS turns and a printed session token. No real key, account or payment is used.
+// for OpenAI and an in-process reply for the lk666 chat hosts. One account holds TURNS turns. No real key, account
+// or payment is used, and no lk666 host is contacted.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -33,6 +34,8 @@ Object.assign(process.env, {
   LINGQITU_PAY_ORIGIN: "http://127.0.0.1:8787",
   OPENAI_API_KEY: "sk-local-fixture",
   OPENAI_MODEL: "fixture-model",
+  LINGQITU_LK666_KEY: "fixture-lk666-key",
+  LINGQITU_LK666_URL: "",
 });
 
 /** First call of a turn with function tools asks for one unknown tool, so the turn needs a second model call. */
@@ -69,7 +72,19 @@ const upstream = createServer(async (req, res) => {
 await new Promise((ready) => upstream.listen(0, "127.0.0.1", ready));
 const upstreamUrl = `http://127.0.0.1:${upstream.address().port}/v1/responses`;
 const realFetch = globalThis.fetch;
-globalThis.fetch = (input, init) => realFetch(String(input) === OPENAI_RESPONSES ? upstreamUrl : input, init);
+globalThis.fetch = (input, init) => {
+  const url = String(input);
+  if (url === OPENAI_RESPONSES) return realFetch(upstreamUrl, init);
+  let host = "";
+  try { host = new URL(url).hostname; } catch { host = ""; }
+  if (host === "api.lk888.ai" || host === "api.lk666.ai") {
+    return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: "本地回复" }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+  }
+  return realFetch(input, init);
+};
 
 const { startPayServer } = await import("../../commercial/pay/server.mjs");
 const { startUsServer } = await import("../../commercial/us/server.mjs");

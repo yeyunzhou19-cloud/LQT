@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newKeyPair, privateKey, publicKey, readUsage, signPass } from "../pass.mjs";
 import {
-  completeWithOpenAI, flushReports, handleChatCompletions, handleResponses, handleUs, handleVideo, loadUsState, pendingReports, queueUsage,
+  completeWithLk666, completeWithOpenAI, flushReports, handleChatCompletions, handleResponses, handleUs, handleVideo, loadUsState, pendingReports, queueUsage,
   saveUsState, usConfigProblems,
 } from "./server.mjs";
 import { chatAsResponsesBody, hostedResponsesBody, hostedToolSettings } from "./responses.mjs";
@@ -323,7 +323,7 @@ test("a Chat Completions caller is answered over Responses, without image result
   assert.equal(plain.body.model, "lingqitu-us");
 });
 
-test("the web chat asks Responses for plain text, with the turn's text-only hosted tools", async () => {
+test("completeWithOpenAI still asks Responses for plain text, and is not what /api/chat calls", async () => {
   const seen = [];
   const result = await completeWithOpenAI([{ role: "system", content: "简短" }, { role: "user", content: "今天天气" }], env, async (url, init) => {
     seen.push({ url, body: JSON.parse(init.body), authorization: init.headers.authorization });
@@ -414,4 +414,52 @@ test("a screen pass opens the computer on the US host and cannot buy a model cal
   });
   assert.equal(unpaid.status, 402);
   assert.equal(unpaid.body.url, undefined);
+});
+
+test("an entitled web chat is answered by lk666, and a later backup is still a successful turn", async () => {
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    seen.push({ url: href, body: JSON.parse(init.body), authorization: init.headers.authorization });
+    assert.equal(new URL(href).hostname === "api.openai.com" || new URL(href).hostname === "us.vgyryo.com", false);
+    if (seen.length === 1) return { ok: false, status: 502, text: async () => "no" };
+    return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "好" }] }) };
+  };
+  const pass = signPass(szPrivate, { uid: "user-1", tid: "task-lk" });
+  const reports = [];
+  const result = await handleUs("POST", "/api/chat", {
+    messages: hi,
+    taskId: "task-lk",
+    pass,
+    key: "caller-supplied-key",
+    model: undefined,
+  }, {
+    passKey,
+    complete: (messages) => completeWithLk666(messages, { LINGQITU_LK666_KEY: "fixture-lk666-key", OPENAI_API_KEY: "sk-test" }, fetchImpl),
+    report: async (row) => { reports.push(row); },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.choices[0].message.content, "好");
+  assert.equal(result.body.model, undefined);
+  assert.equal(JSON.stringify(result.body).includes("op-5-5"), false);
+  assert.equal(JSON.stringify(result.body).includes("sn-5-5"), false);
+  assert.equal(JSON.stringify(result.body).includes("fixture-lk666-key"), false);
+  assert.equal(JSON.stringify(result.body).includes("sk-test"), false);
+  assert.deepEqual(seen.map((call) => call.body.model), ["op-5-5", "sn-5-5"]);
+  assert.equal(seen[0].url, "https://api.lk888.ai/v1/messages");
+  assert.equal(seen[1].url, "https://api.lk888.ai/v1/messages");
+  assert.equal(seen[0].authorization, "Bearer fixture-lk666-key");
+  assert.equal(JSON.stringify(seen).includes("caller-supplied-key"), false);
+  assert.equal(JSON.stringify(seen).includes("sk-test"), false);
+  assert.equal(reports[0].ok, true);
+
+  const source = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
+  assert.match(source, /complete: \(messages\) => completeWithLk666\(messages, env, fetch\)/);
+  assert.equal(/complete:\s*\(messages(?:,\s*pass)?\)\s*=>\s*completeWithOpenAI/.test(source), false);
+  assert.match(source, /export async function completeWithOpenAI/);
+  const failed = await completeWithLk666(hi, { LINGQITU_LK666_KEY: "fixture-lk666-key" }, async () => ({ ok: false, status: 503, text: async () => "fixture-lk666-key" }));
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.error.message, "云端对话暂不可用");
+  assert.equal(JSON.stringify(failed).includes("fixture-lk666-key"), false);
+  assert.equal(/op-5-5|sn-5-5|fb-5-2|hk-5-5/.test(JSON.stringify(failed)), false);
 });
