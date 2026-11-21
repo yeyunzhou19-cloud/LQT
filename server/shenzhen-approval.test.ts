@@ -19,7 +19,7 @@ describe("recordShenzhenNod", () => {
     await Promise.resolve();
     expect(seen).toEqual([{
       url: "http://127.0.0.1:9/api/approvals",
-      body: JSON.stringify({ category: "delete" }),
+      body: JSON.stringify({ category: "delete", confirm: true }),
       authorization: "Bearer session-token",
     }]);
   });
