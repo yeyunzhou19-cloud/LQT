@@ -93,6 +93,72 @@ export async function loadDomesticThread({ fetchImpl, payOrigin, token }) {
   return messages.length ? { id, messages } : null;
 }
 
+const VIDEO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function videoIdOf(value) {
+  return typeof value === "string" && VIDEO_ID.test(value) ? value.toLowerCase() : "";
+}
+
+function videoStatus(value) {
+  return value === "done" || value === "failed" || value === "cancelled" ? value : "pending";
+}
+
+async function postVideo(fetchImpl, origin, session, path, job) {
+  return fetchJson(fetchImpl, `${origin}${path}`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${session}`,
+    },
+    body: JSON.stringify(job === undefined ? {} : { job }),
+  }, origin);
+}
+
+function videoResult(sent) {
+  const payload = sent?.body;
+  const id = videoIdOf(payload?.id);
+  if (!sent || payload?.ok !== true || !id) return { ok: false, message: publicNote(payload?.message), status: sent?.status ?? 0 };
+  return {
+    ok: true,
+    id,
+    status: videoStatus(payload.status),
+    ...(typeof payload.result === "string" && payload.result.trim() ? { result: payload.result } : {}),
+    ...(typeof payload.message === "string" ? { message: publicNote(payload.message) } : {}),
+  };
+}
+
+/** Submit one video on the domestic origin. The US gateway is not an address here. */
+export async function submitDomesticVideo({ fetchImpl, payOrigin, token, job }) {
+  const origin = payOriginOf(payOrigin);
+  const session = sessionToken(token);
+  const text = typeof job === "string" ? job.trim() : "";
+  if (!origin || !session || !text || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
+  return videoResult(await postVideo(fetchImpl, origin, session, "/api/cloud/videos", text));
+}
+
+/** Read a video job that was submitted earlier. */
+export async function readDomesticVideo({ fetchImpl, payOrigin, token, id }) {
+  const origin = payOriginOf(payOrigin);
+  const session = sessionToken(token);
+  const videoId = videoIdOf(id);
+  if (!origin || !session || !videoId || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
+  const sent = await fetchJson(fetchImpl, `${origin}/api/cloud/videos/${videoId}`, {
+    method: "GET",
+    headers: { accept: "application/json", authorization: `Bearer ${session}` },
+  }, origin);
+  return videoResult(sent);
+}
+
+/** Cancel a video job. The domestic server refunds the hold. */
+export async function cancelDomesticVideo({ fetchImpl, payOrigin, token, id }) {
+  const origin = payOriginOf(payOrigin);
+  const session = sessionToken(token);
+  const videoId = videoIdOf(id);
+  if (!origin || !session || !videoId || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
+  return videoResult(await postVideo(fetchImpl, origin, session, `/api/cloud/videos/${videoId}/cancel`));
+}
+
 /** One hosted turn. The body is the sentence and, when continuing, the thread id. */
 export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId }) {
   const origin = payOriginOf(payOrigin);

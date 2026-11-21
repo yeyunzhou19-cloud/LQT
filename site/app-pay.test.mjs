@@ -251,7 +251,7 @@ test("an unpaid visitor sees purchase guidance and cannot start a chat until quo
   assert.ok(guidance >= 0 && guidance < gate && gate < desk);
   assert.match(app, /id="chat" hidden/);
   assert.match(app, /购买后才能开始对话/);
-  assert.match(app, /不能开始对话，也不能接入自己的引擎/);
+  assert.match(app, /不能开始对话，也不能接入自己的引擎，也不能提交视频/);
   assert.match(app, /不会打开支付宝，也不会自动扣款/);
   assert.match(app, /70 元[\s\S]*140 元[\s\S]*700 元[\s\S]*1400 元/);
   assert.match(app, /if \(!chatAllowed\(board\)\)/);
@@ -279,6 +279,11 @@ test("the web and mobile browser keep chat and the computer on the domestic orig
   assert.match(app, /clientSurface\(window\.innerWidth\)/);
   assert.match(app, /#computer"\)\.hidden = !talking/);
   assert.match(app, /#chat"\)\.hidden = !talking/);
+  assert.match(app, /#video"\)\.hidden = !talking/);
+  assert.match(app, /id="video" hidden/);
+  assert.match(app, /submitDomesticVideo\(\{[^}]*payOrigin: ends\.pay/);
+  assert.match(client, /\/api\/cloud\/videos/);
+  assert.equal(client.includes("/api/video"), false);
   assert.match(app, /const talking = chatAllowed\(board\)/);
   assert.match(app, /@media \(max-width: 640px\)/);
   assert.match(app, /手机浏览器和网页用的是同一个账号/);

@@ -122,7 +122,7 @@
     <main class="column">
       <section class="card" id="purchase-guidance" aria-labelledby="purchase-title">
         <h1 id="purchase-title">购买后才能开始对话</h1>
-        <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能接入自己的引擎。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
+        <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能接入自己的引擎，也不能提交视频。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
         <p class="quiet surface-mobile">手机浏览器和网页用的是同一个账号。对话和云电脑都直接发给国内。</p>
         <div id="package-list" aria-label="套餐">
           <div class="plan" aria-label="购买尚未开放，70 元，70 次对话"><b>70 元</b><span>70 次对话</span></div>
@@ -207,6 +207,21 @@
           <p class="note" id="computer-note" role="status"></p>
         </section>
 
+        <section class="card section" id="video" hidden aria-label="视频">
+          <h2>视频</h2>
+          <p class="quiet">提交之后可以查询进度。还没购买时不能提交。</p>
+          <form id="video-form">
+            <label for="video-job">要生成什么？</label>
+            <textarea id="video-job" name="job" maxlength="4000" placeholder="例如：一段产品介绍"></textarea>
+            <div class="row">
+              <button class="btn" type="submit">提交视频</button>
+              <button class="ghost" id="video-refresh" type="button" hidden>查询进度</button>
+              <button class="ghost" id="video-cancel" type="button" hidden>取消</button>
+            </div>
+            <p class="note" id="video-note" role="status"></p>
+          </form>
+        </section>
+
         <section class="card chat section" id="chat" hidden aria-label="对话">
           <p class="quiet">对话记录保存在国内，同一账号换一台设备可以接着聊。</p>
           <div class="log" id="log" aria-live="polite">
@@ -230,7 +245,7 @@
     <script type="module">
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf, ownEngineAllowed } from "./pay.js"
       import { clearOwnEngine, connectOwnEngine, publicOwnEngine, readOwnEngine, runOwnEngineTurn } from "./own-engine.js"
-      import { clientSurface, continueDomesticThread, loadDomesticThread, openDomesticComputer } from "./client.js"
+      import { cancelDomesticVideo, clientSurface, continueDomesticThread, loadDomesticThread, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -242,6 +257,7 @@
       const allowLoopback = location.hostname === "localhost" || location.hostname === "127.0.0.1"
       const history = []
       let conversationId = ""
+      let videoId = ""
       let token = readToken()
       let userId = ""
       let board = null
@@ -273,6 +289,16 @@
       document.querySelector("#composer").addEventListener("submit", (event) => {
         event.preventDefault()
         void sendDraft()
+      })
+      document.querySelector("#video-form").addEventListener("submit", (event) => {
+        event.preventDefault()
+        void submitVideo()
+      })
+      document.querySelector("#video-refresh").addEventListener("click", () => {
+        void refreshVideo()
+      })
+      document.querySelector("#video-cancel").addEventListener("click", () => {
+        void cancelVideo()
       })
       document.querySelector("#own-engine-form").addEventListener("submit", (event) => {
         event.preventDefault()
@@ -528,6 +554,7 @@
         document.querySelector("#purchase-title").textContent = guidance ? "购买后才能开始对话" : "套餐"
         document.querySelector("#chat").hidden = !talking
         document.querySelector("#computer").hidden = !talking
+        document.querySelector("#video").hidden = !talking
         if (!talking) hideComputerFrame()
         paintOwnEngine()
       }
@@ -620,6 +647,57 @@
           history.push(turn)
           appendTurn(turn.role === "user" ? "我" : "灵启途", turn.content, turn.role === "user")
         }
+      }
+
+      function paintVideo(result) {
+        const note = document.querySelector("#video-note")
+        const pending = Boolean(result && result.ok && result.status === "pending")
+        document.querySelector("#video-refresh").hidden = !pending
+        document.querySelector("#video-cancel").hidden = !pending
+        if (!result || result.ok !== true) {
+          note.textContent = result?.message || "网络错误，稍后重试"
+          note.classList.add("error")
+          return
+        }
+        note.classList.remove("error")
+        if (result.status === "done") note.textContent = result.result ? "视频已生成。" + result.result : "视频已生成。"
+        else if (result.status === "failed" || result.status === "cancelled") note.textContent = result.message || "视频没有生成，额度已退回。"
+        else note.textContent = "正在生成，可以稍后查询。"
+      }
+
+      async function submitVideo() {
+        const note = document.querySelector("#video-note")
+        const field = document.querySelector("#video-job")
+        const text = field.value.trim()
+        if (!text || !token) return
+        if (!chatAllowed(board)) {
+          note.textContent = accountPaid(board) ? "额度用完了，这次没有扣额度。" : "还没有购买套餐，这次没有提交视频。"
+          note.classList.add("error")
+          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
+          return
+        }
+        note.classList.remove("error")
+        note.textContent = ""
+        const result = await submitDomesticVideo({ fetchImpl: fetch, payOrigin: ends.pay, token, job: text })
+        if (result.ok) {
+          videoId = result.id
+          field.value = ""
+        }
+        paintVideo(result)
+        await refreshQuota()
+      }
+
+      async function refreshVideo() {
+        if (!videoId) return
+        paintVideo(await readDomesticVideo({ fetchImpl: fetch, payOrigin: ends.pay, token, id: videoId }))
+        await refreshQuota()
+      }
+
+      async function cancelVideo() {
+        if (!videoId) return
+        const result = await cancelDomesticVideo({ fetchImpl: fetch, payOrigin: ends.pay, token, id: videoId })
+        paintVideo(result)
+        await refreshQuota()
       }
 
       async function sendDraft() {

@@ -1,8 +1,9 @@
 // @ts-nocheck
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import { credit, handleDomesticChat, handlePay } from "../../commercial/pay/server.mjs";
-import { clientSurface, continueDomesticThread, domesticComputerUrl, loadDomesticThread, openDomesticComputer } from "../../site/public/app/client.js";
+import { createMockMedia } from "../../commercial/domestic-video.mjs";
+import { credit, handleDomesticChat, handleDomesticVideo, handlePay } from "../../commercial/pay/server.mjs";
+import { cancelDomesticVideo, clientSurface, continueDomesticThread, domesticComputerUrl, loadDomesticThread, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "../../site/public/app/client.js";
 import { chatAllowed, showPurchaseGuidance } from "../../site/public/app/pay.js";
 import { completeLingqituChat, loadLingqituArchive } from "./lingqitu-chat";
 
@@ -53,8 +54,55 @@ it("does not call a user computer, the US gateway, or OpenAI when the origin is 
     expect(await continueDomesticThread({ fetchImpl, payOrigin, token, message: "你好" })).toMatchObject({ ok: false });
     expect(await openDomesticComputer({ fetchImpl, payOrigin, token, storage })).toMatchObject({ ok: false });
     expect(await loadDomesticThread({ fetchImpl, payOrigin, token })).toBeNull();
+    expect(await submitDomesticVideo({ fetchImpl, payOrigin, token, job: "一段产品视频" })).toMatchObject({ ok: false });
+    expect(await readDomesticVideo({ fetchImpl, payOrigin, token, id: "11111111-1111-4111-8111-111111111111" })).toMatchObject({ ok: false });
+    expect(await cancelDomesticVideo({ fetchImpl, payOrigin, token, id: "11111111-1111-4111-8111-111111111111" })).toMatchObject({ ok: false });
   }
   expect(calls).toEqual([]);
+});
+
+it("submits and polls a video on the domestic origin after a local grant", async () => {
+  const created = signUp("web-video@b.c");
+  const token = created.body.token;
+  const authorization = `Bearer ${token}`;
+  const media = createMockMedia();
+  const calls: string[] = [];
+  const fetchImpl = async (url: unknown, init?: RequestInit) => {
+    const href = String(url);
+    calls.push(href);
+    const parsed = new URL(href);
+    expect(parsed.origin).toBe(PAY);
+    expect(parsed.hostname === "us.vgyryo.com" || parsed.hostname === "api.openai.com").toBe(false);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) : {};
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    const result = await handleDomesticVideo(method, parsed.pathname, body, auth, Date.now(), { media });
+    expect(JSON.stringify(result?.body ?? {}).includes("us.vgyryo.com")).toBe(false);
+    return new Response(JSON.stringify(result?.body ?? { ok: false }), { status: result?.status ?? 404 });
+  };
+  const unpaid = await submitDomesticVideo({ fetchImpl, payOrigin: PAY, token, job: "一段产品视频" });
+  expect(unpaid).toMatchObject({ ok: false, message: "还没有购买套餐，这次没有提交视频。" });
+  expect(media.jobs.size).toBe(0);
+  expect(handlePay("GET", "/api/board", {}, authorization).body.turns).toBe(0);
+
+  credit(created.body.user.id, 2);
+  const opened = await submitDomesticVideo({ fetchImpl, payOrigin: PAY, token, job: "一段产品视频" });
+  expect(opened).toMatchObject({ ok: true, status: "pending" });
+  expect(handlePay("GET", "/api/board", {}, authorization).body.turns).toBe(1);
+  const pending = await readDomesticVideo({ fetchImpl, payOrigin: PAY, token, id: opened.id });
+  expect(pending).toMatchObject({ ok: true, status: "pending" });
+  expect(media.complete([...media.jobs.keys()][0], "ready-clip")).toBe(true);
+  const done = await readDomesticVideo({ fetchImpl, payOrigin: PAY, token, id: opened.id });
+  expect(done).toMatchObject({ ok: true, status: "done", result: "ready-clip" });
+  expect(handlePay("GET", "/api/board", {}, authorization).body.turns).toBe(1);
+
+  const second = await submitDomesticVideo({ fetchImpl, payOrigin: PAY, token, job: "另一段" });
+  expect(second.status).toBe("pending");
+  expect(handlePay("GET", "/api/board", {}, authorization).body.turns).toBe(0);
+  const cancelled = await cancelDomesticVideo({ fetchImpl, payOrigin: PAY, token, id: second.id });
+  expect(cancelled).toMatchObject({ ok: true, status: "cancelled" });
+  expect(handlePay("GET", "/api/board", {}, authorization).body.turns).toBe(1);
+  expect(calls.every((href) => href.startsWith(`${PAY}/api/cloud/videos`))).toBe(true);
 });
 
 it("continues one domestic thread from the desktop path and the local web client, then shows the mock computer", async () => {

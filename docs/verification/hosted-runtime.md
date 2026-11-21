@@ -15,9 +15,10 @@ upkeep) runs on free helper tasks, capped per day and only while the account
 has a balance, and never gets the built-in tools. On this harness, Shenzhen is never sent what
 the person wrote. Desktop builds that still call `/v1/chat/completions` are
 answered over the Responses API too, without image results. A video is not a
-model call: Shenzhen opens it at `POST /api/cloud/videos` and the US host
-submits it to lk666 at `POST /api/video`, then `GET /api/video/:id` until it
-is done. The model id comes from `OPENAI_MODEL` (`gpt-6.1-sol`). Speech is not
+model call. The product default submits it on the Shenzhen process
+(`POST /api/cloud/videos`, then `GET /api/cloud/videos/:id`) and does not call
+this host. This host still accepts `POST /api/video` and `GET /api/video/:id`
+as backup. The model id comes from `OPENAI_MODEL` (`gpt-6.1-sol`). Speech is not
 one of the Responses tools this runtime sends. State stays in the JSON file
 until `LINGQITU_PAY_DATABASE_URL` or `LINGQITU_US_DATABASE_URL` replaces it.
 
