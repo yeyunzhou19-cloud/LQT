@@ -112,6 +112,7 @@ test("the web app posts hosted chat to Shenzhen and buys with the signed-in orde
   assert.match(app, /from "\.\/own-engine\.js"/);
   assert.equal(app.includes("op-5-5"), false);
   assert.match(app, /value="company" checked/);
+  assert.match(app, /appendTurn\("我", text, true\)/);
 });
 
 test("hosts, package turns, and the Alipay link stay narrow", () => {

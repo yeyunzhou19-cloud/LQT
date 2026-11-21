@@ -587,6 +587,7 @@
         chatNote.textContent = ""
         draft.value = ""
         history.push({ role: "user", content: text })
+        appendTurn("我", text, true)
         const mode = document.querySelector("#engine-mode")
         const ownBox = document.querySelector("input[name=engineMode][value=own]")
         const ownSelected = Boolean(mode && !mode.hidden && ownBox && ownBox.checked)

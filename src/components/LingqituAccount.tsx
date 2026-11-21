@@ -607,7 +607,7 @@ export function LingqituModelNote() {
       <header className="border-b border-hairline px-6 py-4">
         <h1 className="text-[18px] font-semibold">{useOwn && ownName ? ownName : t("lingqitu.model.title")}</h1>
         <p className="mt-1 text-[13px] text-ink-secondary">{useOwn ? "这一轮走你接入的接口，同样扣一次额度。" : t("lingqitu.model.body")}</p>
-        <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.archive")}</p>
+        {!useOwn && <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.archive")}</p>}
         {ownName && (
           <label className="mt-3 flex items-center gap-2 text-[13px] text-ink">
             <input type="checkbox" checked={useOwn} onChange={(event) => setUseOwn(event.target.checked)} />
