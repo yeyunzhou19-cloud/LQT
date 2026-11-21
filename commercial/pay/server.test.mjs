@@ -991,16 +991,162 @@ test("support answers with the order and the balance for a tracking number, and 
   credit(created.body.user.id, 3);
   const placed = handlePay("POST", "/api/orders", { packageId: "p140" }, authorization);
   const tracking = placed.body.order.id;
-  const found = handlePay("POST", "/api/support", { tracking }, "");
+  const found = handlePay("POST", "/api/support", { tracking: `  ${tracking}  ` }, "");
   assert.equal(found.body.ok, true);
+  assert.equal(found.body.tracking, tracking);
   assert.equal(found.body.order.status, "pending");
+  assert.equal(found.body.order.packageId, "p140");
+  assert.equal(found.body.order.package, "灵启途套餐 140");
+  assert.equal(found.body.order.amount, "140.00");
+  assert.equal(found.body.order.currency, "CNY");
+  assert.equal(found.body.order.paidAt, null);
+  assert.equal(found.body.order.createdAt, placed.body.order.createdAt);
   assert.equal(found.body.usage.turns, 3);
+  assert.equal(found.body.usage.total, 3);
+  assert.equal(found.body.usage.granted, 3);
+  assert.equal(found.body.usage.remaining, 3);
+  assert.equal(found.body.usage.used, 0);
+  assert.equal(found.body.usage.held, 0);
+  assert.deepEqual(Object.keys(found.body).sort(), ["ok", "order", "tracking", "usage"]);
+  assert.deepEqual(Object.keys(found.body.order).sort(), ["amount", "createdAt", "currency", "package", "packageId", "paidAt", "status"]);
+  assert.deepEqual(Object.keys(found.body.usage).sort(), ["granted", "held", "remaining", "total", "turns", "used"]);
   const text = JSON.stringify(found.body);
   assert.equal(text.includes("support@b.c"), false);
   assert.equal(text.includes("long-enough"), false);
   assert.equal(text.includes("messages"), false);
   assert.equal(text.includes("screen"), false);
+  assert.equal(text.includes(created.body.user.id), false);
+  assert.equal(text.includes(created.body.token), false);
+  const miss = { ok: false, message: "没有这张订单" };
+  assert.deepEqual(handlePay("POST", "/api/support", { tracking: "missing" }, "").body, miss);
   assert.equal(handlePay("POST", "/api/support", { tracking: "missing" }, "").status, 404);
+});
+
+test("support lookup reads one paid order and refuses every other identifier", async () => {
+  const created = signUp("paid-support@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const other = signUp("other-support@b.c");
+  const otherAuth = `Bearer ${other.body.token}`;
+  credit(other.body.user.id, 2);
+  const otherOrder = handlePay("POST", "/api/orders", { packageId: "p140" }, otherAuth);
+  const placed = handlePay("POST", "/api/orders", { packageId: "p700" }, authorization, clock);
+  const tracking = placed.body.order.id;
+  const open = { paymentsOpen: true, alipayPublicKey: alipayKey };
+  const paid = signedNotify({ out_trade_no: tracking, total_amount: placed.body.order.amount, trade_status: "TRADE_SUCCESS" });
+  assert.equal(handlePay("POST", "/api/alipay/notify", paid, "", clock, open).body, "success");
+  assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, clock).body.turns, 700);
+  const talk = "对话正文甲乙丙";
+  const reply = "回复正文丁戊己";
+  const videoJob = "视频提示庚辛壬";
+  const videoResult = "成片地址癸子丑";
+  const operation = "操作记录寅卯辰";
+  const shot = "data:image/png;base64,SCREENSHOT-SECRET-LOOKUP";
+  const recording = "recording-secret-blob-lookup";
+  const engineKey = "sk-own-engine-secret-lookup";
+  const chatted = await handleDomesticChat("POST", "/api/chat", {
+    message: talk, screen: shot, screenshot: shot, recording, operations: [{ log: operation }],
+  }, authorization, clock, { env: CHAT_ENV, fetchImpl: async () => anthropicReply(reply) });
+  assert.equal(chatted.body.ok, true);
+  const media = createMockMedia();
+  const video = await handleDomesticVideo("POST", "/api/cloud/videos", { job: videoJob }, authorization, clock, { media });
+  assert.equal(video.body.status, "pending");
+  assert.equal(media.complete([...media.jobs.keys()][0], videoResult), true);
+  const polled = await handleDomesticVideo("GET", `/api/cloud/videos/${video.body.id}`, {}, authorization, clock, { media });
+  assert.equal(polled.body.status, "done");
+  assert.equal(polled.body.result, videoResult);
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, authorization, clock);
+  const opened = handlePay("POST", "/api/cloud/computer/open", { desktopId: paired.body.desktop.id }, authorization, clock);
+  assert.equal(opened.body.ok, true);
+  const kept = accountComputerKept(created.body.user.id);
+  const stored = handlePay("PUT", "/api/cloud/computer/routines", {
+    routines: [{ id: "once", name: "早报", prompt: operation, botId: "bot", schedule: { type: "once", at: clock + 86_400_000 }, nextRunAt: clock + 86_400_000 }],
+  }, authorization, clock);
+  assert.equal(stored.body.ok, true);
+  const found = handlePay("POST", "/api/support", {
+    tracking,
+    conversationId: chatted.body.conversationId,
+    accountId: other.body.user.id,
+    message: talk,
+    messages: [{ role: "user", content: talk }],
+    screenshot: shot,
+    screen: shot,
+    recording,
+    operations: [{ log: operation }],
+    key: engineKey,
+    frame: opened.body.frame.token,
+  }, otherAuth, clock);
+  assert.equal(found.status, 200);
+  assert.equal(found.body.tracking, tracking);
+  assert.equal(found.body.order.status, "paid");
+  assert.equal(found.body.order.packageId, "p700");
+  assert.equal(found.body.order.package, "灵启途套餐 700");
+  assert.equal(found.body.order.amount, "700.00");
+  assert.equal(found.body.order.currency, "CNY");
+  assert.equal(typeof found.body.order.paidAt, "string");
+  assert.equal(found.body.usage.granted, 700);
+  assert.equal(found.body.usage.remaining, 698);
+  assert.equal(found.body.usage.used, 2);
+  assert.equal(found.body.usage.held, 0);
+  assert.equal(found.body.usage.turns, 698);
+  const text = JSON.stringify(found.body);
+  for (const secret of [
+    talk, reply, videoJob, videoResult, operation, shot, recording, engineKey,
+    created.body.user.email, created.body.token, other.body.token, other.body.user.email,
+    otherOrder.body.order.id, chatted.body.conversationId, video.body.id,
+    opened.body.frame.token, paired.body.token, kept.diskId, kept.loginId, CHAT_KEY,
+  ]) assert.equal(text.includes(secret), false, secret);
+  const otherFound = handlePay("POST", "/api/support", { tracking: otherOrder.body.order.id }, "");
+  assert.equal(otherFound.body.order.status, "pending");
+  assert.equal(otherFound.body.order.amount, "140.00");
+  assert.equal(otherFound.body.usage.granted, 2);
+  assert.equal(otherFound.body.usage.remaining, 2);
+  assert.equal(JSON.stringify(otherFound.body).includes(talk), false);
+  assert.equal(JSON.stringify(otherFound.body).includes(tracking), false);
+  const miss = { ok: false, message: "没有这张订单" };
+  const unknown = `o${"ab".repeat(16)}`;
+  for (const trackingValue of [
+    undefined, "", "   ", unknown, created.body.user.id, created.body.user.email, created.body.token,
+    chatted.body.conversationId, opened.body.frame.token, paired.body.token, kept.diskId, kept.loginId,
+    video.body.id, other.body.user.id,
+  ]) {
+    const refused = handlePay("POST", "/api/support", {
+      tracking: trackingValue, conversationId: chatted.body.conversationId, screenshot: shot, recording, message: talk,
+    }, authorization);
+    assert.equal(refused.status, 404);
+    assert.deepEqual(refused.body, miss);
+  }
+  assert.deepEqual(handlePay("POST", "/api/support", {}, "").body, miss);
+  assert.deepEqual(handlePay("POST", "/api/support", null, "").body, miss);
+  assert.deepEqual(handlePay("POST", "/api/support", { conversationId: chatted.body.conversationId }, "").body, miss);
+  assert.equal(handlePay("GET", "/api/support", { tracking }, "").status, 404);
+  assert.equal(JSON.stringify(handlePay("GET", "/api/support", { tracking }, "").body).includes(tracking), false);
+  assert.equal(handlePay("GET", "/api/orders", {}, authorization).status, 404);
+  assert.equal(JSON.stringify(handlePay("GET", "/api/orders", {}, authorization).body).includes(talk), false);
+  assert.equal(handlePay("POST", `/api/support?tracking=${tracking}`, {}, "").status, 404);
+  assert.equal(JSON.stringify(handlePay("POST", `/api/support?tracking=${tracking}`, {}, "").body).includes(tracking), false);
+  const page = handlePay("GET", "/support", {}, "");
+  assert.equal(page.type, "html");
+  const html = String(page.body);
+  assert.match(html, /只凭订单追踪号查询这一张订单和额度/);
+  assert.match(html, /这里没有对话，也没有屏幕/);
+  assert.equal(html.includes("innerHTML"), false);
+  assert.equal(html.includes("result.message"), false);
+  assert.equal(html.includes("api.openai.com"), false);
+  assert.equal(html.includes("us.vgyryo.com"), false);
+  for (const word of ["messages", "screenshot", "recording", "frame", "token", "conversation", "diskId", "loginId"]) {
+    assert.equal(html.includes(word), false, word);
+  }
+  for (const secret of [talk, reply, videoJob, videoResult, operation, shot, opened.body.frame.token, kept.diskId]) {
+    assert.equal(html.includes(secret), false, secret);
+  }
+  const help = readFileSync(new URL("../../site/help/index.html", import.meta.url), "utf8");
+  const lookup = help.slice(help.indexOf('id="support"'));
+  assert.match(lookup, /payOrigin \+ "\/api\/support"/);
+  assert.equal(lookup.includes("innerHTML"), false);
+  assert.equal(lookup.includes("screenshot"), false);
+  assert.equal(lookup.includes("recording"), false);
+  assert.equal(lookup.includes(".messages"), false);
 });
 
 test("deleting the account removes the Shenzhen login and keeps the order lookup", async () => {
@@ -1027,7 +1173,11 @@ test("deleting the account removes the Shenzhen login and keeps the order lookup
   const found = handlePay("POST", "/api/support", { tracking: placed.body.order.id }, "");
   assert.equal(found.body.order.status, "pending");
   assert.equal(found.body.usage.turns, null);
+  assert.equal(found.body.usage.granted, null);
+  assert.equal(found.body.usage.remaining, null);
+  assert.equal(found.body.usage.used, null);
   assert.equal(JSON.stringify(found.body).includes("gone@b.c"), false);
+  assert.equal(JSON.stringify(found.body).includes(paired.body.token), false);
   assert.equal(JSON.stringify(deleted.body).includes(paired.body.token), false);
 });
 
