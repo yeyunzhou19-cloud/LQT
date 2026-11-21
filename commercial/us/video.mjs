@@ -1,3 +1,5 @@
+import { lk666Key } from "../lk666.mjs";
+
 /** lk666 does one thing here: make a video, as a job that is submitted and then fetched.
  * The shape below is what this runtime sends and reads. It is not a published description of that service,
  * and a different shape is reported as a failed submit rather than guessed.
@@ -33,9 +35,10 @@ export function videoJob(body) {
 }
 
 function headers(env) {
+  const key = lk666Key(env);
   return {
     "content-type": "application/json",
-    ...(env.LINGQITU_LK666_KEY ? { authorization: `Bearer ${env.LINGQITU_LK666_KEY}` } : {}),
+    ...(key ? { authorization: `Bearer ${key}` } : {}),
   };
 }
 
