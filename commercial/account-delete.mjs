@@ -1,5 +1,8 @@
 /** Removes one Shenzhen account. Orders stay so a tracking number can still be looked up.
- * The lookup never receives the email, the password, or a conversation. */
+ * The lookup never receives the email, the password, or a conversation.
+ * The account computer's disk and login state go with it. */
+
+import { deleteDomesticComputer } from "./domestic-computer.mjs";
 
 export function deleteShenzhenAccount(tables, userId) {
   const user = tables.usersById.get(userId);
@@ -8,7 +11,7 @@ export function deleteShenzhenAccount(tables, userId) {
   tables.usersById.delete(userId);
   for (const [key, id] of tables.sessions) if (id === userId) tables.sessions.delete(key);
   for (const [key, row] of tables.desktops) if (row.accountId === userId) tables.desktops.delete(key);
-  tables.computers.delete(userId);
+  deleteDomesticComputer(tables, userId);
   for (const [key, row] of tables.approvals) if (row.userId === userId) tables.approvals.delete(key);
   for (const [key, task] of tables.tasks) if (task.userId === userId) tables.tasks.delete(key);
   if (tables.conversations) {

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { alipayCredentials, alipayPublicKey, alipayRequestSignContent, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE } from "../payment-gate.mjs";
-import { completeAccountDelete, credit, grantPack, handleDomesticChat, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, usDeleteOrigin } from "./server.mjs";
+import { accountComputerKept, completeAccountDelete, credit, grantPack, handleDomesticChat, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, tickAccountComputers, usDeleteOrigin } from "./server.mjs";
 import { alipayPagePayUrl } from "../../site/public/app/pay.js";
 
 const TEST_CODES = { testPhoneCodes: true };
@@ -466,6 +466,85 @@ test("desktops share one computer, a re-pair drops the old desktop, and an empty
   assert.equal(after.body.desktops.some((row) => row.id === first.body.desktop.id), false);
   assert.equal(after.body.desktops.some((row) => row.id === second.body.desktop.id), true);
   assert.equal(after.body.computer.id, first.body.computer.id);
+  assert.equal(after.body.computer.state, "asleep");
+  assert.equal(after.body.computer.os, "linux");
+  assert.deepEqual(after.body.computer.apps, ["browser"]);
+});
+
+test("the domestic computer is one machine: it sleeps, wakes, runs routines, and is deleted with the account", () => {
+  const created = signUp("cloud-pc@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const other = signUp("cloud-pc-other@b.c");
+  const otherAuth = `Bearer ${other.body.token}`;
+  const at = clock;
+  const first = handlePay("POST", "/api/cloud/desktops", {}, authorization, at);
+  const second = handlePay("POST", "/api/cloud/desktops", {}, authorization, at);
+  assert.equal(second.body.computer.id, first.body.computer.id);
+  assert.equal(first.body.computer.state, "asleep");
+  const kept = accountComputerKept(created.body.user.id);
+  assert.equal(typeof kept.diskId, "string");
+  assert.equal(typeof kept.loginId, "string");
+  const refused = handlePay("POST", "/api/cloud/computer/open", { desktopId: first.body.desktop.id }, authorization, at);
+  assert.equal(refused.status, 402);
+  assert.equal(refused.body.frame, undefined);
+  assert.equal(accountComputerKept(created.body.user.id).computer.state, "asleep");
+  assert.equal(credit(created.body.user.id, 2), true);
+  const opened = handlePay("POST", "/api/cloud/computer/open", { desktopId: second.body.desktop.id }, authorization, at);
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.pass, undefined);
+  assert.equal(opened.body.computer.id, first.body.computer.id);
+  assert.equal(opened.body.computer.state, "awake");
+  assert.equal(opened.body.frame.path, "/computer");
+  assert.equal(JSON.stringify(opened.body).includes("/v1/computer/desktop"), false);
+  assert.equal(JSON.stringify(handlePay("GET", "/api/cloud/computer", {}, otherAuth, at).body).includes(opened.body.frame.token), false);
+  const listed = handlePay("GET", "/api/cloud/computer", {}, authorization, at);
+  assert.equal(listed.body.computer.id, first.body.computer.id);
+  assert.equal(JSON.stringify(listed.body).includes(opened.body.frame.token), false);
+  const page = handlePay("GET", "/computer", {}, "", at);
+  assert.equal(page.type, "html");
+  assert.match(page.body, /这是这个账号的云电脑/);
+  assert.equal(String(page.body).includes(opened.body.frame.token), false);
+  const idle = handlePay("GET", "/api/cloud/computer", {}, authorization, at + 10 * 60 * 1000);
+  assert.equal(idle.body.computer.state, "asleep");
+  assert.equal(idle.body.computer.id, first.body.computer.id);
+  const task = handlePay("POST", "/api/cloud/tasks", {}, authorization, at + 10 * 60 * 1000);
+  assert.equal(task.body.ok, true);
+  assert.equal(handlePay("GET", "/api/cloud/computer", {}, authorization, at + 10 * 60 * 1000).body.computer.state, "awake");
+  assert.equal(handlePay("POST", `/api/cloud/tasks/${task.body.task.id}/settle`, {}, authorization, at + 20 * 60 * 1000).status, 200);
+  assert.equal(handlePay("GET", "/api/cloud/computer", {}, authorization, at + 20 * 60 * 1000).body.computer.state, "asleep");
+  const prompt = "看一眼收件箱";
+  const stored = handlePay("PUT", "/api/cloud/computer/routines", {
+    routines: [{ id: "once", name: "早报", prompt, botId: "bot", schedule: { type: "once", at: at }, nextRunAt: at, conversation: "不要留下" }],
+  }, authorization, at + 20 * 60 * 1000);
+  assert.equal(stored.body.ok, true);
+  assert.equal(stored.body.computer.id, first.body.computer.id);
+  assert.equal(JSON.stringify(stored.body).includes(prompt), false);
+  const held = JSON.stringify(handlePay("GET", "/api/cloud/computer/routines", {}, authorization, at + 20 * 60 * 1000).body);
+  assert.equal(held.includes(prompt), true);
+  assert.equal(held.includes("不要留下"), false);
+  const ran = tickAccountComputers(at + 20 * 60 * 1000);
+  assert.equal(ran.some((row) => row.accountId === created.body.user.id && row.computerId === first.body.computer.id && row.routineId === "once"), true);
+  assert.equal(accountComputerKept(created.body.user.id).computer.state, "awake");
+  assert.equal(accountComputerKept(created.body.user.id).runs.some((row) => row.routineId === "once"), true);
+  const again = tickAccountComputers(at + 20 * 60 * 1000 + 1);
+  assert.equal(again.some((row) => row.accountId === created.body.user.id), false);
+  const otherDesktop = handlePay("POST", "/api/cloud/desktops", {}, otherAuth, at);
+  credit(other.body.user.id, 1);
+  const otherOpen = handlePay("POST", "/api/cloud/computer/open", { desktopId: otherDesktop.body.desktop.id }, otherAuth, at);
+  assert.notEqual(otherOpen.body.computer.id, first.body.computer.id);
+  const pending = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, at);
+  return completeAccountDelete(pending).then((deleted) => {
+    assert.equal(deleted.body.ok, true);
+    const gone = accountComputerKept(created.body.user.id);
+    assert.equal(gone.computer, null);
+    assert.equal(gone.diskId, null);
+    assert.equal(gone.loginId, null);
+    assert.equal(gone.runs.length, 0);
+    assert.equal(accountComputerKept(other.body.user.id).computer.id, otherOpen.body.computer.id);
+    assert.equal(accountComputerKept(other.body.user.id).diskId !== null, true);
+    const found = handlePay("POST", "/api/support", { tracking: "missing" }, "");
+    assert.equal(JSON.stringify(found.body).includes(prompt), false);
+  });
 });
 
 test("an approval stores who, when, and the category", () => {

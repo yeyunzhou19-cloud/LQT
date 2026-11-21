@@ -1,6 +1,5 @@
 import { accountComputerFrame } from "../../shared/account-computer";
-import { lingqituComputerDesktopUrl } from "../../shared/lingqitu-service";
-import { lingqituPayOrigin, lingqituUsOrigin, readLingqituSession } from "./lingqitu-chat";
+import { lingqituPayOrigin, readLingqituSession } from "./lingqitu-chat";
 
 const DESKTOP_KEY = "lingqitu.desktopId";
 
@@ -22,12 +21,14 @@ async function readJson(response: Response): Promise<Record<string, unknown> | n
   try { return await response.json() as Record<string, unknown>; } catch { return null; }
 }
 
-/** Pair this desktop if it has none, then open the US picture with a Shenzhen screen pass.
- * An empty balance returns null and does not ask the US host to boot. */
+const FRAME_TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** Pair this desktop if it has none, then open the domestic computer.
+ * An empty balance returns null and does not wake it. This path does not call the US desktop route.
+ * `usOrigin` is accepted and ignored so an older caller can still name the backup. */
 export async function openAccountComputerFrame({
   session = readLingqituSession(),
   payOrigin = lingqituPayOrigin(),
-  usOrigin = lingqituUsOrigin(),
   fetchImpl = fetch,
   storage = localStorage,
 }: {
@@ -48,7 +49,7 @@ export async function openAccountComputerFrame({
     desktopId = id;
     rememberAccountDesktopId(id, storage);
   }
-  const screen = await fetchImpl(`${payOrigin}/api/cloud/computer/screen`, {
+  const screen = await fetchImpl(`${payOrigin}/api/cloud/computer/open`, {
     method: "POST", headers, body: JSON.stringify({ desktopId }),
   });
   const signed = await readJson(screen);
@@ -57,11 +58,9 @@ export async function openAccountComputerFrame({
     try { storage.setItem(DESKTOP_KEY, ""); } catch { /* a storage that cannot forget the id keeps the next attempt on it */ }
     return null;
   }
-  if (!screen.ok || typeof signed?.pass !== "string") return null;
-  const opened = await fetchImpl(lingqituComputerDesktopUrl(usOrigin), {
-    headers: { authorization: `Bearer ${signed.pass}`, accept: "application/json" },
-  });
-  const frame = await readJson(opened);
-  if (!opened.ok || typeof frame?.url !== "string") return null;
-  return accountComputerFrame(frame.url);
+  const frame = signed?.frame;
+  const path = frame && typeof frame === "object" ? (frame as { path?: unknown }).path : "";
+  const token = frame && typeof frame === "object" ? (frame as { token?: unknown }).token : "";
+  if (!screen.ok || path !== "/computer" || typeof token !== "string" || !FRAME_TOKEN.test(token)) return null;
+  return accountComputerFrame(`${payOrigin.replace(/\/$/, "")}/computer#${token}`);
 }

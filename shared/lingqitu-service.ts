@@ -89,7 +89,7 @@ export function lingqituCloudRunUrl(usOrigin: string): string {
   return lingqituDirectChatUrl(usOrigin).replace(/\/api\/chat$/, "/api/cloud/run");
 }
 
-/** The sidebar asks the US host for the computer address. Shenzhen is not this URL. */
+/** Backup address for the US desktop route. The default sidebar does not call it. */
 export function lingqituComputerDesktopUrl(usOrigin: string): string {
   return lingqituDirectChatUrl(usOrigin).replace(/\/api\/chat$/, "/v1/computer/desktop");
 }
