@@ -34,6 +34,7 @@ import { isLoopbackHost, isProxied } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { Store } from "../store.ts";
 import type { BusyFlag, ConfigStatus } from "./config.ts";
+import { isOwnEngineConnect, unpaidOwnEngineRefusal } from "../own-engine-gate.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface InstanceRouteDeps {
@@ -112,6 +113,10 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const companyMutation = /^\/api\/instances\/(company\.[\w.-]+)(?:\/|$)/.exec(path);
     if (hostedModels && path.startsWith("/api/instances/") && method !== "GET") return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
     if (companyMutation && method !== "GET") return json(res, 403, { error: "Company accounts are read-only here. Manage this connection in desktop Settings." });
+    if (isOwnEngineConnect(method, path)) {
+      const refused = await unpaidOwnEngineRefusal();
+      if (refused) return json(res, refused.status, refused.body);
+    }
 
     const instanceIconPatch = /^\/api\/instances\/([\w.-]+)\/icon$/.exec(path);
     if (method === "PATCH" && instanceIconPatch) {

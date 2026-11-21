@@ -19,6 +19,8 @@ export const LINGQITU_ALIPAY_RETURN_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_PAY_SUCCESS_LINK = "lingqitu://pay/success";
 /** A turn Shenzhen refused for an empty balance fails with exactly this line; nothing was charged. */
 export const LINGQITU_QUOTA_SPENT = "额度用完了，这次没有扣额度。";
+/** An account that has never been granted quota. Register and sign-in still work. */
+export const LINGQITU_UNPAID = "还没有购买套餐，这次没有开始对话。";
 
 export const LINGQITU_WEB_APP_URL = `${LINGQITU_SITE_ORIGIN}/app/`;
 export const LINGQITU_CLIENT_URL = `${LINGQITU_SITE_ORIGIN}/#client`;
@@ -366,7 +368,7 @@ export async function fetchLingqituBoard(
   payOrigin: string,
   token: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ tasks: LingqituBoardTask[]; quota: LingqituQuota } | null> {
+): Promise<{ tasks: LingqituBoardTask[]; quota: LingqituQuota; paid: boolean } | null> {
   const session = lingqituSessionToken(token);
   if (!session) return null;
   const response = await fetchImpl(`${payOrigin}/api/board`, {
@@ -387,7 +389,8 @@ export async function fetchLingqituBoard(
       }];
     })
     : [];
-  return { tasks, quota: readLingqituQuota(body) };
+  const quota = readLingqituQuota(body);
+  return { tasks, quota, paid: (quota.total ?? 0) > 0 };
 }
 
 export async function reviewLingqituTask(

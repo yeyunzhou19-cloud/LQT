@@ -44,7 +44,7 @@ import type { PlaceRow } from "../../shared/place-view";
 import { trialCreditKind, type TrialCreditRefusal } from "../../shared/trial-credit";
 import { TrialCreditNotice } from "./TrialCreditNotice";
 import { LingqituQuotaNotice } from "./LingqituQuotaNotice";
-import { LINGQITU_QUOTA_SPENT } from "../../shared/lingqitu-service";
+import { LINGQITU_QUOTA_SPENT, LINGQITU_UNPAID } from "../../shared/lingqitu-service";
 import { PartlyDoneRow } from "./PartlyDoneRow";
 import { isPureLeakedSystemHarnessMessage, stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard.ts";
 import { ConversationalReply, QuickModelNote, isConversational, useReplySegments, useThreadOpenedAt } from "./ConversationalReply";
@@ -278,7 +278,7 @@ export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageA
   const resume = useLimitResetContinue(botId, threadId, tool.limitResetsAt);
   const past = usePastLimitNotice(tool, messageAt);
   if (tool.place && botId) return <PlaceFailedRow place={tool.place} botId={botId} threadId={threadId} onRetry={onRetry} />;
-  if (failedTurnCause(tool.name) === LINGQITU_QUOTA_SPENT) return <LingqituQuotaNotice />;
+  if (failedTurnCause(tool.name) === LINGQITU_QUOTA_SPENT || failedTurnCause(tool.name) === LINGQITU_UNPAID) return <LingqituQuotaNotice />;
   const credit = trialCreditKind(failedTurnCause(tool.name) ?? "");
   if (credit) return <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
   const { cause, notice } = failedTurnNotice(tool);

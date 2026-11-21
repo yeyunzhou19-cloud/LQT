@@ -93,6 +93,26 @@ export function quotaOf(body) {
   return { turns: whole(nested.turns), total: whole(nested.total) };
 }
 
+/** Granted quota is the paid path. A `paid` flag with no total is not. */
+export function accountPaid(body) {
+  return quotaOf(body).total > 0;
+}
+
+export function chatAllowed(body) {
+  const { turns } = quotaOf(body);
+  return accountPaid(body) && typeof turns === "number" && turns > 0;
+}
+
+export function ownEngineAllowed(body) {
+  return accountPaid(body);
+}
+
+/** Visitors, and signed-in accounts that have never bought, see purchase guidance. */
+export function showPurchaseGuidance(signedIn, body) {
+  if (!signedIn) return true;
+  return !accountPaid(body);
+}
+
 export function quotaLine(body) {
   const { turns, total } = quotaOf(body);
   if (total === 0 && turns !== undefined) return turns > 0 ? `还可对话 ${turns} 次。` : "购买尚未开放。";

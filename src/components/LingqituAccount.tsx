@@ -31,6 +31,7 @@ import {
   signOutOfLingqitu,
 } from "@/lib/lingqitu-chat";
 import { rememberAccountDesktopId, readAccountDesktopId } from "@/lib/account-screen";
+import { chatSendBlocked, hostedChatBlocked, notePaymentGate, resetPaymentGate } from "@/lib/chat-payment-gate";
 import { LINGQITU_PAID, LINGQITU_QUOTA_CHANGED } from "./LingqituQuotaNotice";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
@@ -44,6 +45,34 @@ async function post(path: string, body: Record<string, string | boolean>): Promi
     body: JSON.stringify(body),
   });
   return await response.json() as { ok?: boolean; token?: string; message?: string; user?: { id?: string } };
+}
+
+/** Reads the account service after sign-in. Until it answers, chat is not treated as unpaid. */
+export function PaymentGateSync() {
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      const token = readLingqituSession();
+      if (!token) {
+        if (live) resetPaymentGate();
+        return;
+      }
+      void fetchLingqituBoard(lingqituPayOrigin(), token).then((board) => {
+        if (!live) return;
+        if (!board) resetPaymentGate();
+        else notePaymentGate({ paid: board.paid, quota: board.quota });
+      }).catch(() => { if (live) resetPaymentGate(); });
+    };
+    load();
+    window.addEventListener(LINGQITU_QUOTA_CHANGED, load);
+    window.addEventListener(LINGQITU_PAID, load);
+    return () => {
+      live = false;
+      window.removeEventListener(LINGQITU_QUOTA_CHANGED, load);
+      window.removeEventListener(LINGQITU_PAID, load);
+    };
+  }, []);
+  return null;
 }
 
 export function LingqituSessionGate({ children }: { children: ReactNode }) {
@@ -512,6 +541,10 @@ export function LingqituModelNote() {
     const text = draft.trim();
     const token = readLingqituSession();
     if (!text || !token || busy) return;
+    if (hostedChatBlocked()) {
+      setNote(t(chatSendBlocked() ? "lingqitu.pay.gate" : "lingqitu.quota.spentClosed"));
+      return;
+    }
     setBusy(true);
     setNote("");
     setDraft("");

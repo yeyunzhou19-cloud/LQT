@@ -10038,6 +10038,7 @@
   "lingqitu.quota.cardTitle": "No conversations left",
   "lingqitu.quota.cardBody": "Buy a package and 灵启途 can get to work.",
   "lingqitu.pay.closed": "Purchases are not open yet.",
+  "lingqitu.pay.gate": "Buy a package before starting a conversation.",
   "lingqitu.quota.spentClosed": "No conversations left, so this turn was not charged. Purchases are not open yet.",
   "lingqitu.quota.cardBodyClosed": "No conversations left. Purchases are not open yet.",
   "lingqitu.account.delete": "Delete account",

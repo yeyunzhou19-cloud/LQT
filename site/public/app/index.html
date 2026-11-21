@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>网页端 — 灵启途</title>
-    <meta name="description" content="灵启途网页端：用邮箱登录，和灵启途对话、查看额度。购买尚未开放。" />
+    <meta name="description" content="灵启途网页端：打开就能看到套餐。用邮箱注册或登录。未购买不能开始对话。购买尚未开放。" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <style>
@@ -115,7 +115,19 @@
     </header>
 
     <main class="column">
-      <section class="card gate" id="gate" aria-labelledby="gate-title">
+      <section class="card" id="purchase-guidance" aria-labelledby="purchase-title">
+        <h1 id="purchase-title">购买后才能开始对话</h1>
+        <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能接入自己的引擎。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
+        <div id="package-list" aria-label="套餐">
+          <div class="plan" aria-label="购买尚未开放，70 元，70 次对话"><b>70 元</b><span>70 次对话</span></div>
+          <div class="plan" aria-label="购买尚未开放，140 元，140 次对话"><b>140 元</b><span>140 次对话</span></div>
+          <div class="plan" aria-label="购买尚未开放，700 元，700 次对话"><b>700 元</b><span>700 次对话</span></div>
+          <div class="plan" aria-label="购买尚未开放，1400 元，1400 次对话"><b>1400 元</b><span>1400 次对话</span></div>
+        </div>
+        <p class="note" id="pay-note" role="status">购买尚未开放。</p>
+      </section>
+
+      <section class="card gate section" id="gate" aria-labelledby="gate-title">
         <div class="gate-head">
           <img src="/brand-128.png" alt="" width="56" height="56" />
           <h1 id="gate-title">灵启途网页端</h1>
@@ -156,11 +168,9 @@
             <button class="ghost" id="refresh-pay" type="button">查看是否已支付</button>
           </div>
           <p class="empty-quota" id="empty-quota" hidden>还没有可用的对话次数。购买尚未开放。</p>
-          <div id="package-list" aria-label="套餐"></div>
-          <p class="note" id="pay-note" role="status"></p>
         </section>
 
-        <section class="card chat section" aria-label="对话">
+        <section class="card chat section" id="chat" hidden aria-label="对话">
           <div class="log" id="log" aria-live="polite">
             <p class="hello" id="hello">跟灵启途说一件事就好。</p>
           </div>
@@ -176,7 +186,7 @@
       </section>
     </main>
     <script type="module">
-      import { chatUrl, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, startCheckout, userIdOf } from "./pay.js"
+      import { accountPaid, chatAllowed, chatUrl, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -188,6 +198,8 @@
       const history = []
       let token = readToken()
       let userId = ""
+      let board = null
+      let packageLoad = 0
       let payTimer = 0
       let resendTimer = 0
       let stage = localStorage.getItem(EMAIL_KEY) ? "login" : "register"
@@ -223,6 +235,8 @@
         void signOut()
       })
 
+      void loadPackages()
+      applyGate()
       if (token) void enter()
 
       function readToken() {
@@ -309,10 +323,12 @@
         sessionStorage.removeItem(ORDER_KEY)
         token = ""
         userId = ""
+        board = null
         window.clearInterval(payTimer)
         gate.hidden = false
         desk.hidden = true
         logout.hidden = true
+        applyGate()
         showStage("login")
       }
 
@@ -324,6 +340,7 @@
         await loadPackages()
         await refreshPay()
         await refreshQuota()
+        applyGate()
       }
 
       async function loadMe() {
@@ -332,10 +349,13 @@
       }
 
       async function loadPackages() {
+        const ticket = ++packageLoad
         const list = document.querySelector("#package-list")
-        list.replaceChildren()
         const result = await getJson(ends.pay + "/api/packages", "")
+        if (ticket !== packageLoad) return
         const rows = result && Array.isArray(result.packages) ? result.packages : []
+        if (rows.length === 0) return
+        list.replaceChildren()
         const open = paymentsOpen(result)
         for (const item of rows) {
           if (!item || !/^p(?:70|140|700|1400)$/.test(String(item.id))) continue
@@ -410,8 +430,10 @@
         const result = await getJson(ends.pay + "/api/board", token)
         if (!result || result.ok !== true) {
           if (result && result.ok === false) chatNote.textContent = messageOf(result)
+          applyGate()
           return
         }
+        board = result
         paintQuota(result)
       }
 
@@ -424,12 +446,26 @@
         if (turns !== undefined) big.append(unit)
         document.querySelector("#quota").textContent = quotaLine(result)
         document.querySelector("#empty-quota").hidden = turns !== 0
+        applyGate()
+      }
+
+      function applyGate() {
+        const signedIn = Boolean(token)
+        const guidance = showPurchaseGuidance(signedIn, board)
+        document.querySelector("#purchase-lead").hidden = !guidance
+        document.querySelector("#purchase-title").textContent = guidance ? "购买后才能开始对话" : "套餐"
+        document.querySelector("#chat").hidden = !chatAllowed(board)
       }
 
       async function sendDraft() {
         const draft = document.querySelector("#draft")
         const text = draft.value.trim()
         if (!text || !token) return
+        if (!chatAllowed(board)) {
+          chatNote.textContent = accountPaid(board) ? "额度用完了，这次没有扣额度。购买尚未开放。" : "还没有购买套餐，这次没有开始对话。"
+          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
+          return
+        }
         chatNote.textContent = ""
         draft.value = ""
         const messages = history.concat([{ role: "user", content: text }]).slice(-20)

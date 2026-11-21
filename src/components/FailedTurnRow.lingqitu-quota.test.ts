@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, Message } from "@/state/store";
 import { failedTurnTool } from "../../shared/failed-turn";
-import { LINGQITU_QUOTA_SPENT } from "../../shared/lingqitu-service";
+import { LINGQITU_QUOTA_SPENT, LINGQITU_UNPAID } from "../../shared/lingqitu-service";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => {
@@ -61,6 +61,13 @@ describe("a turn Shenzhen refused for an empty balance", () => {
       await act(async () => root.unmount());
       await window.happyDOM.close();
     }
+  });
+
+  it("shows the same purchase note when the account has never been granted quota", () => {
+    const { html, buttons } = show(failedTurnTool(LINGQITU_UNPAID, { terminal: true }), vi.fn());
+    expect(html).toContain('role="note" data-lingqitu-quota-notice');
+    expect(html).toContain("Purchases are not open yet.");
+    expect(buttons).toEqual(["Purchases are not open yet."]);
   });
 
   it("is any other failure when the words differ", () => {

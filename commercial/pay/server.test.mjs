@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alipayCredentials, alipayPublicKey, alipayRequestSignContent, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
+import { UNPAID_CHAT, UNPAID_ENGINE } from "../payment-gate.mjs";
 import { completeAccountDelete, credit, grantPack, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, usDeleteOrigin } from "./server.mjs";
 import { alipayPagePayUrl } from "../../site/public/app/pay.js";
 
@@ -186,6 +187,41 @@ test("a new account gets no quota and cannot open a task", () => {
   assert.equal(order.body.order.status, "pending");
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.total, 0);
   assert.equal(handlePay("POST", "/api/chat", { messages: [] }, authorization).status, 404);
+});
+
+test("an unpaid account can register and sign in, and cannot start a chat or connect an engine until quota is granted", () => {
+  const created = signUp("gate@b.c");
+  assert.equal(created.body.ok, true);
+  assert.equal(created.body.user.paid, false);
+  assert.equal(created.body.user.turns, 0);
+  const authorization = `Bearer ${created.body.token}`;
+  const again = handlePay("POST", "/api/auth/login", { email: "gate@b.c", password: "long-enough" }, "");
+  assert.equal(again.body.ok, true);
+  assert.equal(again.body.user.paid, false);
+  const chat = handlePay("POST", "/api/cloud/tasks", {}, authorization);
+  assert.equal(chat.body.ok, false);
+  assert.equal(chat.body.paid, false);
+  assert.equal(chat.body.pass, undefined);
+  assert.equal(chat.body.message, UNPAID_CHAT);
+  const secret = "sk-live-not-stored";
+  const engines = handlePay("POST", "/api/cloud/engines", { token: secret, baseUrl: "https://example.test/v1" }, authorization);
+  assert.equal(engines.status, 402);
+  assert.equal(engines.body.allowed, false);
+  assert.equal(engines.body.message, UNPAID_ENGINE);
+  assert.equal(JSON.stringify(engines.body).includes(secret), false);
+  assert.equal(handlePay("GET", "/api/cloud/engines", {}, authorization).body.allowed, false);
+  assert.equal(credit(created.body.user.id, 70), true);
+  const paid = handlePay("GET", "/api/auth/me", {}, authorization);
+  assert.equal(paid.body.user.paid, true);
+  assert.equal(paid.body.user.total, 70);
+  const opened = handlePay("POST", "/api/cloud/tasks", {}, authorization);
+  assert.equal(opened.body.ok, true);
+  assert.equal(typeof opened.body.pass, "string");
+  const allowed = handlePay("POST", "/api/cloud/engines", { token: secret }, authorization);
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.body.allowed, true);
+  assert.equal(JSON.stringify(allowed.body).includes(secret), false);
+  assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
 });
 
 test("opening a task freezes quota, and only a signed US report charges or refunds it", () => {

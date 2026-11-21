@@ -6,6 +6,10 @@ import { type LocaleKey } from "@/locales";
 import { t } from "@/lib/i18n";
 import { AdminOnly } from "./AdminOnly";
 import { LingqituAccountPanel, LingqituDesktops } from "./LingqituAccount";
+import { useOwnEnginesOpen } from "@/lib/chat-payment-gate";
+import { settingsHiddenUntilPaid } from "../../shared/payment-gate";
+import { EnginesSettings } from "./EnginesSettings";
+import { KeysPage } from "./keys/KeysPage";
 import { KEY_CATALOG, keyMatches, keySection, type KeyEntry } from "./keys/key-catalog";
 import { openKeySettings, useKeyFocus } from "./keys/key-focus";
 import { AnalyticsRow } from "./AnalyticsRow";
@@ -148,9 +152,9 @@ export const SIMPLE_FOLDED: Partial<Record<AppSettingsSection, SimpleDisclosureI
 
 const PROVIDER_SETUP: ReadonlySet<AppSettingsSection> = new Set(["engines", "connections"]);
 
-export function simpleSettingsPages(available: ReadonlySet<AppSettingsSection>, open: AppSettingsSection): SimpleSettingsPage[] {
+export function simpleSettingsPages(available: ReadonlySet<AppSettingsSection>, open: AppSettingsSection, ownEngines = false): SimpleSettingsPage[] {
   const pages = SIMPLE_PAGES
-    .map((page) => ({ ...page, sections: page.sections.filter((id) => available.has(id) && !PROVIDER_SETUP.has(id)) }))
+    .map((page) => ({ ...page, sections: page.sections.filter((id) => available.has(id) && (ownEngines || !PROVIDER_SETUP.has(id))) }))
     .filter((page) => page.sections.length > 0);
   const hidden = SIMPLE_HIDDEN_SECTIONS.includes(open) && available.has(open) ? SECTIONS.find((entry) => entry.id === open) : undefined;
   if (hidden) pages.push({ id: hidden.id, labelKey: hidden.labelKey, icon: hidden.icon, sections: [hidden.id] });
@@ -206,6 +210,8 @@ export function SettingsModal() {
   useEffect(() => window.ogb?.environments?.onOpenSettings?.(() => setQuery("")), []);
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   const q = query.trim().toLowerCase();
+  const enginesOpen = useOwnEnginesOpen();
+  const hiddenSettings = settingsHiddenUntilPaid(enginesOpen, USER_HIDDEN_SETTINGS, PROVIDER_SETUP);
   const ownerOrAdmin = useOwnerOrAdmin();
   const thisComputer = pageIsThisComputer();
   const sectionsHere = SECTIONS.map((entry) => entry.id === "companion"
@@ -220,7 +226,7 @@ export function SettingsModal() {
     .filter((entry) => entry.id !== "activity" || (!window.ogb && ownerOrAdmin === true))
     .filter((entry) => entry.id !== "botAccess" || (Boolean(state.config?.team) && ownerOrAdmin === true));
   const availableSections = baseSections
-    .filter((entry) => !USER_HIDDEN_SETTINGS.has(entry.id))
+    .filter((entry) => !hiddenSettings.has(entry.id))
     .filter((entry) => entry.id !== "skills" || skillsLibraryEnabled(state.config));
   const visibleSection: AppSettingsSection = availableSections.some((entry) => entry.id === section) || (!advanced && section === "updates")
     ? section
@@ -228,7 +234,7 @@ export function SettingsModal() {
   const visibleSections = availableSections.filter((entry) => sectionMatches(entry, q));
 
   const simpleAvailable = new Set<AppSettingsSection>([...availableSections.map((entry) => entry.id), ...(remoteActive ? [] : ["updates" as const])]);
-  const simplePages = advanced ? [] : simpleSettingsPages(simpleAvailable, visibleSection);
+  const simplePages = advanced ? [] : simpleSettingsPages(simpleAvailable, visibleSection, enginesOpen);
   const visiblePages = simplePages.filter((page) => simplePageMatches(page, q));
   const currentPage = simplePages.find((page) => page.sections.includes(visibleSection));
 
@@ -428,10 +434,10 @@ export function SettingsModal() {
       case "experimental":
         return <ExperimentalFeaturesRow />;
       case "connections":
-        return <LingqituAccountPanel />;
+        return enginesOpen ? <KeysPage /> : <LingqituAccountPanel />;
       case "decisionModel": return <AdminOnly><DecisionModelSettings /></AdminOnly>;
       case "imageGeneration": return <AdminOnly><ImageGenerationSettings /></AdminOnly>;
-      case "engines": return <LingqituAccountPanel />;
+      case "engines": return enginesOpen ? <EnginesSettings /> : <LingqituAccountPanel />;
       case "backups": return <AdminOnly><WorkspaceBackupSettings /><CompanyBackupSettings /></AdminOnly>;
       case "import": return <AdminOnly><ImportSettings /></AdminOnly>;
       case "companion":
@@ -621,7 +627,7 @@ export function SettingsModal() {
               )}
             >
               <LicenseExpiryBanner config={state.config} />
-              {currentPage ? renderSimplePage(currentPage) : PROVIDER_SETUP.has(section) ? <section data-settings-block={section}><LingqituAccountPanel /></section> : null}
+              {currentPage ? renderSimplePage(currentPage) : PROVIDER_SETUP.has(section) ? <section data-settings-block={section}>{renderSection(section)}</section> : null}
             </div>
           </div>
         </div>
