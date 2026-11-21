@@ -48,7 +48,11 @@
  * the user's upstream. A key, address, or message on those bodies is ignored and is not stored or returned.
  * Local execution of this computer stays off. Payment does not turn it on. POST /api/cloud/local-computer
  * turns it on only when the body confirms the screenshot notice. An unpaid account is refused. The notice
- * in that reply is product copy; this route does not change the terms or the privacy policy. */
+ * in that reply is product copy; this route does not change the terms or the privacy policy.
+ * POST /api/approvals grants spend, outbound, or delete only when confirm is exactly true. A full-access
+ * field on that body does not skip the nod. A missing or declined confirmation performs nothing and stores
+ * no granted row. A stored row is the category, the outcome, and the time. Conversation text, screenshots,
+ * and other payloads on the request are not stored. */
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -66,6 +70,7 @@ import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "../lk666.mjs";
 import { decideLocalExecution, localExecutionDefault } from "../local-execution.mjs";
+import { approvalView, decideNod, grantedApproval } from "../nod.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE, accountPaid, canStartChat } from "../payment-gate.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
 
@@ -115,7 +120,6 @@ const conversations = new Map();
 const localExecutions = new Map();
 const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
-const NOD_CATEGORIES = new Set(["spend", "outbound", "delete"]);
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
 const FEEDBACK_KEPT = 5000;
@@ -950,15 +954,17 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   }
   if (method === "POST" && path === "/api/approvals") {
     const user = userFrom(authorization);
-    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    if (!NOD_CATEGORIES.has(body.category)) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
-    approvals.set(crypto.randomUUID(), { userId: user.id, at: now, category: body.category });
-    return { status: 200, body: { ok: true } };
+    if (!user) return { status: 401, body: { ok: false, performed: false, message: "网络错误，稍后重试" } };
+    const decision = decideNod(body?.category, body?.confirm);
+    if (!decision.granted) return { status: 400, body: { ok: false, performed: false, message: decision.message } };
+    const row = grantedApproval(user.id, now, decision.category);
+    approvals.set(crypto.randomUUID(), row);
+    return { status: 200, body: { ok: true, performed: true, approval: approvalView(row) } };
   }
   if (method === "GET" && path === "/api/approvals") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    const mine = [...approvals.values()].filter((row) => row.userId === user.id).map(({ at, category }) => ({ at, category }));
+    const mine = [...approvals.values()].filter((row) => row.userId === user.id).map(approvalView).filter(Boolean);
     return { status: 200, body: { ok: true, approvals: mine } };
   }
   if (method === "POST" && path === "/api/cloud/usage") {

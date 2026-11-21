@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { alipayCredentials, alipayPublicKey, alipayRequestSignContent, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
 import { LOCAL_SCREENSHOT_NOTICE, UNPAID_LOCAL } from "../local-execution.mjs";
+import { NOD_REFUSED } from "../nod.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE } from "../payment-gate.mjs";
 import { accountComputerKept, completeAccountDelete, credit, grantPack, handleDomesticChat, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, tickAccountComputers, usDeleteOrigin } from "./server.mjs";
 import { alipayPagePayUrl } from "../../site/public/app/pay.js";
@@ -594,22 +595,61 @@ test("the domestic computer is one machine: it sleeps, wakes, runs routines, and
   });
 });
 
-test("an approval stores who, when, and the category", () => {
+test("spend, outbound, and delete wait for an exact nod, including under full access", async () => {
   const created = signUp("nod@b.c");
   const authorization = `Bearer ${created.body.token}`;
+  const other = signUp("nod-other@b.c");
+  const otherAuth = `Bearer ${other.body.token}`;
   const at = clock;
-  const posted = handlePay("POST", "/api/approvals", { category: "delete", note: "rm the files and the whole chat" }, authorization, at);
-  assert.equal(posted.status, 200);
-  assert.equal(posted.body.ok, true);
-  const listed = handlePay("GET", "/api/approvals", {}, authorization, at);
-  assert.deepEqual(listed.body.approvals, [{ at, category: "delete" }]);
-  assert.equal(JSON.stringify(listed.body).includes("rm the files"), false);
+  const chat = "把整段对话发给模型：收件箱里有合同";
+  const screen = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+  const payload = { note: chat, conversation: chat, screenshot: screen, screen, command: "rm -rf /home", access: "full", fullAccess: true, approvalMode: "full" };
+  for (const category of ["spend", "outbound", "delete"]) {
+    for (const confirm of [undefined, false, "true"]) {
+      const refused = handlePay("POST", "/api/approvals", { ...payload, category, ...(confirm === undefined ? {} : { confirm }) }, authorization, at);
+      assert.equal(refused.status, 400);
+      assert.equal(refused.body.ok, false);
+      assert.equal(refused.body.performed, false);
+      assert.equal(refused.body.message, NOD_REFUSED[category]);
+      assert.equal(JSON.stringify(refused.body).includes(chat), false);
+      assert.equal(JSON.stringify(refused.body).includes(screen), false);
+    }
+  }
+  assert.deepEqual(handlePay("GET", "/api/approvals", {}, authorization, at).body.approvals, []);
+  assert.equal(handlePay("POST", "/api/approvals", { category: "chat", confirm: true, ...payload }, authorization, at).status, 400);
+  assert.deepEqual(handlePay("GET", "/api/approvals", {}, authorization, at).body.approvals, []);
+  const granted = [];
+  for (const category of ["spend", "outbound", "delete"]) {
+    const posted = handlePay("POST", "/api/approvals", { ...payload, category, confirm: true }, authorization, at);
+    assert.equal(posted.status, 200);
+    assert.equal(posted.body.performed, true);
+    assert.deepEqual(posted.body.approval, { at, category, outcome: "granted" });
+    assert.equal(JSON.stringify(posted.body).includes(chat), false);
+    assert.equal(JSON.stringify(posted.body).includes(screen), false);
+    granted.push({ at, category, outcome: "granted" });
+  }
+  assert.deepEqual(handlePay("GET", "/api/approvals", {}, authorization, at).body.approvals, granted);
+  const declined = handlePay("POST", "/api/approvals", { ...payload, category: "spend", confirm: false }, authorization, at);
+  assert.equal(declined.body.performed, false);
+  assert.deepEqual(handlePay("GET", "/api/approvals", {}, authorization, at).body.approvals, granted);
   const file = join(mkdtempSync(join(tmpdir(), "pay-approvals-")), "state.json");
   savePayState(file);
   const disk = readFileSync(file, "utf8");
-  assert.equal(disk.includes("rm the files"), false);
-  assert.equal(disk.includes("\"delete\""), true);
-  assert.equal(handlePay("POST", "/api/approvals", { category: "chat" }, authorization, at).status, 400);
+  assert.equal(disk.includes(chat), false);
+  assert.equal(disk.includes(screen), false);
+  assert.equal(disk.includes("rm -rf"), false);
+  assert.equal(disk.includes("\"spend\""), true);
+  assert.equal(disk.includes("\"granted\""), true);
+  const kept = handlePay("POST", "/api/approvals", { category: "delete", confirm: true }, otherAuth, at);
+  assert.equal(kept.body.performed, true);
+  const removed = await completeAccountDelete(handlePay("POST", "/api/account/delete", { confirm: true }, authorization, at));
+  assert.equal(removed.body.ok, true);
+  assert.equal(handlePay("GET", "/api/approvals", {}, authorization, at).status, 401);
+  savePayState(file);
+  const after = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(after.approvals.some(([, row]) => row.userId === created.body.user.id), false);
+  assert.equal(after.approvals.some(([, row]) => row.userId === other.body.user.id && row.category === "delete" && row.outcome === "granted"), true);
+  assert.equal(JSON.stringify(after.approvals).includes(chat), false);
 });
 
 test("a video hold past two hours is refunded when the board is read", () => {
