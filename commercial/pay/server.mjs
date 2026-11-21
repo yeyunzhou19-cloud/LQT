@@ -37,7 +37,10 @@
  * - LINGQITU_ALIPAY_PUBLIC_KEY: Alipay public key. PEM, or headerless SPKI. Also verifies notifies.
  * Notify URL is https://vgyryo.com/api/alipay/notify. Browser return is https://vgyryo.com/app/.
  * An account with no granted quota may register and sign in. It cannot open a chat task or connect an engine.
- * Quota granted by a verified notify, while checkout is open, is what marks the account paid. */
+ * Quota granted by a verified notify, while checkout is open, is what marks the account paid.
+ * POST /api/cloud/engines/turns freezes one dialogue for an engine the user runs themselves, and
+ * POST /api/cloud/engines/turns/:id/settle charges that hold or refunds it. This process does not call
+ * the user's upstream. A key, address, or message on those bodies is ignored and is not stored or returned. */
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -703,6 +706,47 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     if (!accountPaid(user)) return { status: 402, body: { ok: false, paid: false, allowed: false, message: UNPAID_ENGINE } };
     return { status: 200, body: { ok: true, paid: true, allowed: true } };
+  }
+  if (method === "POST" && path === "/api/cloud/engines/turns") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    releaseStale(user.id, now, null);
+    if (!canStartChat(user)) return chatRefusal(user);
+    const frozen = freezeBalance(user, TASK_HOLD, now);
+    if (!frozen.ok) return chatRefusal(user);
+    const task = {
+      id: crypto.randomUUID(),
+      userId: user.id,
+      kind: "own",
+      title: "对话",
+      body: "",
+      status: "running",
+      openedAt: now,
+      hold: TASK_HOLD,
+      holdUntil: now + PASS_TTL_MS + REPORT_GRACE_MS,
+      charged: 0,
+      billed: false,
+      calls: 1,
+      reported: [],
+      usage: null,
+      holdParts: frozen.parts,
+    };
+    tasks.set(task.id, task);
+    return { status: 200, body: { ok: true, turnId: task.id, turns: user.turns, total: user.total } };
+  }
+  const ownSettle = path.match(/^\/api\/cloud\/engines\/turns\/([^/]+)\/settle$/);
+  if (method === "POST" && ownSettle) {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const task = tasks.get(decodeURIComponent(ownSettle[1]));
+    if (!task || task.userId !== user.id || task.kind !== "own") return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (task.status !== "running" || task.billed || task.hold <= 0) return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (body && body.reached === true) {
+      release(task, task.hold, now);
+      task.billed = true;
+    } else release(task, 0, now);
+    task.status = "done";
+    return { status: 200, body: { ok: true, turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/tasks") {
     const user = userFrom(authorization);

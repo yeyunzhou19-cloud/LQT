@@ -1,6 +1,7 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notePaymentGate, resetPaymentGate } from "@/lib/chat-payment-gate";
 import { setLocale, t } from "@/lib/i18n";
 import type { AppSettingsSection } from "@/state/store";
 import type { Switch } from "./SettingsPrimitives";
@@ -92,6 +93,7 @@ beforeEach(() => {
   fixture.serverUpdate = null;
   fixture.rail = null;
   fixture.railHidden = [];
+  resetPaymentGate();
   fixture.api.mockResolvedValue({});
   vi.stubGlobal("window", desktop);
   vi.stubGlobal("document", { documentElement: { dataset: {} } });
@@ -222,6 +224,17 @@ describe("Settings in Simple mode", () => {
     expect(SIMPLE_ADVANCED_ONLY.map((key) => t(key))).toEqual(["Interface font", "Chat width", "Pinned bots as circles", "Universal pins", "This run"]);
     expect(SIMPLE_MORE_LIMITS.map((key) => t(key))).toEqual(["Group turns", "Tool time limit", "Parallel threads", "Automatic recovery", "Event log cleanup",
       "Keep prompt cache warm", "Repeat computer tasks without AI"]);
+  });
+
+  it("shows the Chinese own-engine form on the provider page only after the account is paid", () => {
+    expect(open("engines")).not.toContain("data-own-engine");
+    notePaymentGate({ turns: 2, total: 70 });
+    const html = open("engines");
+    expect(html).toContain("data-own-engine");
+    expect(html).toContain("接入自己的引擎");
+    expect(html).toContain("密钥只留在这台设备上");
+    expect(html).not.toContain("op-5-5");
+    expect(html).toContain("MARKER:engines;");
   });
 
   it("opens the hosted account instead of the provider page", () => {

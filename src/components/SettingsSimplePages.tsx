@@ -14,6 +14,7 @@ import { TalkShortcutRow } from "./TalkShortcutRow";
 import { AttachmentStorageSettings } from "./AttachmentStorageSettings";
 import { DiagnosticsRow } from "./DiagnosticsRow";
 import { EnginesSettings } from "./EnginesSettings";
+import { OwnEngineConnect } from "./OwnEngineConnect";
 import { LingqituAccountPanel, LingqituDesktops } from "./LingqituAccount";
 import { LocalComputerSection } from "./LocalComputerSection";
 import { PeopleSection } from "./PeopleSection";
@@ -193,6 +194,7 @@ export function SimpleAiPage({ has, disclose, connections }: { has: Has; disclos
     <>
       {has("engines") && (
         <div data-settings-block="engines" className="flex scroll-mt-4 flex-col gap-7">
+          <OwnEngineConnect />
           <AdminOnly>
             <EnginesSettings simple more={disclose("ai-more")} />
             <SettingsRows><DefaultBotSettings simple /></SettingsRows>
