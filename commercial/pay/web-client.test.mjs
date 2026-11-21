@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { keySettings } from "../keys.mjs";
+import { payConfigProblems, startPayServer } from "./server.mjs";
+import { loopbackCorsHeaders, readWebClient } from "./web-client.mjs";
+
+test("the pay process serves only the web client files and CORS only for loopback", () => {
+  const page = readWebClient("/app/");
+  assert.equal(page.type, "text/html; charset=utf-8");
+  assert.match(page.body.toString("utf8"), /id="computer" hidden/);
+  assert.match(page.body.toString("utf8"), /id="chat" hidden/);
+  assert.match(page.body.toString("utf8"), /from "\.\/client\.js"/);
+  assert.equal(readWebClient("/app/index.html").type, "text/html; charset=utf-8");
+  assert.match(readWebClient("/app/client.js").body.toString("utf8"), /chatUrl\(payOrigin\)/);
+  assert.equal(readWebClient("/app/pay.js").type, "text/javascript; charset=utf-8");
+  assert.equal(readWebClient("/app/own-engine.js").type, "text/javascript; charset=utf-8");
+  assert.equal(readWebClient("/app"), null);
+  assert.equal(readWebClient("/app/../pay/server.mjs"), null);
+  assert.equal(readWebClient("/computer"), null);
+  assert.equal(readWebClient("/api/chat"), null);
+
+  assert.equal(loopbackCorsHeaders("http://127.0.0.1:4173")["access-control-allow-origin"], "http://127.0.0.1:4173");
+  assert.equal(loopbackCorsHeaders("http://localhost:4173")["access-control-allow-origin"], "http://localhost:4173");
+  assert.equal(loopbackCorsHeaders("https://vgyryo.com"), null);
+  assert.equal(loopbackCorsHeaders("https://us.vgyryo.com"), null);
+  assert.equal(loopbackCorsHeaders("https://evil.example"), null);
+  assert.equal(loopbackCorsHeaders("http://user:pass@127.0.0.1:4173"), null);
+  assert.equal(loopbackCorsHeaders(""), null);
+});
+
+test("a local browser can open the client on the pay process and a foreign origin cannot", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lingqitu-web-client-"));
+  const env = { ...keySettings().shenzhen, LINGQITU_PAY_STATE: join(dir, "pay.json") };
+  assert.deepEqual(payConfigProblems(env), []);
+  const server = await startPayServer(0, env);
+  if (!server.listening) await new Promise((resolve) => server.once("listening", resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const moved = await fetch(`${base}/app`, { redirect: "manual" });
+    assert.equal(moved.status, 302);
+    assert.equal(moved.headers.get("location"), "/app/");
+
+    const page = await fetch(`${base}/app/`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type"), /^text\/html/);
+    const html = await page.text();
+    assert.match(html, /购买后才能开始对话/);
+    assert.match(html, /id="chat" hidden/);
+    assert.match(html, /id="computer" hidden/);
+    assert.equal(html.includes("api.openai.com"), false);
+    assert.equal(html.includes("us.vgyryo.com"), false);
+
+    const script = await fetch(`${base}/app/client.js`);
+    assert.equal(script.status, 200);
+    assert.match(await script.text(), /\/api\/cloud\/computer\/open/);
+
+    const leaked = await fetch(`${base}/commercial/pay/server.mjs`);
+    assert.equal(leaked.status, 404);
+    assert.equal((await leaked.text()).includes("LINGQITU_PASS_SIGNING_KEY"), false);
+
+    const preflight = await fetch(`${base}/api/chat`, {
+      method: "OPTIONS",
+      headers: { origin: "http://127.0.0.1:4173", "access-control-request-method": "POST" },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "http://127.0.0.1:4173");
+
+    const foreign = await fetch(`${base}/api/chat`, {
+      method: "OPTIONS",
+      headers: { origin: "https://evil.example", "access-control-request-method": "POST" },
+    });
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.headers.get("access-control-allow-origin"), null);
+
+    const unpaid = await fetch(`${base}/api/chat`, {
+      method: "POST",
+      headers: { origin: "http://127.0.0.1:4173", "content-type": "application/json" },
+      body: JSON.stringify({ message: "你好" }),
+    });
+    assert.equal(unpaid.status, 401);
+    assert.equal(unpaid.headers.get("access-control-allow-origin"), "http://127.0.0.1:4173");
+    const catalog = await fetch(`${base}/api/packages`);
+    assert.equal((await catalog.json()).payments, false);
+
+    const screen = await fetch(`${base}/computer`);
+    assert.equal(screen.status, 200);
+    assert.match(await screen.text(), /这是这个账号的云电脑/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

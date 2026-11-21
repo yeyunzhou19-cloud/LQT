@@ -86,13 +86,23 @@ test("sign-up links the terms and privacy pages, which say where conversations a
 });
 
 test("the web app posts hosted chat to Shenzhen and buys with the signed-in order call", () => {
+  const client = readFileSync(new URL("./public/app/client.js", import.meta.url), "utf8");
   assert.match(app, /from "\.\/pay\.js"/);
-  assert.match(app, /chatUrl\(ends\.pay\)/);
+  assert.match(app, /from "\.\/client\.js"/);
+  assert.match(app, /continueDomesticThread\(\{[^}]*payOrigin: ends\.pay/);
+  assert.match(app, /loadDomesticThread\(\{[^}]*payOrigin: ends\.pay/);
+  assert.match(client, /chatUrl\(payOrigin\)/);
+  assert.match(client, /kept \? \{ message: text, conversationId: kept \} : \{ message: text \}/);
+  assert.match(client, /\$\{origin\}\/api\/conversations/);
   assert.equal(app.includes("chatUrl(ends.us)"), false);
   assert.equal(app.includes("us.vgyryo.com"), false);
+  assert.equal(client.includes("us.vgyryo.com"), false);
   assert.equal(app.includes("api.openai.com"), false);
-  assert.match(app, /conversationId \? \{ message: text, conversationId \} : \{ message: text \}/);
-  assert.match(app, /ends\.pay \+ "\/api\/conversations"/);
+  assert.equal(client.includes("api.openai.com"), false);
+  assert.equal(client.includes("8788"), false);
+  assert.equal(app.includes("/api/lingqitu/session"), false);
+  assert.equal(client.includes("/api/lingqitu/session"), false);
+  assert.equal(client.includes("/v1/computer/desktop"), false);
   assert.match(app, /对话记录保存在国内，同一账号换一台设备可以接着聊。/);
   assert.equal(app.includes("JSON.stringify({ messages, pass, taskId })"), false);
   assert.equal(app.includes("放在云端做"), false);
@@ -257,4 +267,24 @@ test("an unpaid visitor sees purchase guidance and cannot start a chat until quo
   assert.equal(showPurchaseGuidance(true, { turns: 0, total: 0 }), true);
   assert.equal(showPurchaseGuidance(true, { turns: 70, total: 70 }), false);
   assert.equal(showPurchaseGuidance(true, { paid: true, turns: 70 }), true);
+});
+
+test("the web and mobile browser keep chat and the computer on the domestic origin", () => {
+  const client = readFileSync(new URL("./public/app/client.js", import.meta.url), "utf8");
+  assert.match(app, /id="computer" hidden/);
+  assert.match(app, /id="computer-frame"/);
+  assert.match(app, /id="chat" hidden/);
+  assert.match(app, /openDomesticComputer\(\{[^}]*payOrigin: ends\.pay/);
+  assert.match(app, /startsWith\(ends\.pay \+ "\/computer#"\)/);
+  assert.match(app, /clientSurface\(window\.innerWidth\)/);
+  assert.match(app, /#computer"\)\.hidden = !talking/);
+  assert.match(app, /#chat"\)\.hidden = !talking/);
+  assert.match(app, /const talking = chatAllowed\(board\)/);
+  assert.match(app, /@media \(max-width: 640px\)/);
+  assert.match(app, /手机浏览器和网页用的是同一个账号/);
+  assert.match(client, /\/api\/cloud\/computer\/open/);
+  assert.match(client, /\/api\/cloud\/desktops/);
+  assert.match(client, /width <= 640 \? "mobile" : "web"/);
+  assert.equal(/capacitor|cordova|react-native|UIApplication/i.test(app + client), false);
+  assert.equal(app.includes("ends.us"), false);
 });
