@@ -1,0 +1,161 @@
+/** Web and mobile-browser client for the Shenzhen pay process.
+ * Chat, the archive, and the cloud-computer frame use that origin only.
+ * A user-computer relay, the US gateway, and OpenAI are not addresses here. */
+
+import { chatUrl, conversationIdOf, payOriginOf, publicNote, sessionToken } from "./pay.js";
+
+const DESKTOP_KEY = "lingqitu.desktopId";
+const DESKTOP_ID = /^dsk_[a-f0-9]{16}$/;
+const FRAME_TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** 640px and under is the phone browser. Wider is the web client. Both call the same origin. */
+export function clientSurface(width) {
+  return typeof width === "number" && Number.isFinite(width) && width > 0 && width <= 640 ? "mobile" : "web";
+}
+
+export function domesticComputerUrl(payOrigin, token) {
+  const origin = payOriginOf(payOrigin);
+  if (!origin || typeof token !== "string" || !FRAME_TOKEN.test(token)) return "";
+  const href = `${origin}/computer#${token}`;
+  let url;
+  try { url = new URL(href); } catch { return ""; }
+  if (url.origin !== origin || url.pathname !== "/computer" || url.hash !== `#${token}`) return "";
+  return href;
+}
+
+function stayedOn(origin, response) {
+  if (!response || !response.url) return true;
+  try {
+    return new URL(response.url).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function readJson(response) {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function fetchJson(fetchImpl, url, init, origin) {
+  let response;
+  try {
+    response = await fetchImpl(url, init);
+  } catch {
+    return null;
+  }
+  if (!stayedOn(origin, response)) return null;
+  return { status: response.status, ok: response.ok, body: await readJson(response) };
+}
+
+function readDesktopId(storage) {
+  try {
+    const value = storage?.getItem(DESKTOP_KEY) ?? "";
+    return DESKTOP_ID.test(value) ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberDesktopId(storage, id) {
+  try { storage?.setItem(DESKTOP_KEY, id); } catch { /* a store that rejects writes leaves the id in memory for this call */ }
+}
+
+function forgetDesktopId(storage) {
+  try { storage?.removeItem(DESKTOP_KEY); } catch { /* a store that rejects writes keeps the id; the next open gets 404 again */ }
+}
+
+function turnsOf(messages) {
+  if (!Array.isArray(messages)) return [];
+  const turns = [];
+  for (const turn of messages) {
+    if (!turn || (turn.role !== "user" && turn.role !== "assistant") || typeof turn.content !== "string" || !turn.content.trim()) continue;
+    turns.push({ role: turn.role, content: turn.content });
+  }
+  return turns;
+}
+
+/** The newest domestic thread for this session. */
+export async function loadDomesticThread({ fetchImpl, payOrigin, token }) {
+  const origin = payOriginOf(payOrigin);
+  const session = sessionToken(token);
+  if (!origin || !session || typeof fetchImpl !== "function") return null;
+  const headers = { accept: "application/json", authorization: `Bearer ${session}` };
+  const list = await fetchJson(fetchImpl, `${origin}/api/conversations`, { method: "GET", headers }, origin);
+  const rows = list?.body && Array.isArray(list.body.conversations) ? list.body.conversations : [];
+  const id = conversationIdOf(rows[0] && rows[0].id);
+  if (!id) return null;
+  const one = await fetchJson(fetchImpl, `${origin}/api/conversations/${id}`, { method: "GET", headers }, origin);
+  const messages = turnsOf(one?.body?.conversation?.messages);
+  return messages.length ? { id, messages } : null;
+}
+
+/** One hosted turn. The body is the sentence and, when continuing, the thread id. */
+export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId }) {
+  const origin = payOriginOf(payOrigin);
+  const session = sessionToken(token);
+  const text = typeof message === "string" ? message.trim() : "";
+  const url = chatUrl(payOrigin);
+  if (!origin || !session || !text || !url || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
+  const kept = conversationIdOf(conversationId);
+  const sent = await fetchJson(fetchImpl, url, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${session}`,
+    },
+    body: JSON.stringify(kept ? { message: text, conversationId: kept } : { message: text }),
+  }, origin);
+  const payload = sent?.body;
+  const spoken = payload?.choices?.[0]?.message?.content;
+  const reply = typeof spoken === "string" ? spoken.trim() : "";
+  if (!sent || payload?.ok !== true || !reply) return { ok: false, message: publicNote(payload?.message) };
+  return { ok: true, text: reply, conversationId: conversationIdOf(payload.conversationId) };
+}
+
+async function openOnce(fetchImpl, origin, session, storage) {
+  const headers = {
+    authorization: `Bearer ${session}`,
+    accept: "application/json",
+    "content-type": "application/json",
+  };
+  let desktopId = readDesktopId(storage);
+  if (!desktopId) {
+    const paired = await fetchJson(fetchImpl, `${origin}/api/cloud/desktops`, { method: "POST", headers, body: "{}" }, origin);
+    const id = paired?.body?.desktop?.id;
+    if (!paired?.ok || typeof id !== "string" || !DESKTOP_ID.test(id)) return { ok: false, message: "网络错误，稍后重试" };
+    desktopId = id;
+    rememberDesktopId(storage, id);
+  }
+  const screen = await fetchJson(fetchImpl, `${origin}/api/cloud/computer/open`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ desktopId }),
+  }, origin);
+  if (!screen) return { ok: false, message: "网络错误，稍后重试" };
+  if (screen.status === 402) return { ok: false, message: publicNote(screen.body?.message) };
+  if (screen.status === 404) {
+    forgetDesktopId(storage);
+    return { missing: true };
+  }
+  const frame = screen.body?.frame;
+  const url = screen.ok && frame?.path === "/computer" ? domesticComputerUrl(origin, frame.token) : "";
+  if (!url) return { ok: false, message: "网络错误，稍后重试" };
+  return { ok: true, frame: url };
+}
+
+/** Pair this browser if it has no desktop, then open the domestic computer frame.
+ * An empty balance does not return a frame. The US desktop route is not called. */
+export async function openDomesticComputer({ fetchImpl, payOrigin, token, storage }) {
+  const origin = payOriginOf(payOrigin);
+  const session = sessionToken(token);
+  if (!origin || !session || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
+  const first = await openOnce(fetchImpl, origin, session, storage);
+  if (!first.missing) return first;
+  const second = await openOnce(fetchImpl, origin, session, storage);
+  return second.missing ? { ok: false, message: "网络错误，稍后重试" } : second;
+}

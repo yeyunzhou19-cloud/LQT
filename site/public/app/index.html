@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>网页端 — 灵启途</title>
-    <meta name="description" content="灵启途网页端：打开就能看到套餐。用邮箱注册或登录。未购买不能开始对话。购买尚未开放。" />
+    <title>网页和手机浏览器 — 灵启途</title>
+    <meta name="description" content="灵启途网页和手机浏览器：和桌面是同一个账号。未购买只能看套餐，不能开始对话。购买后可以对话，也可以查看国内云电脑。购买尚未开放。" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <style>
@@ -94,12 +94,17 @@
       .composer { padding: 16px 20px 20px; border-top: 1px solid var(--line); }
       .composer label { margin-top: 0; }
       .composer textarea { min-height: 88px; resize: vertical; }
+      .surface-mobile { display: none; }
+      .computer-frame { display: block; width: 100%; height: 480px; margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+      html[data-client="mobile"] .surface-mobile { display: block; }
       @media (max-width: 640px) {
         .column { padding-top: 20px; }
         .card { padding: 20px; }
         .gate { margin-top: 8px; }
         #package-list { grid-template-columns: 1fr 1fr; }
         .row .btn, .row .ghost { flex: 1 1 auto; min-height: 48px; }
+        .surface-mobile { display: block; }
+        .computer-frame { height: 70vh; min-height: 320px; }
       }
     </style>
   </head>
@@ -118,6 +123,7 @@
       <section class="card" id="purchase-guidance" aria-labelledby="purchase-title">
         <h1 id="purchase-title">购买后才能开始对话</h1>
         <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能接入自己的引擎。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
+        <p class="quiet surface-mobile">手机浏览器和网页用的是同一个账号。对话和云电脑都直接发给国内。</p>
         <div id="package-list" aria-label="套餐">
           <div class="plan" aria-label="购买尚未开放，70 元，70 次对话"><b>70 元</b><span>70 次对话</span></div>
           <div class="plan" aria-label="购买尚未开放，140 元，140 次对话"><b>140 元</b><span>140 次对话</span></div>
@@ -193,6 +199,14 @@
           <button class="ghost" id="own-engine-clear" type="button" hidden>从这台设备移除</button>
         </section>
 
+        <section class="card section" id="computer" hidden aria-label="云电脑">
+          <h2>云电脑</h2>
+          <p class="quiet">这是这个账号的国内云电脑。网页和手机浏览器直接打开国内这一台。</p>
+          <button class="btn" id="open-computer" type="button">查看云电脑</button>
+          <iframe class="computer-frame" id="computer-frame" title="云电脑" hidden sandbox="allow-same-origin"></iframe>
+          <p class="note" id="computer-note" role="status"></p>
+        </section>
+
         <section class="card chat section" id="chat" hidden aria-label="对话">
           <p class="quiet">对话记录保存在国内，同一账号换一台设备可以接着聊。</p>
           <div class="log" id="log" aria-live="polite">
@@ -214,8 +228,9 @@
       </section>
     </main>
     <script type="module">
-      import { accountPaid, chatAllowed, chatUrl, conversationIdOf, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf, ownEngineAllowed } from "./pay.js"
+      import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf, ownEngineAllowed } from "./pay.js"
       import { clearOwnEngine, connectOwnEngine, publicOwnEngine, readOwnEngine, runOwnEngineTurn } from "./own-engine.js"
+      import { clientSurface, continueDomesticThread, loadDomesticThread, openDomesticComputer } from "./client.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -274,13 +289,22 @@
       document.querySelector("#refresh-pay").addEventListener("click", () => {
         void refreshPay()
       })
+      document.querySelector("#open-computer").addEventListener("click", () => {
+        void openComputer()
+      })
       logout.addEventListener("click", () => {
         void signOut()
       })
 
       void loadPackages()
+      applySurface()
+      window.addEventListener("resize", applySurface)
       applyGate()
       if (token) void enter()
+
+      function applySurface() {
+        document.documentElement.dataset.client = clientSurface(window.innerWidth)
+      }
 
       function readToken() {
         const value = localStorage.getItem(SESSION_KEY) || ""
@@ -369,6 +393,7 @@
         userId = ""
         board = null
         clearChat()
+        hideComputerFrame()
         window.clearInterval(payTimer)
         gate.hidden = false
         desk.hidden = true
@@ -498,10 +523,38 @@
       function applyGate() {
         const signedIn = Boolean(token)
         const guidance = showPurchaseGuidance(signedIn, board)
+        const talking = chatAllowed(board)
         document.querySelector("#purchase-lead").hidden = !guidance
         document.querySelector("#purchase-title").textContent = guidance ? "购买后才能开始对话" : "套餐"
-        document.querySelector("#chat").hidden = !chatAllowed(board)
+        document.querySelector("#chat").hidden = !talking
+        document.querySelector("#computer").hidden = !talking
+        if (!talking) hideComputerFrame()
         paintOwnEngine()
+      }
+
+      function hideComputerFrame() {
+        const frame = document.querySelector("#computer-frame")
+        frame.hidden = true
+        frame.removeAttribute("src")
+      }
+
+      async function openComputer() {
+        const note = document.querySelector("#computer-note")
+        if (!chatAllowed(board)) {
+          note.textContent = "还没有购买套餐，这次没有开始对话。"
+          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
+          return
+        }
+        note.textContent = ""
+        const opened = await openDomesticComputer({ fetchImpl: fetch, payOrigin: ends.pay, token, storage: localStorage })
+        const box = document.querySelector("#computer-frame")
+        if (!opened.ok || !opened.frame || !opened.frame.startsWith(ends.pay + "/computer#")) {
+          hideComputerFrame()
+          note.textContent = opened.message || "网络错误，稍后重试"
+          return
+        }
+        box.src = opened.frame
+        box.hidden = false
       }
 
       function paintOwnEngine() {
@@ -558,19 +611,13 @@
 
       async function loadArchive() {
         if (!token) return
-        const list = await getJson(ends.pay + "/api/conversations", token)
-        const rows = list && Array.isArray(list.conversations) ? list.conversations : []
-        const id = conversationIdOf(rows[0] && rows[0].id)
-        if (!id) return
-        const one = await getJson(ends.pay + "/api/conversations/" + id, token)
-        const messages = one && one.conversation && Array.isArray(one.conversation.messages) ? one.conversation.messages : []
-        if (!messages.length) return
-        conversationId = id
+        const thread = await loadDomesticThread({ fetchImpl: fetch, payOrigin: ends.pay, token })
+        if (!thread) return
+        conversationId = thread.id
         history.length = 0
         log.replaceChildren()
-        for (const turn of messages) {
-          if (!turn || (turn.role !== "user" && turn.role !== "assistant") || typeof turn.content !== "string") continue
-          history.push({ role: turn.role, content: turn.content })
+        for (const turn of thread.messages) {
+          history.push(turn)
           appendTurn(turn.role === "user" ? "我" : "灵启途", turn.content, turn.role === "user")
         }
       }
@@ -604,18 +651,15 @@
           await refreshQuota()
           return
         }
-        const result = await postJson(chatUrl(ends.pay), conversationId ? { message: text, conversationId } : { message: text }, token)
-        const choice = result && result.choices && result.choices[0]
-        const spoken = choice && choice.message && typeof choice.message.content === "string" ? choice.message.content.trim() : ""
-        if (!result || result.ok !== true || !spoken) {
-          node.textContent = messageOf(result)
+        const result = await continueDomesticThread({ fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId })
+        if (!result.ok) {
+          node.textContent = result.message
           await refreshQuota()
           return
         }
-        const kept = conversationIdOf(result.conversationId)
-        if (kept) conversationId = kept
-        node.textContent = spoken
-        history.push({ role: "assistant", content: spoken })
+        if (result.conversationId) conversationId = result.conversationId
+        node.textContent = result.text
+        history.push({ role: "assistant", content: result.text })
         await refreshQuota()
       }
 

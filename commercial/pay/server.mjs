@@ -23,6 +23,9 @@
  * Due routines run here, so a closed laptop is not the clock. Deleting the account removes that
  * computer's disk and login state. This path does not call the US host. `/api/cloud/computer/screen`
  * still signs a pass for the US desktop route, which stays as backup.
+ * GET /app/ serves the web and mobile-browser client from this process. Chat and the computer
+ * frame stay on this origin. A loopback page may call this process directly; any other origin
+ * receives no CORS headers.
  *
  * Required settings, exactly one of the two state backends:
  * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
@@ -73,6 +76,7 @@ import { decideLocalExecution, localExecutionDefault } from "../local-execution.
 import { approvalView, decideNod, grantedApproval } from "../nod.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE, accountPaid, canStartChat } from "../payment-gate.mjs";
 import { openSnapshot, stateSettings } from "../store.mjs";
+import { loopbackCorsHeaders, readWebClient } from "./web-client.mjs";
 
 /** Shared with `GET /api/packages`. Closed means a verified notify changes neither the order nor the balance. */
 const PAYMENTS_OPEN = false;
@@ -1080,6 +1084,32 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     const raw = Buffer.concat(chunks).toString("utf8");
     const body = notifyFields(raw, request.headers["content-type"]);
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const originHeader = request.headers.origin;
+    const cors = loopbackCorsHeaders(typeof originHeader === "string" ? originHeader : "");
+    if (request.method === "OPTIONS" && originHeader) {
+      if (!cors) {
+        response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+        response.end("forbidden");
+        return;
+      }
+      response.writeHead(204, cors);
+      response.end();
+      return;
+    }
+    if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/app") {
+      response.writeHead(302, { location: "/app/", ...cors });
+      response.end();
+      return;
+    }
+    if (request.method === "GET" || request.method === "HEAD") {
+      const file = readWebClient(url.pathname);
+      if (file) {
+        response.writeHead(200, { "content-type": file.type, ...cors });
+        if (request.method === "HEAD") response.end();
+        else response.end(file.body);
+        return;
+      }
+    }
     const awakeMsPerUnit = Number(env.LINGQITU_AWAKE_MS_PER_UNIT);
     const rate = Number.isInteger(awakeMsPerUnit) && awakeMsPerUnit > 0 ? awakeMsPerUnit : null;
     const now = Date.now();
@@ -1106,7 +1136,10 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     }
     const text = result.type === "text";
     const html = result.type === "html";
-    response.writeHead(result.status, { "content-type": html ? "text/html; charset=utf-8" : text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
+    response.writeHead(result.status, {
+      "content-type": html ? "text/html; charset=utf-8" : text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
+      ...cors,
+    });
     response.end(html || text ? String(result.body) : JSON.stringify(result.body));
   });
   server.on("close", () => { clearInterval(computerClock); void store.close(); });
