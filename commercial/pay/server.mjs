@@ -18,6 +18,11 @@
  * LINGQITU_US_ORIGIN, when set, is where account deletion POSTs the delete pass (`/api/account/delete`).
  * https, or http on loopback. Unset, Shenzhen still deletes the account and makes no request. The pass
  * is not returned to the client.
+ * The default cloud computer is the domestic mock in this process: one Linux machine with a browser
+ * per account, shared by every paired desktop. It sleeps when idle and wakes for a task or the sidebar.
+ * Due routines run here, so a closed laptop is not the clock. Deleting the account removes that
+ * computer's disk and login state. This path does not call the US host. `/api/cloud/computer/screen`
+ * still signs a pass for the US desktop route, which stays as backup.
  *
  * Required settings, exactly one of the two state backends:
  * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
@@ -47,6 +52,7 @@ import { createServer } from "node:http";
 import { alipayCredentials, alipayPublicKey, alipayTradePagePayUrl, notifyFields, recurringNotify, verifyAlipayNotify } from "../alipay.mjs";
 import { deleteShenzhenAccount } from "../account-delete.mjs";
 import { idleWindow } from "../computer-power.mjs";
+import { createMockComputerProvider, domesticComputerPage } from "../domestic-computer.mjs";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readAwake, readUsage, signPass } from "../pass.mjs";
@@ -95,10 +101,15 @@ const orders = new Map();
 const feedback = new Map();
 const desktops = new Map();
 const computers = new Map();
+const computerDisks = new Map();
+const computerLogins = new Map();
+const computerRoutines = new Map();
+const computerRuns = new Map();
 const approvals = new Map();
 const awakeNotes = new Map();
 const conversations = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, approvals, awakeNotes, conversations };
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations };
+const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const NOD_CATEGORIES = new Set(["spend", "outbound", "delete"]);
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -121,6 +132,29 @@ function applyPayState(saved) {
 
 function paySnapshot() {
   return Object.fromEntries(Object.entries(TABLES).map(([name, table]) => [name, [...table]]));
+}
+
+function computerBusy(accountId) {
+  for (const task of tasks.values()) {
+    if (task.userId === accountId && task.status === "running" && (task.kind === "turn" || task.kind === "video")) return true;
+  }
+  return false;
+}
+
+/** The domestic computer's clock. A desktop process is not required. */
+export function tickAccountComputers(now = Date.now(), idle = idleWindow()) {
+  domestic.sweep(now, computerBusy, idle);
+  return domestic.tick(now);
+}
+
+/** Disk and login ids for tests. The view token is not included. */
+export function accountComputerKept(accountId) {
+  return {
+    computer: domestic.view(accountId),
+    diskId: computerDisks.get(accountId)?.id ?? null,
+    loginId: computerLogins.get(accountId)?.id ?? null,
+    runs: domestic.runs(accountId),
+  };
 }
 
 export function loadPayState(file) {
@@ -585,6 +619,8 @@ export async function handleDomesticChat(method, path, body, authorization, now 
  * `paymentsOpen` defaults to the closed constant. `alipay` is page-pay key material; without it an order has no pay URL.
  * `awakeMsPerUnit` prices awake time; unset, it settles at zero. */
 export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow(), paymentsOpen = PAYMENTS_OPEN, alipay = null } = {}) {
+  domestic.sweep(now, computerBusy, idleMs);
+  if (method === "GET" && path === "/computer") return { status: 200, type: "html", body: domesticComputerPage() };
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: paymentsOpen === true } };
   if (method === "POST" && path === "/api/feedback") return takeFeedback(body, authorization, now);
@@ -778,6 +814,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       holdParts: frozen.parts,
     };
     tasks.set(task.id, task);
+    if (!helper) domestic.wake(user.id, "task", now);
     const pass = signPass(key, { uid: user.id, tid: task.id, kind: task.kind }, now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };
   }
@@ -808,6 +845,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       holdParts: frozen.parts,
     };
     tasks.set(task.id, task);
+    domestic.wake(user.id, "task", now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass: signPass(key, { uid: user.id, tid: task.id, kind: "video" }, now), turns: user.turns, total: user.total } };
   }
   if (method === "POST" && path === "/api/cloud/desktops") {
@@ -815,7 +853,8 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     const paired = pairDesktop(desktops, computers, user.id, now);
     if (paired.error) return { status: 409, body: { ok: false, message: "配对的桌面已经够多了" } };
-    return { status: 200, body: { ok: true, desktop: paired.desktop, token: paired.token, computer: { id: paired.computer.id } } };
+    domestic.ensure(user.id, now);
+    return { status: 200, body: { ok: true, desktop: paired.desktop, token: paired.token, computer: domestic.view(user.id) } };
   }
   const repairMatch = path.match(/^\/api\/cloud\/desktops\/([^/]+)\/repair$/);
   if (method === "POST" && repairMatch) {
@@ -824,7 +863,8 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const repaired = repairDesktop(desktops, computers, user.id, decodeURIComponent(repairMatch[1]), now);
     if (repaired.error === "missing") return { status: 404, body: { ok: false, message: "这台桌面已经失效" } };
     if (repaired.error) return { status: 409, body: { ok: false, message: "配对的桌面已经够多了" } };
-    return { status: 200, body: { ok: true, desktop: repaired.desktop, token: repaired.token, computer: { id: repaired.computer.id } } };
+    domestic.ensure(user.id, now);
+    return { status: 200, body: { ok: true, desktop: repaired.desktop, token: repaired.token, computer: domestic.view(user.id) } };
   }
   const desktopMatch = path.match(/^\/api\/cloud\/desktops\/([^/]+)$/);
   if (method === "DELETE" && desktopMatch) {
@@ -836,8 +876,32 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   if (method === "GET" && path === "/api/cloud/computer") {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
-    const computer = accountComputer(computers, user.id);
-    return { status: 200, body: { ok: true, computer: computer ? { id: computer.id } : null, desktops: listDesktops(desktops, user.id) } };
+    if (accountComputer(computers, user.id)) domestic.ensure(user.id, now);
+    return { status: 200, body: { ok: true, computer: domestic.view(user.id), desktops: listDesktops(desktops, user.id) } };
+  }
+  if (method === "POST" && path === "/api/cloud/computer/open") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    const desktopId = String(body.desktopId ?? "");
+    if (!desktopOwned(desktops, user.id, desktopId)) return { status: 404, body: { ok: false, message: "这台桌面已经失效" } };
+    refreshBalance(user, now);
+    if (!canStartComputer(user)) return { status: 402, body: { ok: false, message: "还没购买额度，云端电脑不会开机。" } };
+    domestic.wake(user.id, "sidebar", now);
+    return { status: 200, body: { ok: true, computer: domestic.view(user.id), frame: domestic.frame(user.id) } };
+  }
+  if (method === "PUT" && path === "/api/cloud/computer/routines") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    refreshBalance(user, now);
+    if (!canStartComputer(user)) return { status: 402, body: { ok: false, message: "还没购买额度，云端电脑不会开机。" } };
+    const stored = domestic.putRoutines(user.id, body.routines, now);
+    if (!stored.ok) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: true, count: stored.count, computer: { id: stored.computerId } } };
+  }
+  if (method === "GET" && path === "/api/cloud/computer/routines") {
+    const user = userFrom(authorization);
+    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+    return { status: 200, body: { ok: true, routines: domestic.routines(user.id), computer: domestic.view(user.id) } };
   }
   if (method === "POST" && path === "/api/cloud/computer/screen") {
     const user = userFrom(authorization);
@@ -968,6 +1032,8 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
   const testPhoneCodes = env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
   const mailer = payMail(env);
   applyPayState(await store.read());
+  const computerClock = setInterval(() => { tickAccountComputers(Date.now(), idleWindow(env)); }, 30_000);
+  computerClock.unref();
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -999,10 +1065,11 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
       }
     }
     const text = result.type === "text";
-    response.writeHead(result.status, { "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
-    response.end(text ? String(result.body) : JSON.stringify(result.body));
+    const html = result.type === "html";
+    response.writeHead(result.status, { "content-type": html ? "text/html; charset=utf-8" : text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
+    response.end(html || text ? String(result.body) : JSON.stringify(result.body));
   });
-  server.on("close", () => { void store.close(); });
+  server.on("close", () => { clearInterval(computerClock); void store.close(); });
   server.listen(port, "127.0.0.1");
   return server;
 }

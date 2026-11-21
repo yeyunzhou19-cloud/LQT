@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { accountComputerSchedulesRoutines, routineIssue } from "./account-routines.ts";
+import { accountComputerSchedulesRoutines, issueAccountRoutines, routineIssue } from "./account-routines.ts";
 import { RoutineManager } from "./routines.ts";
 
 const dirs: string[] = [];
@@ -57,6 +57,32 @@ describe("account computer routines", () => {
       if (previous === undefined) delete process.env.LINGQITU_ACCOUNT_COMPUTER_ROUTINES;
       else process.env.LINGQITU_ACCOUNT_COMPUTER_ROUTINES = previous;
     }
+  });
+
+  it("sends the schedule to the domestic computer and not the US desktop route", async () => {
+    const seen: string[] = [];
+    const ok = await issueAccountRoutines(
+      [{ id: "morning", name: "早报", prompt: "看收件箱", botId: "bot", enabled: true, schedule: { type: "once", at: 10 }, nextRunAt: 10 }],
+      {
+        env: { LINGQITU_ACCOUNT_COMPUTER_ROUTINES: "1" },
+        session: () => "a".repeat(64),
+        origin: "http://127.0.0.1:8787",
+        fetch: async (input, init) => {
+          const url = String(input);
+          seen.push(url);
+          expect(url.includes("us.vgyryo.com")).toBe(false);
+          expect(url.includes("/v1/computer/desktop")).toBe(false);
+          expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${"a".repeat(64)}`);
+          const body = JSON.parse(String(init?.body));
+          expect(body.accountId).toBeUndefined();
+          expect(body.routines[0].name).toBe("早报");
+          expect(body.routines[0].runOn).toBe("cloud");
+          return new Response("{}", { status: 200 });
+        },
+      },
+    );
+    expect(ok).toBe(true);
+    expect(seen).toEqual(["http://127.0.0.1:8787/api/cloud/computer/routines"]);
   });
 
   it("treats the control URL as the switch", () => {

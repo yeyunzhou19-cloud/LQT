@@ -482,25 +482,45 @@ export function LingqituAccountPanel() {
 
 const DESKTOP_ID = /^dsk_[a-f0-9]{16}$/;
 
+type AccountComputer = { id: string; state: "awake" | "asleep" };
+
+export function accountComputerFrom(body: { computer?: { id?: unknown; state?: unknown } } | null): AccountComputer | null {
+  const computer = body?.computer;
+  if (!computer || typeof computer.id !== "string" || !computer.id) return null;
+  return { id: computer.id, state: computer.state === "awake" ? "awake" : "asleep" };
+}
+
+export function LingqituComputerStatus({ computer }: { computer: AccountComputer }) {
+  return (
+    <p className="mt-1 text-[13px] text-ink-secondary" data-lingqitu-computer={computer.id} data-lingqitu-computer-state={computer.state}>
+      {t("lingqitu.desktops.one")}
+      {computer.state === "awake" ? t("lingqitu.desktops.awake") : t("lingqitu.desktops.asleep")}
+      {t("lingqitu.desktops.image")}
+    </p>
+  );
+}
+
 export function LingqituDesktops() {
   const [rows, setRows] = useState<Array<{ id: string; pairedAt: number }>>([]);
+  const [computer, setComputer] = useState<AccountComputer | null>(null);
   const [note, setNote] = useState("");
   const here = readAccountDesktopId();
   const load = useCallback(() => {
     const session = readLingqituSession();
-    if (!session) { setRows([]); return; }
+    if (!session) { setRows([]); setComputer(null); return; }
     void fetch(`${lingqituPayOrigin()}/api/cloud/computer`, {
       headers: { accept: "application/json", authorization: `Bearer ${session}` },
     })
       .then((response) => response.json())
-      .then((body: { desktops?: Array<{ id?: unknown; pairedAt?: unknown }> }) => {
+      .then((body: { computer?: { id?: unknown; state?: unknown }; desktops?: Array<{ id?: unknown; pairedAt?: unknown }> }) => {
         const list = Array.isArray(body?.desktops) ? body.desktops.flatMap((row) => {
           if (!row || typeof row.id !== "string" || !DESKTOP_ID.test(row.id)) return [];
           return [{ id: row.id, pairedAt: typeof row.pairedAt === "number" ? row.pairedAt : 0 }];
         }) : [];
         setRows(list);
+        setComputer(accountComputerFrom(body));
       })
-      .catch(() => setRows([]));
+      .catch(() => { setRows([]); setComputer(null); });
   }, []);
   useEffect(() => { load(); }, [load]);
   const end = async (id: string) => {
@@ -518,7 +538,9 @@ export function LingqituDesktops() {
   return (
     <section data-lingqitu-desktops className="rounded-2xl border border-hairline/60 bg-card p-4">
       <h2 className="text-[15px] font-medium text-ink">{t("lingqitu.desktops.title")}</h2>
-      {rows.length === 0 ? <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.desktops.empty")}</p> : (
+      {computer && <LingqituComputerStatus computer={computer} />}
+      {rows.length === 0 && !computer && <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.desktops.empty")}</p>}
+      {rows.length > 0 && (
         <ul className="mt-2 space-y-2">
           {rows.map((row) => (
             <li key={row.id} className="flex items-center justify-between gap-3 text-[13px]">
