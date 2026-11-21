@@ -5594,6 +5594,7 @@
   "computer.linux.bundledDriver": "Bundled Cua Driver",
   "computer.linux.stopFailed": "Could not stop active local computer turns.",
   "computer.linux.enable": "Enable local control (Beta)",
+  "computer.local.title": "Operate this computer",
   "computer.local.screenshots": "While this is on, screenshots of this computer are sent to the model in the United States so it can decide the next click or keystroke.",
   "computer.local.nod": "This computer stays off for the agent until you allow it here. You can stop it in one click while it is working.",
   "computer.local.allow": "Allow on this computer",

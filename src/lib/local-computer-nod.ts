@@ -47,10 +47,11 @@ export function requestLocalComputerNod(): Promise<boolean> {
   });
 }
 
+export function rememberLocalComputerNod(): void {
+  try { localStorage.setItem(KEY, "1"); } catch { /* the dialog can be shown again */ }
+}
+
 export function answerLocalComputerNod(allowed: boolean): void {
-  if (allowed) {
-    try { localStorage.setItem(KEY, "1"); } catch { /* the dialog can be shown again */ }
-  }
   const current = waiter;
   waiter = null;
   notify();

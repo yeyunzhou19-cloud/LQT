@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alipayCredentials, alipayPublicKey, alipayRequestSignContent, alipaySignContent } from "../alipay.mjs";
 import { newKeyPair, privateKey, publicKey, readPass, signAwake, signUsage } from "../pass.mjs";
+import { LOCAL_SCREENSHOT_NOTICE, UNPAID_LOCAL } from "../local-execution.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE } from "../payment-gate.mjs";
 import { accountComputerKept, completeAccountDelete, credit, grantPack, handleDomesticChat, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, tickAccountComputers, usDeleteOrigin } from "./server.mjs";
 import { alipayPagePayUrl } from "../../site/public/app/pay.js";
@@ -225,6 +226,52 @@ test("an unpaid account can register and sign in, and cannot start a chat or con
   assert.equal(allowed.body.allowed, true);
   assert.equal(JSON.stringify(allowed.body).includes(secret), false);
   assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
+});
+
+test("local execution stays off until a paid account confirms the screenshot notice", async () => {
+  const created = signUp("local@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const secret = "sk-local-not-stored";
+  const unpaid = handlePay("POST", "/api/cloud/local-computer", { confirm: true, token: secret }, authorization);
+  assert.equal(unpaid.status, 402);
+  assert.equal(unpaid.body.enabled, false);
+  assert.equal(unpaid.body.paid, false);
+  assert.equal(unpaid.body.message, UNPAID_LOCAL);
+  assert.equal(unpaid.body.notice, LOCAL_SCREENSHOT_NOTICE);
+  assert.equal(JSON.stringify(unpaid.body).includes(secret), false);
+  assert.equal(credit(created.body.user.id, 70), true);
+  const afterPay = handlePay("GET", "/api/cloud/local-computer", {}, authorization);
+  assert.equal(afterPay.body.paid, true);
+  assert.equal(afterPay.body.enabled, false);
+  assert.equal(afterPay.body.notice, LOCAL_SCREENSHOT_NOTICE);
+  const declined = handlePay("POST", "/api/cloud/local-computer", { confirm: false, token: secret }, authorization);
+  assert.equal(declined.body.enabled, false);
+  assert.equal(declined.body.ok, false);
+  assert.equal(JSON.stringify(declined.body).includes(secret), false);
+  assert.equal(handlePay("GET", "/api/cloud/local-computer", {}, authorization).body.enabled, false);
+  const accepted = handlePay("POST", "/api/cloud/local-computer", { confirm: true }, authorization);
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.enabled, true);
+  assert.equal(accepted.body.confirmed, true);
+  assert.equal(accepted.body.notice, LOCAL_SCREENSHOT_NOTICE);
+  const file = join(mkdtempSync(join(tmpdir(), "pay-local-")), "state.json");
+  savePayState(file);
+  const disk = readFileSync(file, "utf8");
+  assert.equal(disk.includes(LOCAL_SCREENSHOT_NOTICE), false);
+  assert.equal(disk.includes(secret), false);
+  loadPayState(file);
+  const kept = handlePay("GET", "/api/cloud/local-computer", {}, authorization);
+  assert.equal(kept.body.enabled, true);
+  assert.equal(kept.body.notice, LOCAL_SCREENSHOT_NOTICE);
+  const removed = await completeAccountDelete(
+    handlePay("POST", "/api/account/delete", { confirm: true }, authorization),
+    { fetch: () => Promise.reject(new Error("called")) },
+  );
+  assert.equal(removed.body.ok, true);
+  assert.equal(handlePay("GET", "/api/cloud/local-computer", {}, authorization).status, 401);
+  savePayState(file);
+  const after = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(after.localExecutions.some(([id]) => id === created.body.user.id), false);
 });
 
 test("opening a task freezes quota, and only a signed US report charges or refunds it", () => {

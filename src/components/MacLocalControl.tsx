@@ -5,7 +5,7 @@ import { macCuaPermissionMessage, missingMacCuaPermissions } from "@/lib/mac-cua
 import { MacCuaRecoveryActions } from "./MacCuaRecoveryActions";
 import { NotNowButton } from "./NoticeCard";
 import { t } from "@/lib/i18n";
-import { requestLocalComputerNod } from "@/lib/local-computer-nod";
+import { allowLocalExecutionTurnOn } from "@/lib/local-execution";
 
 let hiddenUntilRelaunch = false;
 const hiddenListeners = new Set<() => void>();
@@ -35,7 +35,11 @@ export function MacLocalControl() {
   const [error, setError] = useState<string | null>(null);
 
   const retry = async () => {
-    if (!(await requestLocalComputerNod())) return;
+    const gate = await allowLocalExecutionTurnOn();
+    if (!gate.ok) {
+      if (gate.message) setError(gate.message);
+      return;
+    }
     setPending(true);
     setError(null);
     try {
