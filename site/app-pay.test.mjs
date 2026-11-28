@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { handlePay } from "../commercial/pay/server.mjs";
+import { domesticChatBody } from "./public/app/client.js";
 import {
   alipayPagePayUrl,
   chatUrl,
@@ -92,7 +93,18 @@ test("the web app posts hosted chat to Shenzhen and buys with the signed-in orde
   assert.match(app, /continueDomesticThread\(\{[^}]*payOrigin: ends\.pay/);
   assert.match(app, /loadDomesticThread\(\{[^}]*payOrigin: ends\.pay/);
   assert.match(client, /chatUrl\(payOrigin\)/);
-  assert.match(client, /kept \? \{ message: text, conversationId: kept \} : \{ message: text \}/);
+  assert.match(client, /domesticChatBody\(text, conversationId, model\)/);
+  assert.deepEqual(domesticChatBody("你好", "", ""), { message: "你好" });
+  assert.deepEqual(domesticChatBody("你好", "11111111-1111-4111-8111-111111111111", undefined), {
+    message: "你好",
+    conversationId: "11111111-1111-4111-8111-111111111111",
+  });
+  assert.deepEqual(domesticChatBody("你好", "", " op-5-5 "), { message: "你好", model: "op-5-5" });
+  assert.deepEqual(domesticChatBody("你好", "", "sn-5-5"), { message: "你好", model: "sn-5-5" });
+  assert.deepEqual(domesticChatBody("你好", "", "fb-5-2"), { message: "你好", model: "fb-5-2" });
+  assert.deepEqual(domesticChatBody("你好", "", "hk-5-5"), { message: "你好", model: "hk-5-5" });
+  assert.deepEqual(domesticChatBody("你好", "", "gpt-5"), { message: "你好" });
+  assert.equal(Object.hasOwn(domesticChatBody("你好", "", "lingqitu-us"), "model"), false);
   assert.match(client, /\$\{origin\}\/api\/conversations/);
   assert.equal(app.includes("chatUrl(ends.us)"), false);
   assert.equal(app.includes("us.vgyryo.com"), false);

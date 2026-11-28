@@ -11,6 +11,7 @@ const FILES = {
   "/app/pay.js": ["pay.js", "text/javascript; charset=utf-8"],
   "/app/own-engine.js": ["own-engine.js", "text/javascript; charset=utf-8"],
   "/app/client.js": ["client.js", "text/javascript; charset=utf-8"],
+  "/app/catalog.js": ["catalog.js", "text/javascript; charset=utf-8"],
 };
 
 function load(name) {

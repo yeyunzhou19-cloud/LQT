@@ -178,6 +178,9 @@ describe("灵启途 driver", () => {
       options: [
         { id: "lingqitu-us", label: "灵启途" },
         { id: "op-5-5", label: "OP-5.5" },
+        { id: "sn-5-5", label: "sn-5-5" },
+        { id: "fb-5-2", label: "fb-5-2" },
+        { id: "hk-5-5", label: "hk-5-5" },
       ],
     });
     unpaid = true;
@@ -187,16 +190,30 @@ describe("灵启途 driver", () => {
 
   it("sends a manual catalog id instead of auto-routing", async () => {
     const instance = await create();
+    for (const id of ["op-5-5", "sn-5-5", "fb-5-2", "hk-5-5"]) {
+      const recorder = recordEvents(instance.adapter);
+      try {
+        await instance.adapter.sendTurn({ threadId: id, text: "你好", model: id });
+        await recorder.until(event => event.type === "turn.completed");
+      } finally { recorder.stop(); }
+    }
+    const calls = seen.filter(entry => entry.path === "/api/cloud/harness");
+    expect(calls.map(entry => entry.body.model)).toEqual(["op-5-5", "sn-5-5", "fb-5-2", "hk-5-5"]);
+    expect(calls.every(entry => entry.authorization === `Bearer ${SESSION}`)).toBe(true);
+    expect(calls.map(entry => entry.pass)).toEqual(issued);
+    expect(JSON.stringify(seen).includes(KEY)).toBe(false);
+  });
+
+  it("does not send a model field for a value outside the company catalog", async () => {
+    const instance = await create();
     const recorder = recordEvents(instance.adapter);
     try {
-      await instance.adapter.sendTurn({ threadId: "th", text: "你好", model: "hk-5-5" });
+      await instance.adapter.sendTurn({ threadId: "th", text: "你好", model: "not-a-catalog" });
       await recorder.until(event => event.type === "turn.completed");
     } finally { recorder.stop(); }
-    const calls = seen.filter(entry => entry.path === "/api/cloud/harness");
-    expect(calls[0]?.body.model).toBe("hk-5-5");
-    expect(calls[0]?.authorization).toBe(`Bearer ${SESSION}`);
-    expect(calls[0]?.pass).toBe(issued[0]);
-    expect(JSON.stringify(seen).includes(KEY)).toBe(false);
+    const call = seen.find(entry => entry.path === "/api/cloud/harness");
+    expect(call?.body.model).toBeUndefined();
+    expect(JSON.stringify(call?.body).includes("not-a-catalog")).toBe(false);
   });
 
   it("does not send the company key even when the environment has one", () => {

@@ -153,7 +153,7 @@
             </span>
           </label>
           <label><span id="password-label">密码</span><input name="password" type="password" autocomplete="current-password" required /></label>
-          <label class="agree" id="agree-field" hidden><input name="agreed" type="checkbox" /><span>我已阅读并同意<a href="/terms/" target="_blank" rel="noopener">用户协议</a>和<a href="/privacy/" target="_blank" rel="noopener">隐私政策</a>，知道对话内容在美国的服务器上处理。</span></label>
+          <label class="agree" id="agree-field" hidden><input name="agreed" type="checkbox" /><span>我已阅读并同意<a href="/terms/" target="_blank" rel="noopener">用户协议</a>和<a href="/privacy/" target="_blank" rel="noopener">隐私政策</a>，知道对话记录默认保存在公司的国内服务器上。</span></label>
           <button class="btn wide" id="submit" type="submit">登录</button>
           <p class="note" id="login-note" role="status"></p>
         </form>
@@ -232,6 +232,9 @@
               <label class="agree"><input type="radio" name="engineMode" value="company" checked /> 灵启途</label>
               <label class="agree"><input type="radio" name="engineMode" value="own" /> <span id="engine-mode-name"></span></label>
             </div>
+            <div id="company-catalog-field" hidden>
+              <select id="company-catalog" aria-label="灵启途"></select>
+            </div>
             <label for="draft">要办什么？</label>
             <textarea id="draft" name="draft" placeholder="例如：帮我把这周要做的事排个先后"></textarea>
             <div class="row">
@@ -245,7 +248,7 @@
     <script type="module">
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf, ownEngineAllowed } from "./pay.js"
       import { clearOwnEngine, connectOwnEngine, publicOwnEngine, readOwnEngine, runOwnEngineTurn } from "./own-engine.js"
-      import { cancelDomesticVideo, clientSurface, continueDomesticThread, loadDomesticThread, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
+      import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -290,6 +293,9 @@
         event.preventDefault()
         void sendDraft()
       })
+      for (const input of document.querySelectorAll("input[name=engineMode]")) {
+        input.addEventListener("change", () => paintCompanyCatalog())
+      }
       document.querySelector("#video-form").addEventListener("submit", (event) => {
         event.preventDefault()
         void submitVideo()
@@ -594,6 +600,7 @@
           line.hidden = true
           clear.hidden = true
           mode.hidden = true
+          paintCompanyCatalog()
           return
         }
         line.hidden = false
@@ -601,6 +608,20 @@
         clear.hidden = false
         mode.hidden = !chatAllowed(board)
         document.querySelector("#engine-mode-name").textContent = saved.name
+        paintCompanyCatalog()
+      }
+
+      function ownEngineSelected() {
+        const mode = document.querySelector("#engine-mode")
+        const own = document.querySelector("input[name=engineMode][value=own]")
+        return Boolean(mode && !mode.hidden && own && own.checked)
+      }
+
+      function paintCompanyCatalog() {
+        const field = document.querySelector("#company-catalog-field")
+        const show = chatAllowed(board) && !ownEngineSelected()
+        if (show) mountCompanyCatalog(document.querySelector("#company-catalog"))
+        field.hidden = !show
       }
 
       async function saveEngine() {
@@ -717,7 +738,11 @@
         const ownBox = document.querySelector("input[name=engineMode][value=own]")
         const ownSelected = Boolean(mode && !mode.hidden && ownBox && ownBox.checked)
         const own = ownSelected ? readOwnEngine(localStorage, allowLoopback) : null
-        const node = appendTurn(own ? (own.name || own.model) : "灵启途", "", false)
+        const catalogField = document.querySelector("#company-catalog-field")
+        const picked = !own && catalogField && !catalogField.hidden
+          ? companyCatalogChoice(document.querySelector("#company-catalog").value)
+          : null
+        const node = appendTurn(own ? (own.name || own.model) : (picked ? picked.label : "灵启途"), "", false)
         if (ownSelected && !own) {
           node.textContent = "请重新接入你的接口。"
           return
@@ -729,12 +754,14 @@
           await refreshQuota()
           return
         }
-        const result = await continueDomesticThread({ fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId })
+        const result = await continueDomesticThread({ fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId, model: picked ? picked.id : "" })
         if (!result.ok) {
           node.textContent = result.message
           await refreshQuota()
           return
         }
+        const who = node.parentElement && node.parentElement.querySelector(".who")
+        if (who) who.textContent = picked ? (result.model || picked.label) : "灵启途"
         if (result.conversationId) conversationId = result.conversationId
         node.textContent = result.text
         history.push({ role: "assistant", content: result.text })

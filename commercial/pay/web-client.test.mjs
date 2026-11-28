@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { COMPANY_CATALOG, companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
 import { keySettings } from "../keys.mjs";
 import { payConfigProblems, startPayServer } from "./server.mjs";
 import { loopbackCorsHeaders, readWebClient } from "./web-client.mjs";
+import { COMPANY_CATALOG as browserCatalog, companyCatalogId as browserId, companyCatalogLabel as browserLabel } from "../../site/public/app/catalog.js";
 
 test("the pay process serves only the web client files and CORS only for loopback", () => {
   const page = readWebClient("/app/");
@@ -17,6 +19,16 @@ test("the pay process serves only the web client files and CORS only for loopbac
   assert.match(page.body.toString("utf8"), /from "\.\/client\.js"/);
   assert.equal(readWebClient("/app/index.html").type, "text/html; charset=utf-8");
   assert.match(readWebClient("/app/client.js").body.toString("utf8"), /chatUrl\(payOrigin\)/);
+  assert.match(readWebClient("/app/catalog.js").body.toString("utf8"), /OP-5\.5/);
+  assert.deepEqual(browserCatalog, COMPANY_CATALOG);
+  assert.deepEqual(COMPANY_CATALOG.map((row) => [row.id, companyCatalogLabel(row.id), browserLabel(row.id)]), [
+    ["op-5-5", "OP-5.5", "OP-5.5"],
+    ["sn-5-5", "sn-5-5", "sn-5-5"],
+    ["fb-5-2", "fb-5-2", "fb-5-2"],
+    ["hk-5-5", "hk-5-5", "hk-5-5"],
+  ]);
+  assert.equal(companyCatalogId(" gpt-5 "), "");
+  assert.equal(browserId("lingqitu-us"), "");
   assert.equal(readWebClient("/app/pay.js").type, "text/javascript; charset=utf-8");
   assert.equal(readWebClient("/app/own-engine.js").type, "text/javascript; charset=utf-8");
   assert.equal(readWebClient("/app"), null);
@@ -56,10 +68,17 @@ test("a local browser can open the client on the pay process and a foreign origi
     assert.match(html, /id="video" hidden/);
     assert.equal(html.includes("api.openai.com"), false);
     assert.equal(html.includes("us.vgyryo.com"), false);
+    assert.match(html, /知道对话记录默认保存在公司的国内服务器上/);
+    assert.equal(html.includes("美国"), false);
+    assert.match(html, /id="company-catalog"/);
+    assert.equal(html.includes("op-5-5"), false);
 
     const script = await fetch(`${base}/app/client.js`);
     assert.equal(script.status, 200);
     assert.match(await script.text(), /\/api\/cloud\/computer\/open/);
+    const catalogScript = await fetch(`${base}/app/catalog.js`);
+    assert.equal(catalogScript.status, 200);
+    assert.match(await catalogScript.text(), /op-5-5/);
 
     const leaked = await fetch(`${base}/commercial/pay/server.mjs`);
     assert.equal(leaked.status, 404);

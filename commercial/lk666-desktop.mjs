@@ -10,11 +10,11 @@
  * `computer_action` tool. The desktop performs the action. Failover stays
  * inside `routeLk666Chat`. */
 
+import { companyCatalogId } from "./company-catalog.mjs";
 import { LK666_CHAT_UNAVAILABLE } from "./lk666-chat.mjs";
 import { routeLk666Chat } from "./lk666-route.mjs";
 
 const AUTO = new Set(["", "lingqitu-us"]);
-const MANUAL = new Set(["op-5-5", "sn-5-5", "fb-5-2", "hk-5-5"]);
 const HARNESS_MAX_TOKENS = 8192;
 const MAX_IMAGE_CHARS = 8_000_000;
 const MAX_INSTRUCTION_CHARS = 2000;
@@ -67,10 +67,11 @@ function failure(status) {
 export function harnessRouteInput(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { problem: "messages" };
   const model = typeof body.model === "string" ? body.model.trim() : "";
-  if (model && !AUTO.has(model) && !MANUAL.has(model)) return { problem: "model" };
+  const manual = companyCatalogId(model);
+  if (model && !AUTO.has(model) && !manual) return { problem: "model" };
   if (!Array.isArray(body.messages) || !body.messages.length) return { problem: "messages" };
   const input = { messages: body.messages, maxTokens: HARNESS_MAX_TOKENS };
-  if (MANUAL.has(model)) input.model = model;
+  if (manual) input.model = manual;
   if (Array.isArray(body.tools) && body.tools.length) input.tools = body.tools;
   if (body.stream === true) input.stream = true;
   return input;
@@ -124,7 +125,7 @@ export async function domesticHarnessCall(body, env = process.env, fetchImpl = f
   if (input.problem) return failure(400);
   const result = await routeLk666Chat(input, env, fetchImpl, signal);
   if (result?.ok !== true) return failure(Number.isInteger(result?.status) ? result.status : 502);
-  const model = typeof body?.model === "string" && MANUAL.has(body.model.trim()) ? body.model.trim() : "";
+  const model = companyCatalogId(body?.model);
   return { ok: true, status: 200, ...harnessCompletion(result, { stream: body?.stream === true, model }) };
 }
 

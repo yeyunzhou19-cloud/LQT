@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
+import { COMPANY_CATALOG, companyCatalogId } from "../../commercial/company-catalog.mjs";
 import {
   LINGQITU_LOCAL_PAY_ORIGIN,
   LINGQITU_LOCAL_US_ORIGIN,
@@ -16,7 +17,6 @@ import { lingqituSession } from "../lingqitu-session.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 
 const LINGQITU_HOSTED_MODEL = "lingqitu-us";
-const MANUAL_MODEL = { id: "op-5-5", label: "OP-5.5" };
 const MODELS: ModelCatalog = { default: LINGQITU_HOSTED_MODEL, options: [{ id: LINGQITU_HOSTED_MODEL, label: LINGQITU_PRODUCT_NAME }] };
 const SIGNED_OUT = "请先在灵启途登录。";
 const NETWORK = "网络错误，稍后重试";
@@ -137,7 +137,7 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
   const network = deps.fetch ?? fetch;
   let paid = false;
   const catalog = (): ModelCatalog => paid
-    ? { default: LINGQITU_HOSTED_MODEL, options: [{ id: LINGQITU_HOSTED_MODEL, label: LINGQITU_PRODUCT_NAME }, MANUAL_MODEL] }
+    ? { default: LINGQITU_HOSTED_MODEL, options: [{ id: LINGQITU_HOSTED_MODEL, label: LINGQITU_PRODUCT_NAME }, ...COMPANY_CATALOG] }
     : MODELS;
   const apiUrl = `${deps.origins.pay}/v1`;
   const domesticFetch: typeof fetch = async (url, init) => {
@@ -171,7 +171,7 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
     fetchImpl: domesticFetch,
     models: catalog, computerUse: true, imageInput: () => true,
     requestBody: (model, messages, stream) => ({
-      ...(model !== LINGQITU_HOSTED_MODEL ? { model } : {}),
+      ...(companyCatalogId(model) ? { model: companyCatalogId(model) } : {}),
       messages,
       stream,
     }),

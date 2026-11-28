@@ -14,6 +14,9 @@ test("auto-route names no model, and a manual OP-5.5 pick does", async () => {
   assert.equal(harnessRouteInput({ messages: HELLO, stream: true }).model, undefined);
   assert.equal(harnessRouteInput({ model: "lingqitu-us", messages: HELLO }).model, undefined);
   assert.equal(harnessRouteInput({ model: "op-5-5", messages: HELLO }).model, "op-5-5");
+  assert.equal(harnessRouteInput({ model: " sn-5-5 ", messages: HELLO }).model, "sn-5-5");
+  assert.equal(harnessRouteInput({ model: "fb-5-2", messages: HELLO }).model, "fb-5-2");
+  assert.equal(harnessRouteInput({ model: "hk-5-5", messages: HELLO }).model, "hk-5-5");
   assert.equal(harnessRouteInput({ model: "gpt-6.1-sol", messages: HELLO }).problem, "model");
 
   const seen = [];
@@ -34,6 +37,12 @@ test("auto-route names no model, and a manual OP-5.5 pick does", async () => {
     content: [{ type: "text", text: "好" }],
   }));
   assert.equal(manual.body.includes("\"model\":\"op-5-5\""), true);
+  const other = await domesticHarnessCall({ model: "hk-5-5", messages: HELLO }, envWith(), async () => jsonReply({
+    content: [{ type: "text", text: "好" }],
+  }));
+  assert.equal(other.body.includes("\"model\":\"hk-5-5\""), true);
+  assert.equal(other.body.includes("op-5-5"), false);
+  assert.equal(other.body.includes("sn-5-5"), false);
 });
 
 test("a leading assistant greeting is left off the domestic call", async () => {
