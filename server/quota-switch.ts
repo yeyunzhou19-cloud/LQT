@@ -9,6 +9,7 @@ import type { EngineAccess, ModelCatalog, ModelSelection, ProviderAdapter, Provi
 import type { Coordinator } from "./coordinator.ts";
 import { readyToRun, selectDefaultModelSelection, type SelectableInstance } from "./default-model-selection.ts";
 import { classifyError } from "./drivers/retry.ts";
+import { companyDomesticDriver } from "./limit-failover.ts";
 import { PROBE_TIMEOUT_MS } from "./engine-install.ts";
 import { spokenLineFields } from "./live-call-record.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
@@ -208,6 +209,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       if (!scope) return null;
       const thread = store.projectBotForTask(bot.id, threadId) ?? bot;
       const from = thread.modelSelection;
+      if (deps.registry.instances().some((engine) => engine.instanceId === from.instanceId && companyDomesticDriver(engine.driverKind))) return null;
       if (scope === "engine") limited.add(from.instanceId);
       // LINGQITU_QUOTA_SWITCH=0: nothing carries on by itself; the person still hears once that the bot waits.
       const backups = enabled() ? deps.takeover?.backups(bot.id, from, scope, approvalModeFor(thread)) ?? [] : [];
