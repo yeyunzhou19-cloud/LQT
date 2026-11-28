@@ -87,6 +87,7 @@ import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, ref
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
+import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
 import { domesticComputerAction, domesticHarnessCall } from "../lk666-desktop.mjs";
 import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
@@ -796,9 +797,21 @@ export async function handleDesktopModel(method, path, body, authorization, now 
   };
 }
 
+function manualCatalog(record) {
+  if (!Object.prototype.hasOwnProperty.call(record, "model")) return { id: "" };
+  const raw = record.model;
+  if (raw == null || (typeof raw === "string" && raw.trim() === "")) return { id: "" };
+  const id = companyCatalogId(raw);
+  if (!id) return { rejected: true };
+  return { id, label: companyCatalogLabel(id) };
+}
+
 /** Hosted chat and the domestic archive. Null for every other route.
- * The model call uses the company key in `env` and `fetchImpl`. A caller-supplied model is refused.
- * Screen and operation fields on the body are not forwarded. */
+ * The model call uses the company key in `env` and `fetchImpl`. An omitted model is
+ * auto-route and the reply names no model. A paid account may name one company
+ * catalog id; the reply then carries that catalog's display name. Any other
+ * model is refused after the payment gate. Screen and operation fields on the
+ * body are not forwarded. */
 export async function handleDomesticChat(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch } = {}) {
   const record = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   if (method === "GET" && path === "/api/conversations") {
@@ -817,9 +830,10 @@ export async function handleDomesticChat(method, path, body, authorization, now 
   if (method !== "POST" || path !== "/api/chat") return null;
   const signed = signedUser(authorization);
   if (!signed.user) return signed;
-  if (Object.prototype.hasOwnProperty.call(record, "model")) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
   releaseStale(signed.user.id, now, null);
   if (!canStartChat(signed.user)) return chatRefusal(signed.user);
+  const manual = manualCatalog(record);
+  if (manual.rejected) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
   const userText = latestUserText(record);
   if (!userText) return { status: 400, body: { ok: false, message: "先写一句再发送。" } };
   if (userText.length > CONVERSATION_TEXT_MAX) return { status: 400, body: { ok: false, message: "这句话太长了。" } };
@@ -849,7 +863,7 @@ export async function handleDomesticChat(method, path, body, authorization, now 
   const messages = [...opened.messages, { role: "user", content: userText }];
   let result = null;
   try {
-    result = await routeLk666Chat({ messages }, env, fetchImpl);
+    result = await routeLk666Chat({ messages, ...(manual.id ? { model: manual.id } : {}) }, env, fetchImpl);
   } catch {
     result = null;
   }
@@ -863,6 +877,7 @@ export async function handleDomesticChat(method, path, body, authorization, now 
   task.billed = true;
   task.status = "done";
   const reply = spoken.trim();
+  const named = manual.id && result?.model === manual.id ? manual.label : "";
   const saved = appendExchange(conversations, signed.user.id, {
     conversationId: opened.id,
     userText,
@@ -873,6 +888,7 @@ export async function handleDomesticChat(method, path, body, authorization, now 
     status: 200,
     body: {
       ok: true,
+      ...(named ? { model: named } : {}),
       ...(saved ? { conversationId: saved.id } : {}),
       choices: [{ message: { content: reply } }],
       turns: signed.user.turns,

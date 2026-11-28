@@ -1378,8 +1378,9 @@ test("hosted chat stays on Shenzhen, keeps the thread, and leaves the model name
     assert.equal(JSON.parse(init.body).messages.some((row) => typeof row.content !== "string" || row.content.includes("frame")), false);
     return anthropicReply(seen.length === 1 ? "先做这一件。" : "然后做第二件。");
   };
-  const named = await handleDomesticChat("POST", "/api/chat", { message: "你好", model: "op-5-5" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  const named = await handleDomesticChat("POST", "/api/chat", { message: "你好", model: "not-listed" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
   assert.equal(named.status, 400);
+  assert.equal(JSON.stringify(named.body).includes("not-listed"), false);
   assert.equal(JSON.stringify(named.body).includes("op-5-5"), false);
   assert.equal(seen.length, 0);
   const screen = await handleDomesticChat("POST", "/api/chat", {
@@ -1438,12 +1439,93 @@ test("hosted chat stays on Shenzhen, keeps the thread, and leaves the model name
   assert.equal(readFileSync(file, "utf8").includes("帮我排一下"), false);
 });
 
+test("a paid catalog pick is named, and a model field cannot skip the payment gate", async () => {
+  const created = signUp("manual-route@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    const host = new URL(href).hostname;
+    const body = JSON.parse(init.body);
+    seen.push({ host, model: body.model });
+    assert.equal(host === "api.openai.com" || host === "us.vgyryo.com" || host === "api.lk666.ai", false, href);
+    if (body.model === "op-5-5" && seen.filter((row) => row.model === "op-5-5").length === 1) {
+      return { ok: false, status: 500, text: async () => "" };
+    }
+    return anthropicReply("好");
+  };
+  const unpaid = await handleDomesticChat("POST", "/api/chat", { message: "你好", model: "op-5-5" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(unpaid.body.ok, false);
+  assert.equal(unpaid.body.message, UNPAID_CHAT);
+  assert.equal(JSON.stringify(unpaid.body).includes("op-5-5"), false);
+  const bogusUnpaid = await handleDomesticChat("POST", "/api/chat", { message: "你好", model: "gpt-5" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(bogusUnpaid.body.message, UNPAID_CHAT);
+  assert.equal(seen.length, 0);
+
+  credit(created.body.user.id, 6);
+  const paidBogus = await handleDomesticChat("POST", "/api/chat", { message: "乱写", model: "gpt-5" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(paidBogus.status, 400);
+  assert.equal(paidBogus.body.ok, false);
+  assert.equal(JSON.stringify(paidBogus.body).includes("gpt-5"), false);
+  assert.equal(seen.length, 0);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 6);
+  const labels = [
+    ["op-5-5", "OP-5.5"],
+    ["sn-5-5", "sn-5-5"],
+    ["fb-5-2", "fb-5-2"],
+    ["hk-5-5", "hk-5-5"],
+  ];
+  let manualId = "";
+  for (const [id, label] of labels) {
+    const before = seen.length;
+    const result = await handleDomesticChat("POST", "/api/chat", { message: "问一句", model: ` ${id} ` }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+    if (!manualId) manualId = result.body.conversationId;
+    assert.equal(result.status, 200);
+    assert.equal(result.body.ok, true);
+    assert.equal(result.body.model, label);
+    assert.equal(result.body.choices[0].message.content, "好");
+    assert.equal(seen.at(-1).host, "api.lk888.ai");
+    assert.equal(JSON.stringify(result.body).includes(CHAT_KEY), false);
+    if (id === "op-5-5") {
+      assert.deepEqual(seen.slice(before).map((row) => row.model), ["op-5-5", "sn-5-5"]);
+      assert.equal(JSON.stringify(result.body).includes("sn-5-5"), false);
+      assert.equal(JSON.stringify(result.body).includes("op-5-5"), false);
+    } else {
+      assert.equal(seen.length, before + 1);
+      assert.equal(seen.at(-1).model, id);
+    }
+  }
+  const auto = await handleDomesticChat("POST", "/api/chat", { message: "自动" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(auto.body.ok, true);
+  assert.equal(Object.hasOwn(auto.body, "model"), false);
+  assert.equal(/op-5-5|sn-5-5|fb-5-2|hk-5-5|OP-5\.5/.test(JSON.stringify(auto.body)), false);
+  assert.equal(seen.at(-1).model, "op-5-5");
+  const blank = await handleDomesticChat("POST", "/api/chat", { message: "空模型", model: "  " }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(blank.body.ok, true);
+  assert.equal(Object.hasOwn(blank.body, "model"), false);
+  const callsBeforeBogus = seen.length;
+  const bogus = await handleDomesticChat("POST", "/api/chat", { message: "乱写", model: "gpt-5" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(bogus.body.ok, false);
+  assert.equal(bogus.body.message, "额度已用完。");
+  assert.equal(JSON.stringify(bogus.body).includes("gpt-5"), false);
+  assert.equal(seen.length, callsBeforeBogus);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+  const spent = await handleDomesticChat("POST", "/api/chat", { message: "还有", model: "hk-5-5" }, authorization, clock, { env: CHAT_ENV, fetchImpl });
+  assert.equal(spent.body.ok, false);
+  assert.equal(spent.body.message, "额度已用完。");
+  assert.equal(JSON.stringify(spent.body).includes("hk-5-5"), false);
+  assert.equal(seen.length, callsBeforeBogus);
+  const stored = JSON.stringify((await handleDomesticChat("GET", `/api/conversations/${manualId}`, {}, authorization)).body)
+    + JSON.stringify((await handleDomesticChat("GET", `/api/conversations/${auto.body.conversationId}`, {}, authorization)).body);
+  assert.equal(/op-5-5|sn-5-5|fb-5-2|hk-5-5|OP-5\.5/.test(stored), false);
+});
+
 test("an own-engine turn holds one dialogue here and never calls the user's upstream", () => {
   const source = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
   const own = source.slice(source.indexOf('path === "/api/cloud/engines/turns"'), source.indexOf('path === "/api/cloud/tasks"'));
   assert.equal(own.includes("fetch"), false);
   assert.equal(own.includes("routeLk666Chat"), false);
-  assert.match(source, /await routeLk666Chat\(\{ messages \}/);
+  assert.match(source, /await routeLk666Chat\(\{ messages, \.\.\.\(manual\.id \? \{ model: manual\.id \} : \{\}\) \}/);
   const secret = "fixture-user-key";
   const created = signUp("own-engine@b.c");
   const authorization = `Bearer ${created.body.token}`;

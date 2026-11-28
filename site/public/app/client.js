@@ -2,7 +2,10 @@
  * Chat, the archive, and the cloud-computer frame use that origin only.
  * A user-computer relay, the US gateway, and OpenAI are not addresses here. */
 
+import { companyCatalogChoice, companyCatalogId } from "./catalog.js";
 import { chatUrl, conversationIdOf, payOriginOf, publicNote, sessionToken } from "./pay.js";
+
+export { companyCatalogChoice, mountCompanyCatalog } from "./catalog.js";
 
 const DESKTOP_KEY = "lingqitu.desktopId";
 const DESKTOP_ID = /^dsk_[a-f0-9]{16}$/;
@@ -159,14 +162,26 @@ export async function cancelDomesticVideo({ fetchImpl, payOrigin, token, id }) {
   return videoResult(await postVideo(fetchImpl, origin, session, `/api/cloud/videos/${videoId}/cancel`));
 }
 
-/** One hosted turn. The body is the sentence and, when continuing, the thread id. */
-export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId }) {
+/** Auto-route omits `model`. A company catalog id is the only model this body carries. */
+export function domesticChatBody(message, conversationId, model) {
+  const text = typeof message === "string" ? message.trim() : "";
+  const kept = conversationIdOf(conversationId);
+  const picked = companyCatalogId(model);
+  const body = { message: text };
+  if (kept) body.conversationId = kept;
+  if (picked) body.model = picked;
+  return body;
+}
+
+/** One hosted turn. The body is the sentence and, when continuing, the thread id.
+ * A catalog pick also sends that id. The reply's model is that catalog's display name. */
+export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId, model }) {
   const origin = payOriginOf(payOrigin);
   const session = sessionToken(token);
   const text = typeof message === "string" ? message.trim() : "";
   const url = chatUrl(payOrigin);
   if (!origin || !session || !text || !url || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
-  const kept = conversationIdOf(conversationId);
+  const picked = companyCatalogChoice(model);
   const sent = await fetchJson(fetchImpl, url, {
     method: "POST",
     headers: {
@@ -174,13 +189,14 @@ export async function continueDomesticThread({ fetchImpl, payOrigin, token, mess
       "content-type": "application/json",
       authorization: `Bearer ${session}`,
     },
-    body: JSON.stringify(kept ? { message: text, conversationId: kept } : { message: text }),
+    body: JSON.stringify(domesticChatBody(text, conversationId, model)),
   }, origin);
   const payload = sent?.body;
   const spoken = payload?.choices?.[0]?.message?.content;
   const reply = typeof spoken === "string" ? spoken.trim() : "";
   if (!sent || payload?.ok !== true || !reply) return { ok: false, message: publicNote(payload?.message) };
-  return { ok: true, text: reply, conversationId: conversationIdOf(payload.conversationId) };
+  const shown = picked && payload.model === picked.label ? picked.label : "";
+  return { ok: true, text: reply, conversationId: conversationIdOf(payload.conversationId), ...(shown ? { model: shown } : {}) };
 }
 
 async function openOnce(fetchImpl, origin, session, storage) {
