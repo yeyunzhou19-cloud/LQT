@@ -103,6 +103,23 @@ describe("which AI carries on while one is limited", () => {
   it("has none for an AI it doesn't know", () => {
     expect(takeover().instance.backups("kai", on("gone", "m"))).toEqual([]);
   });
+
+  it("does not carry a company domestic turn onto a plan engine or OpenAI, even when one is ready and chosen", () => {
+    const domestic = engine("lingqitu", "lingqitu", ["lingqitu-us", "op-5-5"], { access: "api" });
+    const openai = engine("openai", "openai-compat", ["gpt"], { access: "api" });
+    const engines = () => [domestic, CLAUDE, CODEX, openai];
+    const chosen = () => [on("claude", "claude-opus-5-5"), on("codex", "gpt-6"), on("openai", "gpt")];
+    const { instance } = takeover({ engines, chosen });
+    for (const scope of ["engine", "model", "credits", "signed-out"] as const) {
+      expect(instance.backups("kai", on("lingqitu", "lingqitu-us"), scope), scope).toEqual([]);
+    }
+    expect(takeover({
+      engines, chosen,
+      blockedUntil: (id) => (id === "lingqitu" ? NOW + HOUR : null),
+      resetAt: () => NOW + HOUR,
+    }).instance.heldAtStart(KAI, on("lingqitu", "lingqitu-us"), true), "the next turn still starts on company chat").toBeNull();
+    expect(takeover({ engines }).instance.backups("kai", on("codex", "gpt-6")), "a plan engine still carries on").toEqual([on("claude", "claude-opus-5-5")]);
+  });
 });
 
 describe("a model's own limit", () => {

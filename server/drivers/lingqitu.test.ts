@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderInstance } from "../contracts.ts";
 import { LINGQITU_QUOTA_SPENT, LINGQITU_UNPAID } from "../../shared/lingqitu-service.ts";
 import { recordEvents } from "../testing/events.ts";
+import { classifyError } from "./retry.ts";
 import { createLingqituPasses, createLingqituRuntime, LingqituDriver } from "./lingqitu.ts";
 
 const SESSION = "a".repeat(64);
@@ -262,6 +263,24 @@ describe("灵启途 driver", () => {
       expect(JSON.stringify(recorder.events)).toContain(LINGQITU_UNPAID);
     } finally { recorder.stop(); }
     expect(seen.some(entry => entry.path === "/api/cloud/harness" || entry.path.startsWith("/v1/"))).toBe(false);
+  });
+
+  it("reports a harness 402 as a quota failure and stays on the pay host", async () => {
+    rounds.push((res) => json(res, 402, { error: { message: "insufficient balance" } }));
+    const instance = await create();
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: "th", text: "你好" });
+      const done = await recorder.until((event) => event.type === "turn.completed");
+      expect(done).toMatchObject({ ok: false });
+      const error = recorder.events.find((event) => event.type === "runtime.error");
+      expect(error?.type).toBe("runtime.error");
+      if (error?.type === "runtime.error") {
+        expect(classifyError({ text: error.message })).toEqual({ transient: false, reason: "quota" });
+      }
+    } finally { recorder.stop(); }
+    expect(seen.every((entry) => entry.path.startsWith("/api/"))).toBe(true);
+    expect(seen.some((entry) => entry.path.startsWith("/v1/") || entry.path.includes("openai"))).toBe(false);
   });
 
   it("fails a turn refused for an empty balance with the one line the chat offers to buy on", async () => {

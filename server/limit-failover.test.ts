@@ -22,6 +22,14 @@ describe("limitBackupAllowed", () => {
     expect(limitBackupAllowed(claude, { instanceId: "claude-api", driverKind: "claudeAgent" }, { access: "api" })).toBe(true);
     expect(limitBackupAllowed(claude, { instanceId: "claude-api", driverKind: "claudeAgent" }, { environment: { ANTHROPIC_API_KEY: " " } })).toBe(false);
   });
+
+  it("does not take a company domestic turn onto a plan engine or OpenAI", () => {
+    const domestic = { instanceId: "lingqitu", driverKind: "lingqitu" };
+    expect(limitBackupAllowed(domestic, claude)).toBe(false);
+    expect(limitBackupAllowed(domestic, { instanceId: "codex", driverKind: "codex" })).toBe(false);
+    expect(limitBackupAllowed(domestic, { instanceId: "openai", driverKind: "openai-compat" })).toBe(false);
+    expect(limitBackupAllowed(claude, { instanceId: "codex", driverKind: "codex" })).toBe(true);
+  });
 });
 
 it("says in one plain line who took over and when the limit resets", () => {

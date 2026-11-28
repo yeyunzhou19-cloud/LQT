@@ -7,6 +7,8 @@ import type { ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contra
 import { createCoordinator, type Coordinator, type HostTurnResult } from "./coordinator.ts";
 import { PROBE_TIMEOUT_MS } from "./engine-install.ts";
 import { closeMessageDb } from "./message-db.ts";
+import { plainFailure } from "./drivers/engine-errors.ts";
+import { classifyError } from "./drivers/retry.ts";
 import { createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import { toolFailureMessage } from "./drivers/tool-failure.ts";
@@ -307,6 +309,46 @@ describe("quota switch", () => {
       await limited({ messageId: said("Do the quarterly numbers", { peerAsk: { botId: "chief", name: "Chief" } }) });
       expect(resend).not.toHaveBeenCalled();
       expect(told).toHaveLength(1);
+    });
+
+    it("does not continue a company domestic turn on a plan engine when the failure is quota", async () => {
+      const domestic = { instanceId: "lingqitu", model: "lingqitu-us" };
+      engines.unshift(engine("lingqitu", "lingqitu", "灵启途", {
+        models: { default: "lingqitu-us", options: [{ id: "lingqitu-us", label: "灵启途" }] },
+      }));
+      store.switchTaskModel(bot.id, bot.threadId, domestic, false, false);
+      const causes = [
+        "灵启途 HTTP 402: insufficient balance",
+        plainFailure("灵启途", "灵启途 HTTP 402: insufficient balance").message,
+        "Your 灵启途 account is out of credits (灵启途 says: \"insufficient balance\"). Add credits with 灵启途, then run it again.",
+      ];
+      for (const why of causes) {
+        expect(classifyError({ text: why }).reason, why).toBe("quota");
+        expect(await limited({ messageId: said("你好") }, why), why).toBeNull();
+        expect(thread().modelSelection, why).toEqual(domestic);
+      }
+      expect(resend).not.toHaveBeenCalled();
+      expect(told).toEqual([]);
+      expect(notices().map((tool) => tool.name)).toEqual([]);
+    });
+
+    it("does not continue a signed-out company domestic turn on a plan engine", async () => {
+      const domestic = { instanceId: "lingqitu", model: "lingqitu-us" };
+      engines.unshift(engine("lingqitu", "lingqitu", "灵启途"));
+      store.switchTaskModel(bot.id, bot.threadId, domestic, false, false);
+      const turn = begin(bot.threadId, { messageId: said("你好") });
+      coordinator.endTurn(turn.id, { ok: false, text: "请先在灵启途登录。" });
+      cause = "请先在灵启途登录。";
+      expect(await quota.turnFailed(thread(), { ...turn.event, stopReason: "auth_required" }, false)).toBeNull();
+      expect(thread().modelSelection).toEqual(domestic);
+      expect(resend).not.toHaveBeenCalled();
+      expect(told).toEqual([]);
+    });
+
+    it("still continues a plan engine whose failure is an HTTP 402", async () => {
+      await limited({ messageId: said("hi") }, "xAI HTTP 402: insufficient balance");
+      expect(thread().modelSelection).toEqual(CODEX);
+      expect(resend).toHaveBeenCalledTimes(1);
     });
 
     it("does nothing for an error that is not a usage limit", async () => {

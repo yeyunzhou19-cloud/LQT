@@ -160,6 +160,15 @@ describe("classifyError — usage limits", () => {
     }
   });
 
+  it("classifies a company domestic HTTP 402 and an out-of-credits line as quota", () => {
+    for (const text of [
+      "灵启途 HTTP 402: insufficient balance",
+      "Your 灵启途 account is out of credits. Add credits with 灵启途, then run it again.",
+    ]) {
+      expect(classifyError({ text }), text).toEqual({ transient: false, reason: "quota" });
+    }
+  });
+
   it("keeps a per-minute rate limit transient, however it is worded", () => {
     for (const text of ["You've hit your rate limit, retry in 5s", "You hit your API rate limit"]) {
       expect(classifyError({ text }), text).toEqual({ transient: true, reason: "rate_limited" });
