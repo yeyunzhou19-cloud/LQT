@@ -46,6 +46,32 @@ afterEach(async () => {
 });
 
 describe("Windows owned CUA host", () => {
+  it("does not start computer control until this desktop has turned it on", async () => {
+    const { readLocalExecutionOptIn, writeLocalExecutionOptIn } = await import("./local-execution-opt-in.mjs");
+    await expect(cua.startCua({ optedIn: readLocalExecutionOptIn(fixture.home) })).resolves.toMatchObject({
+      mode: "unavailable", reason: "opt-in-required",
+    });
+    expect(fixture.hosts).toHaveLength(0);
+    await expect(cua.requestComputerUse()).resolves.toMatchObject({ enabled: false, reasonCode: "opt-in-required" });
+    expect(fixture.hosts).toHaveLength(0);
+    writeLocalExecutionOptIn(fixture.home);
+    await expect(cua.startCua({ optedIn: readLocalExecutionOptIn(fixture.home) })).resolves.toMatchObject({ mode: "embedded" });
+    expect(fixture.hosts).toHaveLength(1);
+    await cua.stopCua();
+    fixture.hosts.length = 0;
+    const localOrigin = (await import("./local-origin.cjs")).default;
+    localOrigin.setLocalOrigin("http://127.0.0.1:19777");
+    try {
+      cua.registerCuaIpc();
+      const started = await fixture.handlers.get("cua:linux-retry")({ senderFrame: { url: "http://127.0.0.1:19777/" } });
+      expect(started).toMatchObject({ enabled: true, status: "ready" });
+      expect(readLocalExecutionOptIn(fixture.home)).toBe(true);
+      expect(fixture.hosts.length).toBeGreaterThan(0);
+    } finally {
+      localOrigin.setLocalOrigin(null);
+    }
+  });
+
   it("uses embedded control even in dev, without a shared pipe or macOS permissions", async () => {
     await expect(cua.startCua()).resolves.toMatchObject({
       mode: "embedded", ...connection,

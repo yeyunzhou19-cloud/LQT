@@ -24,6 +24,17 @@ function routed() {
   return { calls, fetchImpl };
 }
 
+it("a desktop with no account session cannot turn local execution on", async () => {
+  let asked = false;
+  const refused = await allowLocalExecutionTurnOn({
+    session: "",
+    ask: async () => { asked = true; return true; },
+    remember: () => { throw new Error("unsigned must not be remembered"); },
+  });
+  expect(refused).toMatchObject({ ok: false, paid: false, enabled: false, message: UNPAID_LOCAL });
+  expect(asked).toBe(false);
+});
+
 it("an unpaid account cannot enable local execution", async () => {
   const created = signUp("local-unpaid@b.c");
   const { calls, fetchImpl } = routed();

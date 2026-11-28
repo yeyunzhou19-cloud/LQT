@@ -2,8 +2,8 @@
 // again (from the icon's menu, or Turn on on a Cloud's card), and each change kept in the app's log.
 import { screenStatus } from "./screen-status.mjs";
 
-/** `connection()`: computer control's state as cua.mjs last published it (a promise). `request()`: start it again, which
- * on a Mac asks macOS for what it never asked, and on Linux turns local control on. */
+/** `connection()`: computer control's state as cua.mjs last published it (a promise). `request()`: start it again
+ * after this desktop has turned computer control on. */
 export function createScreenControl({ connection, remote = () => false, request, log = () => {}, platform = process.platform }) {
   const now = async () => screenStatus({ platform, connection: await Promise.resolve().then(connection).catch(() => null), remote: remote() });
   return {

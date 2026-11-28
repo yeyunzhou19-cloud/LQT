@@ -31,6 +31,9 @@ test("a PC lends its apps and screen once its own embedded computer control runs
 test("why a PC's apps and screen aren't lent, and the one fix", () => {
   const starting = screenStatus({ platform: "win32", connection: { mode: "unavailable", reason: "not-started" } });
   assert.deepEqual({ reason: starting.reason, fix: starting.fix }, { reason: "starting", fix: null });
+  const off = screenStatus({ platform: "win32", connection: { mode: "unavailable", reason: "opt-in-required" } });
+  assert.deepEqual({ lent: off.lent, reason: off.reason, fix: off.fix }, { lent: false, reason: "off", fix: "start" });
+  assert.equal(screenFixLabel(off), "Turn on screen control");
   const timedOut = screenStatus({ platform: "win32", connection: { mode: "unavailable", reason: "embedded host failed: StartupTimeout: timeoutMs 10000" } });
   assert.deepEqual({ reason: timedOut.reason, fix: timedOut.fix }, { reason: "not-running", fix: "start" });
   for (const reason of [
