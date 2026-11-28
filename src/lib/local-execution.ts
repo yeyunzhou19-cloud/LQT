@@ -50,7 +50,7 @@ function permitOf(body: Record<string, unknown> | null, fallback: string): Local
   return { ok: enabled, paid, enabled, notice, ...(enabled ? {} : { message }) };
 }
 
-/** No 灵启途 session leaves the desktop nod as it was. A session stays off until the account is paid and confirms. */
+/** Stays off until a paid account confirms the screenshot notice. No session is not a grant. */
 export async function allowLocalExecutionTurnOn(deps: {
   session?: string;
   payOrigin?: string;
@@ -62,11 +62,7 @@ export async function allowLocalExecutionTurnOn(deps: {
   const ask = deps.ask ?? requestLocalComputerNod;
   const remember = deps.remember ?? rememberLocalComputerNod;
   const session = sessionOf(deps.session ?? readLingqituSession());
-  if (!session) {
-    if (!(await ask())) return { ok: false, paid: false, enabled: false, notice };
-    remember();
-    return { ok: true, paid: false, enabled: true, notice };
-  }
+  if (!session) return { ok: false, paid: false, enabled: false, notice, message: UNPAID_LOCAL };
   const origin = payOriginOf(deps.payOrigin ?? lingqituPayOrigin());
   const fetchImpl = deps.fetchImpl ?? fetch;
   if (!origin) return { ok: false, paid: false, enabled: false, notice, message: NETWORK };

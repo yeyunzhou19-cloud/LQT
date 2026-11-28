@@ -15,7 +15,7 @@ const LINUX_UNSUPPORTED = new Set(["linux-wayland-seat-safety-blocked", "headles
  * - "starting": computer control is still starting;
  * - "permissions": macOS has not allowed Accessibility and Screen Recording;
  * - "blocked": its helper is missing, or the system refused to run it;
- * - "off": Linux control is off until the person turns it on;
+ * - "off": computer control is off until the person turns it on;
  * - "not-running": computer control stopped or failed to start;
  * - "unsupported": it can't work in this session (Wayland, no desktop) or this app is a remote companion.
  * `fix`: "start" (start computer control again, or turn Linux control on), "allow" (ask macOS), or null.
@@ -31,6 +31,7 @@ export function screenStatus({ platform = process.platform, connection = null, r
     return off("not-running", "start");
   }
   if (platform !== "darwin" && platform !== "win32") return off("unsupported", null);
+  if (connection?.reason === "opt-in-required") return off("off", "start");
   if (!connection || connection.reason === "not-started") return off("starting", null);
   return driverBlocked(connection.reason) ? off("blocked", "start") : off("not-running", "start");
 }
