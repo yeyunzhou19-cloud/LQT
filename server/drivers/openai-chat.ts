@@ -122,9 +122,7 @@ interface RuntimeOptions<Config> {
   serverUnavailable?: () => Promise<string | null>;
   /** The name to send for a model, when its server knows it by another. */
   servedModel?: (model: string) => Promise<string>;
-  /** A bearer minted for each model call, in place of `apiKey`; throwing stops the call with that message. A `responsesOnly` server answers only the Responses API. */ credential?: () => Promise<string>; responsesOnly?: boolean;
-  /** Replaces the chat HTTP call. The default is global fetch, or the long-timeout fetch past its limit. */
-  fetchImpl?: typeof fetch;
+  /** A bearer minted for each model call, in place of `apiKey`; throwing stops the call with that message. A `responsesOnly` server answers only the Responses API. `fetchImpl`, when set, is the chat HTTP call. */ credential?: () => Promise<string>; responsesOnly?: boolean; fetchImpl?: typeof fetch;
   /** Smaller models announce a step and end the turn without calling a tool; such a reply gets a nudge, at most three
    * per turn and each only after tool progress since the last. */
   nudgeAnnouncedAction?: boolean;
