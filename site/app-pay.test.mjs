@@ -43,7 +43,11 @@ function payFetch(input, init) {
 }
 
 test("the homepage publishes one Windows x64 installer", () => {
-  assert.match(home, /href="https:\/\/downloads\.vgyryo\.com\/desktop\/lingqitu-0\.1\.151-setup\.exe"/);
+  assert.match(home, /href="https:\/\/vgyryo\.com\/packages\/lingqitu-0\.1\.151-setup\.exe"/);
+  assert.equal(home.includes("downloads.vgyryo.com"), false);
+  assert.match(home, /国内云电脑/);
+  assert.equal(home.includes("常驻在你的电脑上"), false);
+  assert.equal(home.includes("在这台电脑上动手"), false);
   assert.match(home, /<dt>大小<\/dt><dd>268536186 字节<\/dd>/);
   assert.match(home, /<code>36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436<\/code>/);
   assert.match(home, /<code>cad2b8c5ffae2c60075b14fd1c0f6281b8d74068<\/code>/);
@@ -80,9 +84,43 @@ test("every site page links help, feedback and the ICP filing, and nothing upstr
 
 test("sign-up links the terms and privacy pages, which say where conversations are processed", () => {
   assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>/);
-  assert.match(privacy, /深圳的服务器不接收、也不保存你和灵启途对话的内容/);
-  assert.match(privacy, /id="us"[\s\S]*美国/);
+  assert.match(app, /知道对话记录默认保存在公司的国内服务器上，美国路径只作备用，不是默认/);
+  assert.equal(app.includes("知道对话内容在美国的服务器上处理"), false);
+  assert.match(privacy, /对话记录默认保存在公司的国内服务器上/);
+  assert.match(privacy, /id="us"[\s\S]*美国路径只作备用/);
+  assert.match(privacy, /操作这台电脑期间，这台电脑的屏幕截图会发给模型，用来决定下一步点哪里、输入什么/);
+  assert.match(privacy, /草案<\/strong>：本页待灵启途确认后生效/);
+  assert.match(privacy, /当前版本：2026-11-28/);
+  assert.match(privacy, /〔待填写：运营主体全称〕/);
+  assert.match(privacy, /〔待填写：联系邮箱〕/);
+  assert.match(privacy, /〔待填写：期限〕/);
+  assert.match(privacy, /〔待填写：天数〕/);
+  assert.match(privacy, /〔待填写：服务名称、提供方和所在地〕/);
+  assert.equal(privacy.includes("深圳的服务器不接收、也不保存你和灵启途对话的内容"), false);
+  assert.equal(privacy.includes("对话内容只在美国的服务器上处理"), false);
+  assert.equal(privacy.includes("对话内容在美国的服务器上处理"), false);
+  assert.equal(privacy.includes("发到美国的模型"), false);
   assert.match(terms, /不会自动续费/);
+  assert.match(terms, /购买尚未开放/);
+  assert.match(terms, /在本机上执行默认关闭，只有购买之后才能打开/);
+  assert.match(terms, /即使在完全访问下，也要你先批准/);
+  assert.match(terms, /草案<\/strong>：本页待灵启途确认后生效/);
+  assert.match(terms, /当前版本：2026-11-28/);
+  assert.match(terms, /〔待填写：运营主体全称〕/);
+  assert.match(terms, /次数的有效期：〔待填写〕。退款：〔待填写：退款条件和方式〕。/);
+  assert.equal(terms.includes("桌面应用默认是“完全访问”"), false);
+  assert.equal(terms.includes("对话内容在美国的服务器上处理"), false);
+  assert.match(help, /70、140、700、1400 元对应 70、140、700、1400 次对话/);
+  assert.match(help, /支付宝一次性付款，不会自动扣款/);
+  assert.match(help, /购买尚未开放/);
+  assert.match(help, /默认在这个账号的国内云电脑上办事/);
+  assert.match(help, /在本机上执行默认关闭，购买后才能打开/);
+  assert.match(help, /屏幕截图会发给模型/);
+  assert.equal(help.includes("包月"), false);
+  assert.equal(help.includes("额度包"), false);
+  assert.equal(help.includes("发到美国的模型"), false);
+  assert.equal(help.includes("新队友默认是这一档"), false);
+  assert.equal(/opus/i.test(home + terms + privacy + help + feedbackPage), false);
 });
 
 test("the web app posts hosted chat to Shenzhen and buys with the signed-in order call", () => {
