@@ -36,6 +36,27 @@ test("auto-route names no model, and a manual OP-5.5 pick does", async () => {
   assert.equal(manual.body.includes("\"model\":\"op-5-5\""), true);
 });
 
+test("a leading assistant greeting is left off the domestic call", async () => {
+  let sent;
+  const result = await domesticHarnessCall({
+    messages: [
+      { role: "system", content: "你是灵启途。" },
+      { role: "assistant", content: "Hi, I'm Probe." },
+      { role: "user", content: "帮我看看今天有什么要做的" },
+    ],
+    stream: true,
+  }, envWith(), async (url, init) => {
+    sent = JSON.parse(init.body);
+    assert.equal(String(url), "https://api.lk888.ai/v1/messages");
+    return jsonReply({ content: [{ type: "text", text: "好" }] });
+  });
+  assert.equal(result.ok, true);
+  assert.equal(sent.messages[0].role, "user");
+  assert.equal(sent.messages[0].content, "帮我看看今天有什么要做的");
+  assert.equal(JSON.stringify(sent).includes("Hi, I'm Probe."), false);
+  assert.equal(sent.system, "你是灵启途。");
+});
+
 test("a 402 fails over inside the two domestic hosts and never calls the US path", async () => {
   const urls = [];
   let n = 0;

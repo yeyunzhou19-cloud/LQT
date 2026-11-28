@@ -11,7 +11,7 @@ import { createDomesticMedia, createMockMedia } from "../domestic-video.mjs";
 import { LOCAL_SCREENSHOT_NOTICE, UNPAID_LOCAL } from "../local-execution.mjs";
 import { NOD_REFUSED } from "../nod.mjs";
 import { UNPAID_CHAT, UNPAID_ENGINE, UNPAID_VIDEO } from "../payment-gate.mjs";
-import { accountComputerKept, completeAccountDelete, credit, grantPack, handleDomesticChat, handleDomesticVideo, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, tickAccountComputers, usDeleteOrigin } from "./server.mjs";
+import { accountComputerKept, completeAccountDelete, credit, grantPack, handleDesktopModel, handleDomesticChat, handleDomesticVideo, handlePay, loadPayState, payAlipay, payConfigProblems, payMail, savePayState, tickAccountComputers, usDeleteOrigin } from "./server.mjs";
 import { alipayPagePayUrl } from "../../site/public/app/pay.js";
 
 const TEST_CODES = { testPhoneCodes: true };
@@ -463,6 +463,115 @@ test("a domestic turn that reached the model charges once and stores no words", 
   const held = handlePay("GET", "/api/board", {}, authorization).body.turns;
   handlePay("POST", `/api/cloud/tasks/${again.body.task.id}/settle`, { reached: true, text: "第二次" }, authorization);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, held);
+});
+
+test("a desktop harness call uses the session and the pass, and the company key stays on this server", async () => {
+  const created = signUp("harness@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  credit(created.body.user.id, 2);
+  const opened = handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization);
+  const pass = opened.body.pass;
+  const urls = [];
+  let calls = 0;
+  const proxied = await handleDesktopModel("POST", "/api/cloud/harness", {
+    messages: [{ role: "user", content: "帮我查一下体检报告" }],
+    stream: true,
+    key: CHAT_KEY,
+  }, authorization, Date.now(), {
+    env: CHAT_ENV,
+    pass,
+    fetchImpl: async (url, init) => {
+      urls.push(String(url));
+      calls += 1;
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, calls === 1 ? "op-5-5" : "sn-5-5");
+      assert.equal(init.headers.authorization, `Bearer ${CHAT_KEY}`);
+      assert.equal(init.headers["x-api-key"], CHAT_KEY);
+      assert.equal(JSON.stringify(body).includes(CHAT_KEY), false);
+      if (calls === 1) return { ok: false, status: 402, text: async () => JSON.stringify({ error: { message: "Insufficient balance" } }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "好" }] }) };
+    },
+  });
+  assert.equal(proxied.status, 200);
+  assert.equal(proxied.contentType, "text/event-stream");
+  assert.equal(String(proxied.body).includes("op-5-5"), false);
+  assert.equal(String(proxied.body).includes("好"), true);
+  assert.deepEqual(urls, [
+    "https://api.lk888.ai/v1/messages",
+    "https://api.lk888.ai/v1/messages",
+  ]);
+  assert.equal(handlePay("GET", `/api/cloud/tasks/${opened.body.task.id}`, {}, authorization).body.task.body, "");
+  assert.equal(JSON.stringify(handlePay("GET", "/api/board", {}, authorization).body).includes("体检"), false);
+  let replayed = false;
+  const replay = await handleDesktopModel("POST", "/api/cloud/harness", {
+    messages: [{ role: "user", content: "再来一次" }],
+    stream: true,
+  }, authorization, Date.now(), {
+    env: CHAT_ENV,
+    pass,
+    fetchImpl: async () => { replayed = true; return { ok: false, status: 500, text: async () => "" }; },
+  });
+  assert.equal(replay.status, 409);
+  assert.equal(replayed, false);
+
+  const next = handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/pass`, {}, authorization);
+  const manual = await handleDesktopModel("POST", "/api/cloud/harness", {
+    model: "op-5-5",
+    messages: [{ role: "user", content: "你好" }],
+    stream: true,
+  }, `Bearer ${next.body.pass}`, Date.now(), {
+    env: CHAT_ENV,
+    fetchImpl: async (url, init) => {
+      assert.equal(new URL(String(url)).pathname, "/v1/messages");
+      assert.equal(JSON.parse(init.body).model, "op-5-5");
+      assert.equal(init.headers.authorization, `Bearer ${CHAT_KEY}`);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "好" }] }) };
+    },
+  });
+  assert.equal(manual.status, 200);
+  assert.equal(String(manual.body).includes("\"model\":\"op-5-5\""), true);
+
+  const helper = handlePay("POST", "/api/cloud/tasks", { kind: "helper", messages: [] }, authorization);
+  const screen = await handleDesktopModel("POST", "/api/cloud/screen", {
+    instruction: "打开浏览器",
+    image: "aaaa",
+  }, authorization, Date.now(), {
+    env: CHAT_ENV,
+    pass: helper.body.pass,
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(init.body);
+      assert.equal(new URL(String(url)).pathname, "/v1/messages");
+      assert.equal(body.tool_choice, undefined);
+      assert.equal(body.tools[0].name, "computer_action");
+      assert.equal(body.messages[0].content[1].type, "image");
+      assert.equal(String(url).includes("computer-use"), false);
+      assert.equal(init.headers.authorization, `Bearer ${CHAT_KEY}`);
+      return { ok: true, status: 200, text: async () => JSON.stringify({
+        content: [{ type: "tool_use", id: "tooluse_1", name: "computer_action", input: { type: "click", x: 3, y: 4, password: false } }],
+      }) };
+    },
+  });
+  assert.deepEqual(screen.body.action, { type: "click", x: 3, y: 4, password: false });
+
+  let skipped = false;
+  const sessionOnly = await handleDesktopModel("POST", "/api/cloud/harness", {
+    messages: [{ role: "user", content: "你好" }],
+  }, authorization, Date.now(), {
+    env: CHAT_ENV,
+    fetchImpl: async () => { skipped = true; return { ok: false, status: 500, text: async () => "" }; },
+  });
+  assert.equal(sessionOnly.status, 401);
+  assert.equal(skipped, false);
+
+  let refused = false;
+  const keyAsBearer = await handleDesktopModel("POST", "/api/cloud/harness", {
+    messages: [{ role: "user", content: "你好" }],
+  }, `Bearer ${CHAT_KEY}`, Date.now(), {
+    env: CHAT_ENV,
+    fetchImpl: async () => { refused = true; return { ok: false, status: 500, text: async () => "" }; },
+  });
+  assert.equal(keyAsBearer.status, 401);
+  assert.equal(refused, false);
 });
 
 test("an unpaid session cannot submit a video, and a paid session polls a mock job without the US host", async () => {

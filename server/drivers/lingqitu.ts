@@ -1,9 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
-import { domesticHarnessCall } from "../../commercial/lk666-desktop.mjs";
-import { LK666_CHAT_UNAVAILABLE } from "../../commercial/lk666-chat.mjs";
-import { lk666ChatOrigin } from "../../commercial/lk666.mjs";
 import {
   LINGQITU_LOCAL_PAY_ORIGIN,
   LINGQITU_LOCAL_US_ORIGIN,
@@ -24,9 +21,11 @@ const MODELS: ModelCatalog = { default: LINGQITU_HOSTED_MODEL, options: [{ id: L
 const SIGNED_OUT = "请先在灵启途登录。";
 const NETWORK = "网络错误，稍后重试";
 
-/** Endpoints are a choice, never a URL. The session token goes only to Shenzhen.
- * Shenzhen is not sent what the person wrote. Model calls use the company domestic API.
- * A pass extends the quota hold and is not sent to the model host. */
+const UNAVAILABLE = "云端对话暂不可用";
+
+/** Endpoints are a choice, never a URL. The session token and the pass go only to Shenzhen.
+ * Shenzhen proxies the turn to the domestic model API and does not keep the words.
+ * This process does not read or send the company key. */
 const configSchema = z.object({ endpoints: z.enum(["live", "local"]).default("live") });
 type LingqituConfig = z.output<typeof configSchema>;
 
@@ -116,15 +115,21 @@ export interface LingqituRuntimeDeps {
   fetch?: typeof fetch;
 }
 
-interface DomesticReply {
-  ok: boolean;
-  status: number;
-  body: string;
-  contentType: string;
+function headerValue(headers: NonNullable<Parameters<typeof fetch>[1]>["headers"], name: string): string {
+  if (!headers) return "";
+  if (Array.isArray(headers)) {
+    const row = headers.find(([key]) => key.toLowerCase() === name);
+    return typeof row?.[1] === "string" ? row[1] : "";
+  }
+  if (typeof headers === "object" && headers !== null && "get" in headers && typeof headers.get === "function") {
+    return headers.get(name) ?? "";
+  }
+  const record = headers as Record<string, string | undefined>;
+  return record[name] ?? record[name.toLowerCase()] ?? "";
 }
 
 /** Every model call of a turn spends a pass from that turn's Shenzhen task; a helper call outside a turn opens its own.
- * The pass is not the model credential. The company key stays in the process environment. */
+ * The pass authorizes one proxy call. Shenzhen holds the company key. */
 export async function createLingqituRuntime(input: DriverCreateInput<unknown>, deps: LingqituRuntimeDeps): Promise<ProviderInstance> {
   const passes = createLingqituPasses(deps.origins.pay, deps.session, deps.fetch);
   const current = new AsyncLocalStorage<TurnTask>();
@@ -134,26 +139,31 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
   const catalog = (): ModelCatalog => paid
     ? { default: LINGQITU_HOSTED_MODEL, options: [{ id: LINGQITU_HOSTED_MODEL, label: LINGQITU_PRODUCT_NAME }, MANUAL_MODEL] }
     : MODELS;
-  const origin = lk666ChatOrigin(process.env);
-  const apiUrl = `${origin.problem ? "https://api.lk888.ai" : origin.origin}/v1`;
+  const apiUrl = `${deps.origins.pay}/v1`;
   const domesticFetch: typeof fetch = async (url, init) => {
     const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
     if (!href.endsWith("/chat/completions")) {
-      return new Response(JSON.stringify({ error: { message: LK666_CHAT_UNAVAILABLE } }), {
+      return new Response(JSON.stringify({ error: { message: UNAVAILABLE } }), {
         status: 502,
         headers: { "content-type": "application/json" },
       });
     }
-    let body: unknown = {};
-    try { body = JSON.parse(String(init?.body ?? "{}")); } catch { body = {}; }
-    const signal = init?.signal ?? undefined;
-    const result = await domesticHarnessCall(body, process.env, network, signal) as DomesticReply;
-    const task = current.getStore();
-    if (result.ok && task) task.reached = true;
-    return new Response(result.body, {
-      status: result.ok ? 200 : result.status,
-      headers: { "content-type": result.contentType },
+    const pass = headerValue(init?.headers, "authorization").replace(/^Bearer /, "");
+    const response = await network(`${deps.origins.pay}/api/cloud/harness`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${deps.session()}`,
+        "x-lingqitu-pass": pass,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: typeof init?.body === "string" ? init.body : "",
+      redirect: "error",
+      signal: init?.signal ?? undefined,
     });
+    const task = current.getStore();
+    if (response.ok && task) task.reached = true;
+    return response;
   };
   const runtime = await createOpenAIChatRuntime({
     input, driverKind: "lingqitu", apiUrl, apiKey: "",

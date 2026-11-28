@@ -36,7 +36,6 @@ Object.assign(process.env, {
   OPENAI_API_KEY: "sk-local-fixture",
   OPENAI_MODEL: "fixture-model",
   LINGQITU_LK666_KEY: "fixture-lk666-key",
-  LINGQITU_LK666_URL: "",
 });
 
 function toolResultsOf(body) {
@@ -90,6 +89,7 @@ const upstream = createServer(async (req, res) => {
 await new Promise((ready) => upstream.listen(0, "127.0.0.1", ready));
 const domesticOrigin = `http://127.0.0.1:${upstream.address().port}`;
 const upstreamUrl = `${domesticOrigin}/v1/responses`;
+process.env.LINGQITU_LK666_URL = domesticOrigin;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = String(input);

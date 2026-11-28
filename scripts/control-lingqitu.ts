@@ -182,13 +182,6 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     childEnv.LINGQITU_OPENAI_LIVE_URL = liveUrl;
     if (parentEnv.LINGQITU_OPENAI_LIVE_KEY) childEnv.LINGQITU_OPENAI_LIVE_KEY = parentEnv.LINGQITU_OPENAI_LIVE_KEY;
   }
-  // A loopback stand-in only. The company key is copied with that URL and never with a public host.
-  const lk666Url = parentEnv.LINGQITU_LK666_URL?.trim() ?? "";
-  if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(lk666Url)) {
-    childEnv.LINGQITU_LK666_URL = lk666Url;
-    if (parentEnv.LINGQITU_LK666_KEY) childEnv.LINGQITU_LK666_KEY = parentEnv.LINGQITU_LK666_KEY;
-    else if (parentEnv.LK666_API_KEY) childEnv.LK666_API_KEY = parentEnv.LK666_API_KEY;
-  }
   // A loopback stand-in for Postiz Cloud only (server/testing/fake-postiz.ts): no test signs in to the real one.
   const postizUrl = parentEnv.LINGQITU_POSTIZ_CLOUD_URL?.trim() ?? "";
   if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(postizUrl)) childEnv.LINGQITU_POSTIZ_CLOUD_URL = postizUrl;

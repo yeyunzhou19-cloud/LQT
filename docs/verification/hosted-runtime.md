@@ -4,24 +4,25 @@ Plain hosted chat (`POST /api/chat` from the web app and the in-app note) is not
 
 Every bot on the `lingqitu-us` engine runs its turn in this computer's harness
 (tools, approval cards, @teammates, goal mode, follow-ups, pointing). Each model
-call goes to the company domestic API: `https://api.lk888.ai`, then
-`https://api.lk666.ai`. The preferred model is catalog id `op-5-5` (display
+call is `POST /api/cloud/harness` on Shenzhen, with the person's session and a
+pass. Shenzhen then calls the company domestic API: `https://api.lk888.ai`,
+then `https://api.lk666.ai`. The preferred model is catalog id `op-5-5` (display
 name OP-5.5) on POST `/v1/messages`. A failed call tries the next domestic
 model, then the other domestic host. It does not call the US host or OpenAI.
 Auto-route omits the model name. A paid account can select OP-5.5 in the model
 menu, and the name is shown only for that manual pick. Screenshots and tool
 calls travel with the same call. There is no domestic `/v1/computer-use` route;
-a screen step sends the screenshot as an image plus a `computer_action` tool,
-and the desktop performs the action.
+a screen step is `POST /api/cloud/screen` with the screenshot and the pass.
+Shenzhen sends that picture plus a `computer_action` tool, and the desktop
+performs the action.
 
 Shenzhen opens one task per turn and hands out one numbered pass per model
-call, up to 64. The pass extends the quota hold and is not sent to the model
-host. The company key is `LINGQITU_LK666_KEY`, or `LK666_API_KEY` when that is
-empty, and stays in the process environment. A settle with `reached: true`
-charges one turn after a domestic call succeeded. A turn that never reached
-the model is refunded when it settles. Background helper text (titles, upkeep)
-runs on free helper tasks, capped per day and only while the account has a
-balance. On this harness, Shenzhen is never sent what the person wrote. A video
+call, up to 64. The company key is `LINGQITU_LK666_KEY`, or `LK666_API_KEY` when
+that is empty, and stays in the Shenzhen process. The desktop does not read it.
+A settle with `reached: true` charges one turn after a domestic call succeeded.
+A turn that never reached the model is refunded when it settles. The task body
+stays empty. Background helper text (titles, upkeep) runs on free helper tasks,
+capped per day and only while the account has a balance. A video
 is not a model call. The product default submits it on the Shenzhen process
 (`POST /api/cloud/videos`, then `GET /api/cloud/videos/:id`) and does not call
 the US host. That host still accepts its older routes as backup and is not the
@@ -45,9 +46,8 @@ three turns. No real key is used.
 node scripts/testing/lingqitu-local-runtime.mjs
 ```
 
-It prints `session` (the account's token), `domesticOrigin` (pass that origin
-to the desktop as `LINGQITU_LK666_URL`, with `LINGQITU_LK666_KEY` set to the
-fixture key the script already uses), and `upstreamCalls`.
+It prints `session` (the account's token) and `upstreamCalls`. The fixture
+company key stays in that Shenzhen process. Do not pass it to the desktop.
 
 Terminal 2, a fixture whose `lingqitu-us` engine uses those local endpoints:
 
@@ -76,8 +76,9 @@ Expect:
   tool that does not exist; the turn's second call answers `你好，我是灵启途。`.
   `wait` reports `failed` because of that failed tool step, by design.
 - `upstreamCalls` lists those calls on the domestic stand-in. The bearer is the
-  fixture company key, never the person's session or a pass. No call goes to
-  the US host or to OpenAI.
+  fixture company key held by Shenzhen, never the person's session or a pass.
+  The desktop's own calls are to Shenzhen and carry the session and the pass.
+  No call goes to the US host or to OpenAI.
 - The board shows one task titled `对话`, `done`, and `turns` one lower: two
   model calls, one turn.
 - Three more sends: the third ends with `额度用完了，这次没有扣额度。` and the

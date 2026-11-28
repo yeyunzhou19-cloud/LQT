@@ -172,8 +172,13 @@ function anthropicDialogue(messages) {
     if (last?.role === role) last.content = mergeContent(last.content, content);
     else dialogue.push({ role, content });
   };
+  let started = false;
   for (const row of messages) {
     if (row.role === "system") continue;
+    if (!started) {
+      if (row.role !== "user") continue;
+      started = true;
+    }
     if (row.role === "tool") {
       const blocks = asBlocks(row.content);
       const content = plainText(blocks) ?? blocks;
