@@ -72,6 +72,29 @@ describe("Windows owned CUA host", () => {
     }
   });
 
+  it("does not resume from the opt-in file until this page asks, and a halt stops it", async () => {
+    vi.stubEnv("LINGQITU_SMOKE_CUA", "0");
+    vi.stubEnv("LINGQITU_SMOKE_BUNDLED_CUA", "0");
+    const { readLocalExecutionOptIn, writeLocalExecutionOptIn } = await import("./local-execution-opt-in.mjs");
+    await expect(cua.resumeOptedInLocalExecution()).resolves.toMatchObject({ enabled: false, reasonCode: "opt-in-required" });
+    expect(fixture.hosts).toHaveLength(0);
+    writeLocalExecutionOptIn(fixture.home);
+    await expect(cua.startCua({ optedIn: false })).resolves.toMatchObject({ mode: "unavailable", reason: "opt-in-required" });
+    await expect(cua.requestComputerUse()).resolves.toMatchObject({ enabled: false, reasonCode: "opt-in-required" });
+    expect(fixture.hosts).toHaveLength(0);
+    await expect(cua.resumeOptedInLocalExecution()).resolves.toMatchObject({ enabled: true, status: "ready" });
+    expect(fixture.hosts).toHaveLength(1);
+    expect(readLocalExecutionOptIn(fixture.home)).toBe(true);
+    await cua.haltLocalExecution();
+    expect(fixture.hosts[0].stop).toHaveBeenCalled();
+    expect(readLocalExecutionOptIn(fixture.home)).toBe(true);
+    fixture.hosts.length = 0;
+    await expect(cua.requestComputerUse()).resolves.toMatchObject({ enabled: false, reasonCode: "opt-in-required" });
+    expect(fixture.hosts).toHaveLength(0);
+    await expect(cua.resumeOptedInLocalExecution()).resolves.toMatchObject({ enabled: true, status: "ready" });
+    expect(fixture.hosts.length).toBeGreaterThan(0);
+  });
+
   it("uses embedded control even in dev, without a shared pipe or macOS permissions", async () => {
     await expect(cua.startCua()).resolves.toMatchObject({
       mode: "embedded", ...connection,

@@ -308,6 +308,8 @@ const bridge = {
     enable: () => ipcRenderer.invoke("cua:linux-enable"),
     disable: () => ipcRenderer.invoke("cua:linux-disable"),
     retry: () => ipcRenderer.invoke("cua:linux-retry"),
+    resume: () => ipcRenderer.invoke("cua:resume"),
+    halt: () => ipcRenderer.invoke("cua:halt"),
   },
   /** Arms exactly one display-media request from the current renderer frame. */
   beginScreenPreviewIntent: () => ipcRenderer.sendSync("screen:preview-intent"),

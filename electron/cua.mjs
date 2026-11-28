@@ -72,8 +72,22 @@ const localComputerGrant = createLocalComputerGrant({
   connection: () => connectionStore.get(),
   log: (line) => console.error(`[cua] ${line}`),
 });
+function launchOpensLocalExecution() {
+  return process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1";
+}
+
+let localExecutionSessionOpen = false;
+let localExecutionChain = Promise.resolve();
+
+function enqueueLocalExecution(work) {
+  const run = localExecutionChain.then(work, work);
+  localExecutionChain = run.then(() => {}, () => {});
+  return run;
+}
+
 const helperRestarts = createHelperRestarts({
   restart: async () => {
+    if (!localExecutionSessionOpen && !launchOpensLocalExecution()) return false;
     if (process.platform === "linux") return (await (await ensureLinuxRuntime()).retry())?.status === "ready";
     const connection = await startCua({ attempt: RETRY_AFTER_MS.length });
     if (connection?.mode === "embedded" || connection?.mode === "standalone") return true;
@@ -317,7 +331,7 @@ async function startEmbedded(binary, signal) {
 }
 
 function rememberedLocalExecution() {
-  if (process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1") return true;
+  if (launchOpensLocalExecution()) return true;
   try { return readLocalExecutionOptIn(app.getPath("userData")); } catch { return false; }
 }
 
@@ -328,7 +342,9 @@ function rememberLocalExecution() {
 }
 
 export async function startCua({ attempt = 0, optedIn = true } = {}) {
-  if (process.platform === "linux") return (await ensureLinuxRuntime()).initialize();
+  if (process.platform === "linux") {
+    return (await ensureLinuxRuntime()).initialize({ fromPreference: optedIn === true || launchOpensLocalExecution() });
+  }
   if (optedIn !== true) return persistAndNotify({ mode: "unavailable", reason: "opt-in-required" });
   clearTimeout(retryTimer);
   retryTimer = null;
@@ -489,8 +505,15 @@ function restartCua() {
   return macRetry;
 }
 
-/** Starts computer control again after this desktop has already turned it on. */
-export async function requestComputerUse() {
+/** Starts computer control again after this desktop has already turned it on and this signed-in page has resumed it. */
+export function requestComputerUse() {
+  return enqueueLocalExecution(() => requestComputerUseNow());
+}
+
+async function requestComputerUseNow() {
+  if (!localExecutionSessionOpen && !launchOpensLocalExecution()) {
+    return { enabled: false, status: "unavailable", reasonCode: "opt-in-required" };
+  }
   if (process.platform === "darwin" || process.platform === "win32") {
     if (!rememberedLocalExecution()) return { enabled: false, status: "unavailable", reasonCode: "opt-in-required" };
     return restartCua();
@@ -508,6 +531,44 @@ export async function requestComputerUse() {
   return runtime.getStatus();
 }
 
+/** Starts a desktop that already opted in. Does not write the opt-in, so the computer panel stays the first turn-on. */
+export function resumeOptedInLocalExecution() {
+  return enqueueLocalExecution(async () => {
+    if (process.platform === "linux") {
+      const runtime = await ensureLinuxRuntime({ recheck: true });
+      await runtime.initialize({ fromPreference: true });
+      const status = await runtime.getStatus();
+      localExecutionSessionOpen = status?.enabled === true;
+      return status;
+    }
+    if (process.platform !== "darwin" && process.platform !== "win32") {
+      return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
+    }
+    let opted = false;
+    try { opted = readLocalExecutionOptIn(app.getPath("userData")); } catch { opted = false; }
+    if (!opted) return { enabled: false, status: "unavailable", reasonCode: "opt-in-required" };
+    localExecutionSessionOpen = true;
+    return restartCua();
+  });
+}
+
+/** Stops a running driver without deleting the opt-in. A later paid sign-in can resume it. */
+export function haltLocalExecution() {
+  return enqueueLocalExecution(async () => {
+    localExecutionSessionOpen = false;
+    helperRestarts.reset();
+    if (process.platform === "linux") {
+      const runtime = linuxRuntime ?? await ensureLinuxRuntime();
+      if (typeof runtime.suspend === "function") {
+        await runtime.suspend();
+        return { enabled: false, status: "stopped", reasonCode: "runtime-stopped" };
+      }
+    }
+    await stopCua();
+    return { enabled: false, status: "stopped", reasonCode: "runtime-stopped" };
+  });
+}
+
 export function registerCuaIpc() {
   ipcMain.handle("cua:connection", localOnly("cua:connection", () => connectionStore.get()));
   ipcMain.handle("cua:permissions", localOnly("cua:permissions", () => cuaPermissionsStatus()));
@@ -516,10 +577,11 @@ export function registerCuaIpc() {
       ? (await ensureLinuxRuntime()).getStatus()
       : { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" },
   ));
-  ipcMain.handle("cua:linux-enable", localOnly("cua:linux-enable", async () => {
+  ipcMain.handle("cua:linux-enable", localOnly("cua:linux-enable", () => enqueueLocalExecution(async () => {
     if (process.platform !== "linux") {
       return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
     }
+    localExecutionSessionOpen = true;
     helperRestarts.reset();
     try {
       await (await ensureLinuxRuntime({ recheck: true })).enable();
@@ -527,11 +589,12 @@ export function registerCuaIpc() {
       console.error("[cua] Linux enable failed:", error);
     }
     return (await ensureLinuxRuntime()).getStatus();
-  }));
-  ipcMain.handle("cua:linux-disable", localOnly("cua:linux-disable", async () => {
+  })));
+  ipcMain.handle("cua:linux-disable", localOnly("cua:linux-disable", () => enqueueLocalExecution(async () => {
     if (process.platform !== "linux") {
       return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
     }
+    localExecutionSessionOpen = false;
     helperRestarts.reset();
     try {
       await (await ensureLinuxRuntime()).disable();
@@ -539,15 +602,17 @@ export function registerCuaIpc() {
       console.error("[cua] Linux disable failed:", error);
     }
     return (await ensureLinuxRuntime()).getStatus();
-  }));
-  ipcMain.handle("cua:linux-retry", localOnly("cua:linux-retry", async () => {
+  })));
+  ipcMain.handle("cua:linux-retry", localOnly("cua:linux-retry", () => enqueueLocalExecution(async () => {
     if (process.platform === "darwin" || process.platform === "win32") {
       rememberLocalExecution();
+      localExecutionSessionOpen = true;
       return restartCua();
     }
     if (process.platform !== "linux") {
       return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
     }
+    localExecutionSessionOpen = true;
     helperRestarts.reset();
     try {
       await (await ensureLinuxRuntime({ recheck: true })).retry();
@@ -555,5 +620,7 @@ export function registerCuaIpc() {
       console.error("[cua] Linux retry failed:", error);
     }
     return (await ensureLinuxRuntime()).getStatus();
-  }));
+  })));
+  ipcMain.handle("cua:resume", localOnly("cua:resume", () => resumeOptedInLocalExecution()));
+  ipcMain.handle("cua:halt", localOnly("cua:halt", () => haltLocalExecution()));
 }

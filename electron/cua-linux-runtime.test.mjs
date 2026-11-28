@@ -204,7 +204,7 @@ describe("unavailable Linux CUA runtime", () => {
       processId: 1234,
     });
 
-    for (const operation of ["initialize", "enable", "retry", "disable", "shutdown"]) {
+    for (const operation of ["initialize", "enable", "retry", "disable", "shutdown", "suspend"]) {
       await expect(runtime[operation]()).resolves.toMatchObject({
         mode: "unavailable",
         status: "unavailable",
@@ -506,6 +506,28 @@ describe.skipIf(process.platform === "win32")("Linux CUA opt-in and lifecycle", 
     await expect(retry).resolves.toMatchObject({ status: "ready", daemon: { pid: 4322 } });
     expect(spawnProcess).toHaveBeenCalledTimes(2);
     expect(firstChild.exitCode !== null || firstChild.signalCode !== null).toBe(true);
+  });
+
+  it("does not start from a saved opt-in when launch skips the preference", async () => {
+    const context = harness({ preferenceEnabled: true });
+    await context.runtime.initialize({ fromPreference: false });
+    expect(context.spawnProcess).not.toHaveBeenCalled();
+    expect(context.preferenceStore.read()).toBe(true);
+    expect(context.runtime.getConnection()).toMatchObject({ status: "disabled", reasonCode: "opt-in-required", enabled: false });
+    await context.runtime.initialize();
+    expect(context.runtime.getConnection().mode).toBe("linux-x11-supervised");
+  });
+
+  it("suspends a running driver without clearing the opt-in", async () => {
+    const context = harness({ preferenceEnabled: true });
+    await context.runtime.initialize();
+    await context.runtime.suspend();
+    expect(context.preferenceStore.read()).toBe(true);
+    expect(context.runtime.getConnection()).toMatchObject({
+      status: "stopped",
+      reasonCode: "runtime-stopped",
+      enabled: true,
+    });
   });
 
   it("starts on launch only after a durable prior opt-in and supports explicit disable", async () => {

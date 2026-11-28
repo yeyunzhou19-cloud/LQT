@@ -32,7 +32,8 @@ import {
   signOutOfLingqitu,
 } from "@/lib/lingqitu-chat";
 import { rememberAccountDesktopId, readAccountDesktopId } from "@/lib/account-screen";
-import { chatSendBlocked, hostedChatBlocked, notePaymentGate, resetPaymentGate } from "@/lib/chat-payment-gate";
+import { chatAccountUnpaid, hostedChatBlocked, notePaymentGate, paymentGateAnswered, paymentGateSnapshot, resetPaymentGate, subscribePaymentGate } from "@/lib/chat-payment-gate";
+import { localExecutionSessionAction } from "@/lib/local-execution-session";
 import { readOwnEngine, runOwnEngineTurn } from "@/lib/own-engine";
 import { LINGQITU_PAID, LINGQITU_QUOTA_CHANGED } from "./LingqituQuotaNotice";
 import { OWN_ENGINE_CHANGED } from "./OwnEngineConnect";
@@ -50,7 +51,7 @@ async function post(path: string, body: Record<string, string | boolean>): Promi
   return await response.json() as { ok?: boolean; token?: string; message?: string; user?: { id?: string } };
 }
 
-/** Reads the account service after sign-in. Until it answers, chat is not treated as unpaid. */
+/** Reads the account service after sign-in. Chat waits until this answers, and a missing answer is not labeled unpaid. */
 export function PaymentGateSync() {
   useEffect(() => {
     let live = true;
@@ -73,6 +74,44 @@ export function PaymentGateSync() {
       live = false;
       window.removeEventListener(LINGQITU_QUOTA_CHANGED, load);
       window.removeEventListener(LINGQITU_PAID, load);
+    };
+  }, []);
+  return null;
+}
+
+/** Resumes local control only for a signed-in paid session, and stops it when that session is gone. */
+export function LocalExecutionSessionSync() {
+  const resumed = useRef(false);
+  useEffect(() => {
+    let live = true;
+    let generation = 0;
+    const apply = () => {
+      const action = localExecutionSessionAction({
+        session: readLingqituSession(),
+        account: paymentGateSnapshot(),
+        resumedThisPage: resumed.current,
+      });
+      if (action === "wait") return;
+      const mine = ++generation;
+      const bridge = window.ogb?.localControl;
+      if (action === "halt") {
+        resumed.current = false;
+        void bridge?.halt?.()?.catch(() => undefined);
+        return;
+      }
+      void bridge?.resume?.()?.then(() => {
+        if (live && mine === generation) resumed.current = true;
+      }, () => undefined);
+    };
+    apply();
+    const stop = subscribePaymentGate(apply);
+    window.addEventListener(LINGQITU_QUOTA_CHANGED, apply);
+    window.addEventListener(LINGQITU_PAID, apply);
+    return () => {
+      live = false;
+      stop();
+      window.removeEventListener(LINGQITU_QUOTA_CHANGED, apply);
+      window.removeEventListener(LINGQITU_PAID, apply);
     };
   }, []);
   return null;
@@ -594,7 +633,7 @@ export function LingqituModelNote() {
     const token = readLingqituSession();
     if (!text || !token || busy) return;
     if (hostedChatBlocked()) {
-      setNote(t(chatSendBlocked() ? "lingqitu.pay.gate" : "lingqitu.quota.spentClosed"));
+      if (paymentGateAnswered()) setNote(t(chatAccountUnpaid() ? "lingqitu.pay.gate" : "lingqitu.quota.spentClosed"));
       return;
     }
     setBusy(true);

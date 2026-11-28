@@ -326,6 +326,10 @@ const __APP_VERSION__: string;
         enable(): Promise<LinuxLocalControlStatus>;
         disable(): Promise<LinuxLocalControlStatus>;
         retry(): Promise<LinuxLocalControlStatus>;
+        /** Start a desktop that already opted in. Absent in older desktop builds. */
+        resume?(): Promise<LinuxLocalControlStatus>;
+        /** Stop a running driver without deleting the opt-in. Absent in older desktop builds. */
+        halt?(): Promise<void>;
       };
       /** Arms one user-initiated display capture request from this frame. */
       beginScreenPreviewIntent(): boolean;

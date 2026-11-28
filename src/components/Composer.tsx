@@ -1,4 +1,4 @@
-import { chatSendBlocked } from "@/lib/chat-payment-gate";
+import { chatAccountUnpaid, chatSendBlocked, paymentGateAnswered } from "@/lib/chat-payment-gate";
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { useComposerDictation } from "@/lib/use-composer-dictation";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -512,7 +512,15 @@ export function Composer({
   const followUpFor = (alternate: boolean) => resolveFollowUp({ running: busy && !group && Boolean(bot), alternate, preferred: followUpDefault, canSteer }) ?? undefined;
   const steersNow = group ? canSteer : followUpFor(false) === "steer";
   const sendNames = sendLabels({ simple: !advanced, busy, canSteer: steersNow, name: busyName, sendLabel });
+  const refuseClosedChat = () => {
+    if (!chatSendBlocked()) return false;
+    if (paymentGateAnswered()) {
+      dispatch({ type: "error", message: t(chatAccountUnpaid() ? "lingqitu.pay.gate" : "lingqitu.quota.spentClosed") });
+    }
+    return true;
+  };
   const retryFailedSend = (failed: FailedComposerSend) => {
+    if (refuseClosedChat()) return;
     const failedMode = failed.channelMode ?? "chat";
     if (failed.requestText.includes("<attached-image ") && !imageTargetsSupport(failed.requestText, failedMode)) {
       dispatch({ type: "error", message: t("composer.error.noImages") });
@@ -544,10 +552,7 @@ export function Composer({
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
     if (locked || attachmentPending) return;
-    if (chatSendBlocked()) {
-      dispatch({ type: "error", message: t("lingqitu.pay.gate") });
-      return;
-    }
+    if (refuseClosedChat()) return;
     if (
       attachments.some((attachment) => attachment.kind === "image") &&
       !imageTargetsSupport(effectiveText, effectiveChannelMode)

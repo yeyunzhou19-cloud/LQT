@@ -66,6 +66,8 @@ export function rememberLingqituEmail(email: string): void {
 
 /** Ends the session on Shenzhen and on this computer's server; the remembered address stays. */
 export async function signOutOfLingqitu(): Promise<void> {
+  const halt = globalThis.window?.ogb?.localControl?.halt;
+  if (halt) await halt().catch(() => undefined);
   const session = readLingqituSession();
   if (session) {
     await fetch(`${lingqituPayOrigin()}/api/auth/logout`, { method: "POST", headers: { authorization: `Bearer ${session}` } }).catch(() => undefined);

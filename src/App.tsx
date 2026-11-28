@@ -47,7 +47,7 @@ import { DesktopCapabilitiesProvider, useCaptionChrome, useDesktopCapabilities, 
 import { WindowCaptionButtons } from "@/components/WindowCaptionButtons";
 import { WindowFrameBar } from "@/components/WindowFrameBar";
 import { cn } from "@/lib/cn";
-import { LingqituModelNote, LingqituSessionGate, PaymentGateSync } from "@/components/LingqituAccount";
+import { LingqituModelNote, LingqituSessionGate, LocalExecutionSessionSync, PaymentGateSync } from "@/components/LingqituAccount";
 import { CloudEngineSignIn } from "@/components/CloudEngineSignIn";
 import { CloudIntent } from "@/components/CloudIntent";
 import { cloudIntentDue, cloudIntentShown, useCloudIntent } from "@/lib/cloud-intent";
@@ -476,6 +476,7 @@ function Application() {
         </ThreadRefsProvider>
         <WelcomeGate viewer={viewer} />
         <PaymentGateSync />
+        <LocalExecutionSessionSync />
         <LingqituWelcome viewer={viewer} />
         <CloudTimeZoneSync viewer={viewer} />
         <GuidedTour />
