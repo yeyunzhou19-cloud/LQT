@@ -4,7 +4,9 @@
  * can continue it on another device. The key is LINGQITU_LK666_KEY, or LK666_API_KEY
  * when that is empty, and is read from the environment only. Account routes still start
  * when the key is unset; a chat then answers that cloud chat is unavailable.
- * The US host is not called from this path. Desktop harness calls stay on that host.
+ * The US host is not called from hosted chat. Desktop harness model calls use
+ * the domestic model API. A turn settle with `reached: true` charges the frozen
+ * unit and stores no conversation.
  * Checkout stays closed (`GET /api/packages` returns `payments: false`). A notify can be signature-checked,
  * and while payments are closed it does not mark an order paid, grant quota, or return a pay URL.
  * LINGQITU_ALIPAY_PUBLIC_KEY, when set to an RSA public key, verifies a one-shot notify; unset, every
@@ -1302,7 +1304,10 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (method === "POST" && taskMatch[2] === "settle") {
       if (task.kind === "video") return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
       task.status = "done";
-      if (task.hold > 0 && !task.billed) release(task, 0, now);
+      if (task.kind === "turn" && body && body.reached === true && task.hold > 0 && !task.billed) {
+        release(task, task.hold, now);
+        task.billed = true;
+      } else if (task.hold > 0 && !task.billed) release(task, 0, now);
       return { status: 200, body: { ok: true, task: view() } };
     }
     if (method === "GET") return { status: 200, body: { ok: true, task: view() } };

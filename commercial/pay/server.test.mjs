@@ -440,6 +440,31 @@ test("Shenzhen keeps no words of a conversation, and drops any an older state fi
   assert.equal(board.includes("体检") || board.includes("一切正常"), false);
 });
 
+test("a domestic turn that reached the model charges once and stores no words", () => {
+  const created = signUp("domestic-turn@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  credit(created.body.user.id, 2);
+  const opened = handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization);
+  assert.equal(opened.body.turns, 1);
+  const settled = handlePay("POST", `/api/cloud/tasks/${opened.body.task.id}/settle`, { reached: true, text: "这是对话内容" }, authorization);
+  assert.equal(settled.body.ok, true);
+  assert.equal(settled.body.task.body, "");
+  assert.equal(settled.body.task.status, "done");
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+  assert.equal(JSON.stringify(settled).includes("这是对话内容"), false);
+
+  const missed = handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization);
+  assert.equal(missed.body.turns, 0);
+  handlePay("POST", `/api/cloud/tasks/${missed.body.task.id}/settle`, { error: "x" }, authorization);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
+
+  const again = handlePay("POST", "/api/cloud/tasks", { messages: [] }, authorization);
+  handlePay("POST", "/api/cloud/usage", usageReport(created.body.user.id, again.body.task.id, true, 4), "");
+  const held = handlePay("GET", "/api/board", {}, authorization).body.turns;
+  handlePay("POST", `/api/cloud/tasks/${again.body.task.id}/settle`, { reached: true, text: "第二次" }, authorization);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, held);
+});
+
 test("an unpaid session cannot submit a video, and a paid session polls a mock job without the US host", async () => {
   const created = signUp("video@b.c");
   const authorization = `Bearer ${created.body.token}`;

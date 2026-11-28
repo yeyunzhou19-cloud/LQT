@@ -6,13 +6,15 @@
  * those four ids on Anthropic `/v1/messages` and does not rank the three
  * backups, so this router keeps that order.
  *
- * An answered failure (non-OK response or empty reply) tries the next
- * backup on the same origin, so a failed `op-5-5` call is followed by
- * `sn-5-5`. A network error or a refused origin tries the next origin
- * with the same model: the host did not answer, and the preferred model
- * is kept. Origins are `lk666PublicChatOrigins()` (`https://api.lk888.ai`,
- * then `https://api.lk666.ai`), unless `LINGQITU_LK666_URL` is loopback,
- * which replaces the list. No other host is called.
+ * An answered failure (non-OK response, including 402, or an empty reply)
+ * tries the next backup on the same origin, so a failed `op-5-5` call is
+ * followed by `sn-5-5`. A tool call counts as an answer when the request
+ * included tools. A network error or a refused origin tries the next
+ * origin with the same model: the host did not answer, and the preferred
+ * model is kept. Origins are `lk666PublicChatOrigins()`
+ * (`https://api.lk888.ai`, then `https://api.lk666.ai`), unless
+ * `LINGQITU_LK666_URL` is loopback, which replaces the list. No other
+ * host is called.
  *
  * The company key is `LINGQITU_LK666_KEY`, then `LK666_API_KEY`. A key on
  * the input is ignored. Auto-route results omit the model name. A named
@@ -81,8 +83,18 @@ function callInput(input, model, protocol) {
   if (Array.isArray(input?.messages)) next.messages = input.messages;
   if (input && input.maxTokens !== undefined) next.maxTokens = input.maxTokens;
   if (typeof input?.input === "string") next.input = input.input;
+  if (Array.isArray(input?.tools)) next.tools = input.tools;
+  if (input?.stream === true) next.stream = true;
+  if (input?.toolChoice !== undefined) next.toolChoice = input.toolChoice;
+  else if (input?.tool_choice !== undefined) next.toolChoice = input.tool_choice;
   if (protocol) next.protocol = protocol;
   return next;
+}
+
+function answered(input, result) {
+  if (result?.ok !== true) return false;
+  if (typeof result.text === "string" && result.text.trim()) return true;
+  return Array.isArray(input?.tools) && input.tools.length > 0 && Array.isArray(result.toolCalls) && result.toolCalls.length > 0;
 }
 
 function envFor(env, origin) {
@@ -94,7 +106,7 @@ function finish(result, env) {
 }
 
 /** One routed chat. `fetchImpl` is the network; tests pass a stand-in. */
-export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch) {
+export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch, signal) {
   const plan = planOf(input);
   if (!plan.models.length) return finish(failed({ problem: plan.problem || "protocol" }), env);
   const origins = originsOf(env);
@@ -104,12 +116,13 @@ export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch
   while (originIndex < origins.length && modelIndex < plan.models.length) {
     let result;
     try {
-      result = await sendLk666Chat(callInput(input, plan.models[modelIndex], plan.protocol), envFor(env, origins[originIndex]), fetchImpl);
+      result = await sendLk666Chat(callInput(input, plan.models[modelIndex], plan.protocol), envFor(env, origins[originIndex]), fetchImpl, signal);
     } catch {
       result = failed({ problem: "network" });
     }
-    if (result?.ok === true && typeof result.text === "string" && result.text.trim()) {
+    if (answered(input, result)) {
       const done = { ok: true, text: result.text, protocol: result.protocol };
+      if (Array.isArray(result.toolCalls) && result.toolCalls.length) done.toolCalls = result.toolCalls;
       if (plan.manual && typeof plan.selected === "string") done.model = plan.selected;
       return finish(done, env);
     }

@@ -123,6 +123,8 @@ interface RuntimeOptions<Config> {
   /** The name to send for a model, when its server knows it by another. */
   servedModel?: (model: string) => Promise<string>;
   /** A bearer minted for each model call, in place of `apiKey`; throwing stops the call with that message. A `responsesOnly` server answers only the Responses API. */ credential?: () => Promise<string>; responsesOnly?: boolean;
+  /** Replaces the chat HTTP call. The default is global fetch, or the long-timeout fetch past its limit. */
+  fetchImpl?: typeof fetch;
   /** Smaller models announce a step and end the turn without calling a tool; such a reply gets a nudge, at most three
    * per turn and each only after tool progress since the last. */
   nudgeAnnouncedAction?: boolean;
@@ -288,7 +290,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           ...(route === "chat-reasoning-off" ? { reasoning_effort: "none" } : {}),
           ...(tools.length ? { tools } : {}),
         });
-      const send = options.timeoutMs > FETCH_LIMIT_MS ? fetchPastLimit : fetch;
+      const send = options.fetchImpl ?? (options.timeoutMs > FETCH_LIMIT_MS ? fetchPastLimit : fetch);
       const response = await send(`${options.apiUrl}/${route === "responses" ? "responses" : "chat/completions"}`, {
         method: "POST",
         ...(messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url")) ? { redirect: "error" as const } : {}),

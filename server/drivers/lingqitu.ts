@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
+import { domesticHarnessCall } from "../../commercial/lk666-desktop.mjs";
+import { LK666_CHAT_UNAVAILABLE } from "../../commercial/lk666-chat.mjs";
+import { lk666ChatOrigin } from "../../commercial/lk666.mjs";
 import {
   LINGQITU_LOCAL_PAY_ORIGIN,
   LINGQITU_LOCAL_US_ORIGIN,
@@ -16,12 +19,14 @@ import { lingqituSession } from "../lingqitu-session.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 
 const LINGQITU_HOSTED_MODEL = "lingqitu-us";
+const MANUAL_MODEL = { id: "op-5-5", label: "OP-5.5" };
 const MODELS: ModelCatalog = { default: LINGQITU_HOSTED_MODEL, options: [{ id: LINGQITU_HOSTED_MODEL, label: LINGQITU_PRODUCT_NAME }] };
 const SIGNED_OUT = "请先在灵启途登录。";
 const NETWORK = "网络错误，稍后重试";
 
-/** Endpoints are a choice, never a URL: the session token goes only to Shenzhen and passes only to the US host.
- * Shenzhen is never sent what the person wrote; it bills calls and the conversation stays in the US. */
+/** Endpoints are a choice, never a URL. The session token goes only to Shenzhen.
+ * Shenzhen is not sent what the person wrote. Model calls use the company domestic API.
+ * A pass extends the quota hold and is not sent to the model host. */
 const configSchema = z.object({ endpoints: z.enum(["live", "local"]).default("live") });
 type LingqituConfig = z.output<typeof configSchema>;
 
@@ -33,6 +38,7 @@ const ORIGINS = {
 interface TurnTask {
   taskId?: string;
   ended?: boolean;
+  reached?: boolean;
 }
 
 interface Answer {
@@ -98,7 +104,8 @@ export function createLingqituPasses(payOrigin: string, session: () => string, f
       task.ended = true;
       const token = session();
       if (!task.taskId || !token) return;
-      await post(lingqituTaskUrl(task.taskId, "settle", payOrigin), token, {}, fetchImpl).catch(() => undefined);
+      const body = task.reached === true ? { reached: true } : {};
+      await post(lingqituTaskUrl(task.taskId, "settle", payOrigin), token, body, fetchImpl).catch(() => undefined);
     },
   };
 }
@@ -109,23 +116,78 @@ export interface LingqituRuntimeDeps {
   fetch?: typeof fetch;
 }
 
-/** Every model call of a turn spends a pass from that turn's Shenzhen task; a helper call outside a turn opens its own. */
+interface DomesticReply {
+  ok: boolean;
+  status: number;
+  body: string;
+  contentType: string;
+}
+
+/** Every model call of a turn spends a pass from that turn's Shenzhen task; a helper call outside a turn opens its own.
+ * The pass is not the model credential. The company key stays in the process environment. */
 export async function createLingqituRuntime(input: DriverCreateInput<unknown>, deps: LingqituRuntimeDeps): Promise<ProviderInstance> {
   const passes = createLingqituPasses(deps.origins.pay, deps.session, deps.fetch);
   const current = new AsyncLocalStorage<TurnTask>();
   const byThread = new Map<string, TurnTask>();
+  const network = deps.fetch ?? fetch;
+  let paid = false;
+  const catalog = (): ModelCatalog => paid
+    ? { default: LINGQITU_HOSTED_MODEL, options: [{ id: LINGQITU_HOSTED_MODEL, label: LINGQITU_PRODUCT_NAME }, MANUAL_MODEL] }
+    : MODELS;
+  const origin = lk666ChatOrigin(process.env);
+  const apiUrl = `${origin.problem ? "https://api.lk888.ai" : origin.origin}/v1`;
+  const domesticFetch: typeof fetch = async (url, init) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (!href.endsWith("/chat/completions")) {
+      return new Response(JSON.stringify({ error: { message: LK666_CHAT_UNAVAILABLE } }), {
+        status: 502,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    let body: unknown = {};
+    try { body = JSON.parse(String(init?.body ?? "{}")); } catch { body = {}; }
+    const signal = init?.signal ?? undefined;
+    const result = await domesticHarnessCall(body, process.env, network, signal) as DomesticReply;
+    const task = current.getStore();
+    if (result.ok && task) task.reached = true;
+    return new Response(result.body, {
+      status: result.ok ? 200 : result.status,
+      headers: { "content-type": result.contentType },
+    });
+  };
   const runtime = await createOpenAIChatRuntime({
-    input, driverKind: "lingqitu", apiUrl: `${deps.origins.us}/v1`, apiKey: "",
-    credential: () => passes.next(current.getStore()), responsesOnly: true,
-    models: () => MODELS, computerUse: true, imageInput: () => true,
-    requestBody: (_model, messages, stream) => ({ messages, stream }),
+    input, driverKind: "lingqitu", apiUrl, apiKey: "",
+    credential: () => passes.next(current.getStore()),
+    fetchImpl: domesticFetch,
+    models: catalog, computerUse: true, imageInput: () => true,
+    requestBody: (model, messages, stream) => ({
+      ...(model !== LINGQITU_HOSTED_MODEL ? { model } : {}),
+      messages,
+      stream,
+    }),
     httpErrorLabel: LINGQITU_PRODUCT_NAME,
     missingKeyError: SIGNED_OUT,
     unavailableReason: SIGNED_OUT,
-    serverUnavailable: async () => (deps.session() ? null : SIGNED_OUT),
+    serverUnavailable: async () => {
+      if (!deps.session()) return SIGNED_OUT;
+      try {
+        const response = await network(`${deps.origins.pay}/api/board`, {
+          headers: { accept: "application/json", authorization: `Bearer ${deps.session()}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (response.ok) {
+          const body = await response.json() as { paid?: unknown; total?: unknown };
+          paid = body.paid === true || (typeof body.total === "number" && body.total > 0);
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    },
     timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
     nativeLog: {
-      source: "lingqitu.responses",
+      source: "lingqitu.domestic",
       outgoing: (_turn, messages) => ({ messageCount: messages.length }),
       incoming: ({ text, usage }) => ({ textLength: text.length, usage }),
     },
@@ -142,6 +204,7 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
   const generateText = runtime.generateText?.bind(runtime);
   return {
     ...runtime,
+    get models() { return catalog(); },
     adapter: {
       ...adapter,
       async sendTurn(turn) {

@@ -199,3 +199,30 @@ test("loopback stays on loopback, and a US host in the environment is never call
   assert.equal(pinned.seen[0].url, "https://api.lk888.ai/v1/messages");
   assert.equal(pinned.seen.some((call) => call.url.includes("vgyryo") || call.url.includes("openai")), false);
 });
+
+test("tools are forwarded, a tool-only reply succeeds, and a 402 stays on the two domestic hosts", async () => {
+  const tool = { type: "function", function: { name: "get_weather", parameters: { type: "object", properties: {} } } };
+  const urls = [];
+  let n = 0;
+  const result = await routeLk666Chat({
+    messages: HELLO,
+    tools: [tool],
+    stream: true,
+  }, envWith(), async (url, init) => {
+    urls.push(String(url));
+    const body = JSON.parse(init.body);
+    assert.equal(body.tools[0].name, "get_weather");
+    assert.equal(body.stream, true);
+    n += 1;
+    if (n === 1) return { ok: false, status: 402, text: async () => JSON.stringify({ error: { message: "Insufficient balance" } }) };
+    return jsonReply({ content: [{ type: "tool_use", id: "tooluse_1", name: "get_weather", input: { city: "上海" } }] });
+  });
+  assert.equal(result.ok, true);
+  assert.equal("model" in result, false);
+  assert.equal(result.toolCalls[0].name, "get_weather");
+  assert.deepEqual(urls, [
+    "https://api.lk888.ai/v1/messages",
+    "https://api.lk888.ai/v1/messages",
+  ]);
+  assert.equal(urls.some((url) => url.includes("openai") || url.includes("vgyryo") || url.includes("responses") || url.includes("computer-use")), false);
+});

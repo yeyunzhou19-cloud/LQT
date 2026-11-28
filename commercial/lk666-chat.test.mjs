@@ -254,3 +254,88 @@ test("an unknown model needs a protocol, and a short key is not sent", async () 
   const spaced = lk666ChatRequest({ messages: HELLO }, { LINGQITU_LK666_KEY: "fixture key value" });
   assert.equal(spaced.problem, "LINGQITU_LK666_KEY");
 });
+
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const WEATHER = {
+  type: "function",
+  function: {
+    name: "get_weather",
+    description: "Weather",
+    parameters: { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
+  },
+};
+
+test("op-5-5 tools, a picture, and a tool result stay on POST /v1/messages", () => {
+  const request = lk666ChatRequest({
+    messages: [
+      { role: "user", content: [{ type: "text", text: "上海天气" }, { type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } }] },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "tooluse_1", type: "function", function: { name: "get_weather", arguments: "{\"city\":\"上海\"}" } }],
+      },
+      { role: "tool", tool_call_id: "tooluse_1", content: "晴" },
+    ],
+    tools: [WEATHER],
+    stream: true,
+  }, envWith());
+  assert.equal(request.url, "https://api.lk888.ai/v1/messages");
+  assert.equal(request.body.model, "op-5-5");
+  assert.equal(request.body.stream, true);
+  assert.equal(request.body.tools[0].name, "get_weather");
+  assert.equal(request.body.tool_choice, undefined);
+  assert.deepEqual(request.body.messages[0].content[1], {
+    type: "image",
+    source: { type: "base64", media_type: "image/png", data: PNG },
+  });
+  assert.equal(request.body.messages[1].content.some((part) => part.type === "tool_use" && part.name === "get_weather"), true);
+  assert.equal(request.body.messages[2].content[0].type, "tool_result");
+  assert.equal(request.body.messages[2].content[0].tool_use_id, "tooluse_1");
+  assert.equal(request.url.includes("chat/completions"), false);
+});
+
+test("an openai chat call can carry tools, an image_url, and stream", () => {
+  const request = lk666ChatRequest({
+    model: "deepseek-v4-flash",
+    protocol: "openai",
+    stream: true,
+    tool_choice: "required",
+    tools: [WEATHER],
+    messages: [{ role: "user", content: [{ type: "text", text: "看" }, { type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } }] }],
+  }, envWith());
+  assert.equal(request.url, "https://api.lk888.ai/v1/chat/completions");
+  assert.equal(request.body.stream, true);
+  assert.equal(request.body.tool_choice, "required");
+  assert.equal(request.body.messages[0].content[1].type, "image_url");
+  assert.equal(request.body.tools[0].type, "function");
+});
+
+test("a tool_use reply and an anthropic stream are answers", async () => {
+  const tools = await sendLk666Chat({ messages: HELLO, tools: [WEATHER] }, envWith(), async () => jsonReply({
+    content: [{ type: "tool_use", id: "tooluse_1", name: "get_weather", input: { city: "上海" } }],
+    stop_reason: "tool_use",
+  }));
+  assert.equal(tools.ok, true);
+  assert.equal(tools.text, "");
+  assert.deepEqual(tools.toolCalls, [{ id: "tooluse_1", name: "get_weather", arguments: "{\"city\":\"上海\"}" }]);
+
+  const sse = [
+    "event: message_start",
+    "data: {\"type\":\"message_start\"}",
+    "",
+    "event: content_block_delta",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"好\"}}",
+    "",
+    "event: message_delta",
+    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+    "",
+  ].join("\n");
+  const streamed = await sendLk666Chat({ messages: HELLO, stream: true }, envWith(), async () => ({
+    ok: true,
+    status: 200,
+    text: async () => sse,
+  }));
+  assert.equal(streamed.ok, true);
+  assert.equal(streamed.text, "好");
+  assert.equal(streamed.toolCalls, undefined);
+});

@@ -1,7 +1,9 @@
 /** 灵启途 public hosts.
  * Hosted chat is a direct call to the domestic origin. That process holds the company
- * key, answers the turn, and keeps the conversation. The US host remains for the desktop
- * harness and the account computer; hosted chat does not call it.
+ * key, answers the turn, and keeps the conversation. The desktop harness sends
+ * conversation, screen, and operation data to the same domestic model API.
+ * The US host remains in the tree as backup and is not the default path. Hosted
+ * chat does not call it.
  * Alipay's browser return is an https URL. lingqitu://pay/success is only the
  * in-app follow-up and is not sent to Alipay. */
 
