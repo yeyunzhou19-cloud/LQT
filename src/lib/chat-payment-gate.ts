@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { accountPaid, canStartChat, type PaymentAccount } from "../../shared/payment-gate";
 
-/** null until the account service answers. A missing answer does not pretend the account is unpaid. */
+/** null until the account service answers. Chat waits; a missing answer is not labeled unpaid. */
 let current: PaymentAccount | null = null;
 const listeners = new Set<() => void>();
 
@@ -36,14 +36,23 @@ export function subscribePaymentGate(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Confirmed unpaid accounts cannot send. An unknown account service is not this block. */
-export function chatSendBlocked(): boolean {
+export function paymentGateAnswered(): boolean {
+  return current !== null;
+}
+
+/** The account service said this account has never been granted quota. */
+export function chatAccountUnpaid(): boolean {
   return current !== null && !accountPaid(current);
 }
 
-/** Hosted chat, including the in-app note, needs a granted balance. */
+/** Unpaid accounts, a spent balance, and an account service that has not answered yet cannot send. */
+export function chatSendBlocked(): boolean {
+  return current === null || !canStartChat(current);
+}
+
+/** Hosted chat, including the in-app note, uses the same rule as the composer. */
 export function hostedChatBlocked(): boolean {
-  return current !== null && !canStartChat(current);
+  return chatSendBlocked();
 }
 
 export function ownEnginesOpen(): boolean {

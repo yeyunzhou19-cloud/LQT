@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
+import { notePaymentGate, resetPaymentGate } from "@/lib/chat-payment-gate";
 
 const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
@@ -43,6 +44,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  notePaymentGate({ turns: 70, total: 70 });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   for (const id of drafts) restoreComposerDraft(id, { text: "", attachments: [] });
@@ -52,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetPaymentGate();
   flushSync(() => root.unmount());
   container.remove();
   for (const id of drafts) restoreComposerDraft(id, { text: "", attachments: [] });

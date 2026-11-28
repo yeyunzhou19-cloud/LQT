@@ -7,7 +7,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildErrorPage, desktopViewerErrorPage } from "./error-pages.mjs";
 import { startCua, stopCua, registerCuaIpc, requestComputerUse, setCuaStateListener, grantLocalComputer } from "./cua.mjs";
-import { readLocalExecutionOptIn } from "./local-execution-opt-in.mjs";
 import { createAndroidDeviceController } from "./android-device.mjs";
 import { finishSpeech, speechBusy, startSpeech, stopSpeech } from "./speech.mjs";
 import { installTalk, isTalkPanel } from "./talk-main.mjs";
@@ -2942,10 +2941,8 @@ app.whenReady().then(async () => {
     page: event => senderIsLocal(event) ? "local" : cloudPageAsking(event) ?? (workspaceSenderAllowed(event, mainWindow?.webContents, environmentsState, rendererOrigin()) ? "server" : null) });
   talk.start({ globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer", starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir });
   // Before the window, so the harness has the CUA descriptor on first render.
-  let localExecutionOptedIn = process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1";
-  if (!localExecutionOptedIn) {
-    try { localExecutionOptedIn = readLocalExecutionOptIn(app.getPath("userData")); } catch { localExecutionOptedIn = false; }
-  }
+  // The opt-in file is not a session. Smoke may start the driver; a paid signed-in page resumes it later.
+  const localExecutionOptedIn = process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1";
   cuaReady =
     !desktopRemoteAccess && (process.platform === "darwin" || process.platform === "linux" || process.platform === "win32")
       ? startCua({ optedIn: localExecutionOptedIn }).catch((e) => {

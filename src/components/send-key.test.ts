@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group, InstanceInfo } from "@/state/store";
 import { SEND_KEYS, type SendKey } from "@/lib/send-key";
+import { notePaymentGate, resetPaymentGate } from "@/lib/chat-payment-gate";
 import type { ApprovalModeSelector } from "./ApprovalModeSelector";
 import type { ModelPicker } from "./ModelPicker";
 
@@ -100,6 +101,7 @@ function expectSendKey(mode: SendKey, input: () => HTMLTextAreaElement, sent: ()
 }
 
 beforeEach(() => {
+  notePaymentGate({ turns: 70, total: 70 });
   fixture.dispatch.mockClear();
   vi.mocked(api).mockClear();
   fixture.instances = [];
@@ -113,6 +115,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  resetPaymentGate();
   flushSync(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";

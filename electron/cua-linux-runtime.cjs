@@ -485,6 +485,9 @@ function createUnavailableLinuxRuntime({
     async initialize() {
       return connection;
     },
+    async suspend() {
+      return connection;
+    },
     async enable() {
       return connection;
     },
@@ -874,8 +877,9 @@ function createLinuxCuaRuntime({
   };
 
   return Object.freeze({
-    async initialize() {
-      enabled = preferenceStore.read();
+    async initialize({ fromPreference = true } = {}) {
+      if (quitting) return connection;
+      enabled = fromPreference ? preferenceStore.read() : false;
       return enabled
         ? start()
         : unavailable(
@@ -883,6 +887,9 @@ function createLinuxCuaRuntime({
             "opt-in-required",
             "Local control is off until you enable the beta.",
           );
+    },
+    async suspend() {
+      return stop();
     },
     async enable() {
       enabled = true;

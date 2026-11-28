@@ -37,7 +37,7 @@ export function LinuxLocalControl() {
 
   const run = async (action: "enable" | "disable" | "retry") => {
     if (!window.ogb?.localControl) return;
-    if (action === "enable") {
+    if (action === "enable" || action === "retry") {
       const gate = await allowLocalExecutionTurnOn();
       if (!gate.ok) {
         if (gate.message) setError(gate.message);

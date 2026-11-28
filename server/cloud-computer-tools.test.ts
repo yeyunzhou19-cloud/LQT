@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { resetAccountComputers, shareAccountComputer } from "./account-computer.ts";
 import { setComputerUseDecider } from "./computer-use.ts";
 import type { AppConfig } from "./config.ts";
+import { CLOUD_DELETE_HOLD_MS } from "./cloud-computer-delete.ts";
+import { COMPUTER_PROXY_TIMEOUT_MS, HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
 
 const jpeg = "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==";
 let server: Server;
@@ -72,13 +74,14 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-const rpc = (request: unknown, gate: { held: boolean; reason?: "person"; blockedReason?: string } = { held: false }, signal = new AbortController().signal) => {
+const rpc = (request: unknown, gate: { held: boolean; reason?: "person"; blockedReason?: string } = { held: false }, signal = new AbortController().signal, extra: { confirmDelete?: (command: string, signal: AbortSignal) => Promise<boolean> } = {}) => {
   let gated = 0;
   let checks = 0;
   const done = tools.cloudComputerRpc(request as never, {
     cfg, boxId: () => instanceId, signal,
     gate: async () => { gated++; return gate; },
     assertActive: () => { checks++; },
+    ...extra,
   });
   return { done, gated: () => gated, checks: () => checks };
 };
@@ -285,6 +288,56 @@ describe("cloud computer tools", () => {
 
   it("does not run a delete on the cloud computer", async () => {
     const result = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "rm -rf /tmp/notes" } } }).done as { isError?: boolean; content: Array<{ text?: string }> };
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("点头");
+    expect(commands()).toEqual([]);
+  });
+
+  it("keeps a delete's wait under the computer proxy and longer than an ordinary call", () => {
+    const budget = tools.cloudComputerExecBudgetMs("exec", { command: "rm /tmp/notes" });
+    expect(budget).toBeGreaterThan(HARNESS_CALL_BUDGET_MS);
+    expect(budget).toBeGreaterThan(CLOUD_DELETE_HOLD_MS);
+    expect(budget).toBeLessThan(COMPUTER_PROXY_TIMEOUT_MS);
+    expect(tools.cloudComputerExecBudgetMs("exec", { command: "true" })).toBe(HARNESS_CALL_BUDGET_MS);
+  });
+
+  it("runs a cloud delete only after the nod, including a background delete", async () => {
+    const refused = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "rm /tmp/notes" } } }, { held: false }, new AbortController().signal, {
+      confirmDelete: async () => false,
+    }).done as { isError?: boolean; content: Array<{ text?: string }> };
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]?.text).toContain("点头");
+    expect(commands()).toEqual([]);
+
+    const allowed = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "rm /tmp/notes" } } }, { held: false }, new AbortController().signal, {
+      confirmDelete: async (command) => {
+        expect(commands()).toEqual([]);
+        expect(command).toBe("rm /tmp/notes");
+        return true;
+      },
+    }).done as { isError?: boolean };
+    expect(allowed.isError).not.toBe(true);
+    expect(commands().some((call) => call.command.includes("rm /tmp/notes"))).toBe(true);
+
+    calls.length = 0;
+    const background = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "rm /tmp/notes", background: true } } }, { held: false }, new AbortController().signal, {
+      confirmDelete: async () => {
+        expect(commands()).toEqual([]);
+        return true;
+      },
+    }).done as { isError?: boolean };
+    expect(background.isError).not.toBe(true);
+    expect(commands().some((call) => call.command.includes("rm /tmp/notes"))).toBe(true);
+  });
+
+  it("does not run a delete after the call is aborted", async () => {
+    const controller = new AbortController();
+    const result = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "rm /tmp/notes" } } }, { held: false }, controller.signal, {
+      confirmDelete: async (_command, signal) => {
+        controller.abort();
+        return signal.aborted ? false : true;
+      },
+    }).done as { isError?: boolean; content: Array<{ text?: string }> };
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("点头");
     expect(commands()).toEqual([]);

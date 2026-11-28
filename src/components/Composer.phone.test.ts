@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
+import { notePaymentGate, resetPaymentGate } from "@/lib/chat-payment-gate";
 import { setCallMode } from "@/lib/call-mode";
 
 const fixture = vi.hoisted(() => ({
@@ -68,6 +69,7 @@ function openPlus() {
 }
 
 beforeEach(() => {
+  notePaymentGate({ turns: 70, total: 70 });
   fixture.advanced = false;
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 767.98px"), addEventListener() {}, removeEventListener() {} }));
   fixture.liveCall = null;
@@ -82,6 +84,7 @@ beforeEach(() => {
   root = createRoot(container);
 });
 afterEach(() => {
+  resetPaymentGate();
   flushSync(() => root.unmount());
   container.remove();
   document.body.innerHTML = "";

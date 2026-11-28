@@ -53,6 +53,15 @@ export const CLOUD_COMPUTER_COPY_LATE = "The copy did not finish within 9 minute
 const COPY_TOOLS = new Set(["copy_from_computer", "copy_to_computer"]);
 export const cloudComputerCallBudgetMs = (name: unknown): number =>
   typeof name === "string" && COPY_TOOLS.has(name) ? COMPUTER_COPY_BUDGET_MS : HARNESS_CALL_BUDGET_MS;
+/** A delete waits on a person. The wait fits under the computer proxy, and the command still has time after the nod. */
+export const CLOUD_DELETE_CALL_BUDGET_MS = COMPUTER_COPY_BUDGET_MS;
+const execDeletes = (name: unknown, args: unknown): boolean => {
+  if (name !== "exec" || !args || typeof args !== "object" || Array.isArray(args)) return false;
+  const command = (args as { command?: unknown }).command;
+  return typeof command === "string" && nodCategory(name, command) === "delete";
+};
+export const cloudComputerExecBudgetMs = (name: unknown, args: unknown): number =>
+  execDeletes(name, args) ? CLOUD_DELETE_CALL_BUDGET_MS : cloudComputerCallBudgetMs(name);
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const buttons: Record<string, number> = { left: 1, middle: 2, right: 3 };
 const scrollButtons: Record<string, number> = { up: 4, down: 5, left: 6, right: 7 };
@@ -77,6 +86,9 @@ export type CloudComputerResult = {
   isError?: boolean;
 };
 
+/** True only after the person has allowed this delete. Absent means the delete does not run. */
+export type ConfirmCloudDelete = (command: string, signal: AbortSignal) => Promise<boolean>;
+
 /** The caller has already checked the arguments and the person's control. `folder` is the bot's working folder for this turn. */
 export async function runCloudComputerTool(
   cfg: AppConfig,
@@ -85,6 +97,7 @@ export async function runCloudComputerTool(
   args: Record<string, unknown>,
   signal: AbortSignal,
   folder?: string | null,
+  confirmDelete?: ConfirmCloudDelete,
 ): Promise<CloudComputerResult> {
   const problem = cloudComputerCallProblem(name, args);
   if (problem) return { isError: true, content: [{ type: "text", text: problem }] };
@@ -113,7 +126,7 @@ export async function runCloudComputerTool(
           return { image: shot.png };
         },
         act: async (toolName, toolArgs) => {
-          const performed = await runCloudComputerTool(cfg, boxId, toolName, toolArgs, signal, folder);
+          const performed = await runCloudComputerTool(cfg, boxId, toolName, toolArgs, signal, folder, confirmDelete);
           const text = performed.content.find((part) => part.type === "text");
           return { ok: performed.isError !== true, text: text && "text" in text ? text.text : "" };
         },
@@ -125,7 +138,8 @@ export async function runCloudComputerTool(
   }
   const a = args;
   if (name === "exec" && nodCategory(name, String(a.command)) === "delete") {
-    return { isError: true, content: [{ type: "text", text: DELETE_NEEDS_NOD }] };
+    const allowed = confirmDelete ? await confirmDelete(String(a.command), signal) : false;
+    if (!allowed || signal.aborted) return { isError: true, content: [{ type: "text", text: DELETE_NEEDS_NOD }] };
   }
   const mouse = `xdotool mousemove --sync ${a.x} ${a.y}`;
   let command: string;
@@ -164,6 +178,8 @@ export async function cloudComputerRpc(
     signal: AbortSignal;
     /** The whole call, the gate's wait included, answers within this. */
     budgetMs?: number;
+    /** A delete runs only when this resolves true. Missing it refuses the delete. */
+    confirmDelete?: ConfirmCloudDelete;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
   const started = Date.now();
@@ -175,7 +191,7 @@ export async function cloudComputerRpc(
   const params = (request.params && typeof request.params === "object" ? request.params : {}) as { name?: unknown; arguments?: unknown };
   const args = params.arguments ?? {};
   const copy = typeof params.name === "string" && COPY_TOOLS.has(params.name);
-  const deadline = started + (deps.budgetMs ?? cloudComputerCallBudgetMs(params.name));
+  const deadline = started + (deps.budgetMs ?? cloudComputerExecBudgetMs(params.name, args));
   const problem = cloudComputerCallProblem(params.name, args);
   if (problem) return { isError: true, content: [{ type: "text", text: problem }] };
   const control = await deps.gate();
@@ -187,7 +203,7 @@ export async function cloudComputerRpc(
   const late = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
   let result: CloudComputerResult;
   try {
-    result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, args as Record<string, unknown>, AbortSignal.any([deps.signal, late]), deps.folder?.());
+    result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, args as Record<string, unknown>, AbortSignal.any([deps.signal, late]), deps.folder?.(), deps.confirmDelete);
   } catch (error) {
     if (!late.aborted || deps.signal.aborted) throw error;
     return { isError: true, content: [{ type: "text", text: commandLateText(params.name, args) ?? (copy ? CLOUD_COMPUTER_COPY_LATE : CLOUD_COMPUTER_LATE) }] };
