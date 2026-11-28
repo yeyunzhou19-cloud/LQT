@@ -4,7 +4,12 @@
  * can continue it on another device. The key is LINGQITU_LK666_KEY, or LK666_API_KEY
  * when that is empty, and is read from the environment only. Account routes still start
  * when the key is unset; a chat then answers that cloud chat is unavailable.
- * The US host is not called from this path. Desktop harness calls stay on that host.
+ * The US host is not called from hosted chat. Desktop harness calls
+ * (POST /api/cloud/harness and POST /api/cloud/screen) arrive with the session
+ * or a Shenzhen pass. This process then calls the domestic model API with
+ * LINGQITU_LK666_KEY, or LK666_API_KEY when that is empty. The task body stays
+ * empty. A turn settle with `reached: true` charges the frozen unit and stores
+ * no conversation.
  * Checkout stays closed (`GET /api/packages` returns `payments: false`). A notify can be signature-checked,
  * and while payments are closed it does not mark an order paid, grant quota, or return a pay URL.
  * LINGQITU_ALIPAY_PUBLIC_KEY, when set to an RSA public key, verifies a one-shot notify; unset, every
@@ -69,7 +74,7 @@
  * no granted row. A stored row is the category, the outcome, and the time. Conversation text, screenshots,
  * and other payloads on the request are not stored. */
 
-import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { alipayCredentials, alipayPublicKey, alipayTradePagePayUrl, notifyFields, recurringNotify, verifyAlipayNotify } from "../alipay.mjs";
 import { deleteShenzhenAccount } from "../account-delete.mjs";
@@ -77,11 +82,12 @@ import { idleWindow } from "../computer-power.mjs";
 import { createMockComputerProvider, domesticComputerPage } from "../domestic-computer.mjs";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
-import { PASS_TTL_MS, privateKey, publicKey, readAwake, readUsage, signPass } from "../pass.mjs";
+import { PASS_TTL_MS, privateKey, publicKey, readAwake, readPass, readUsage, signPass } from "../pass.mjs";
 import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
+import { domesticComputerAction, domesticHarnessCall } from "../lk666-desktop.mjs";
 import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "../lk666.mjs";
@@ -727,6 +733,69 @@ function signedUser(authorization) {
   return user ? { user } : { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
 }
 
+function modelEnv(env) {
+  return { ...process.env, ...(env && typeof env === "object" ? env : {}) };
+}
+
+function passNote(token, now) {
+  const secret = payKeys().pass;
+  if (!secret || typeof token !== "string" || !token) return null;
+  return readPass(createPublicKey(secret), token.replace(/^Bearer /, ""), now);
+}
+
+/** A desktop model call. The bearer may be the session or the pass. A pass in
+ * `x-lingqitu-pass` is the per-call note. The company key is never read from the body. */
+function desktopNote(authorization, passHeader, now) {
+  const bearer = passNote(String(authorization ?? "").replace(/^Bearer /, ""), now);
+  const header = passNote(passHeader, now);
+  if (bearer && (bearer.kind === "turn" || bearer.kind === "helper")) return bearer;
+  const user = userFrom(authorization);
+  if (user && header && header.uid === user.id && (header.kind === "turn" || header.kind === "helper")) return header;
+  return null;
+}
+
+function spendPass(note) {
+  const task = tasks.get(note.tid);
+  if (!task || task.userId !== note.uid || task.kind !== note.kind) return 401;
+  if (task.status !== "running") return 409;
+  if (!Number.isInteger(note.n) || note.n < 0 || note.n >= (task.calls ?? 1)) return 401;
+  if (!Array.isArray(task.proxied)) task.proxied = [];
+  if (task.proxied.includes(note.n)) return 409;
+  task.proxied.push(note.n);
+  return 0;
+}
+
+/** Desktop harness and screen calls. Null for every other route.
+ * The company key stays in `env`. The task is not given the conversation. */
+export async function handleDesktopModel(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch, pass = "" } = {}) {
+  const harness = method === "POST" && path === "/api/cloud/harness";
+  const screen = method === "POST" && path === "/api/cloud/screen";
+  if (!harness && !screen) return null;
+  const record = body && typeof body === "object" && !Array.isArray(body) ? body : null;
+  if (!record) return { status: 400, body: { ok: false, message: "网络错误，稍后重试" } };
+  const note = desktopNote(authorization, pass, now);
+  if (!note) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
+  const runtime = modelEnv(env);
+  if (!lk666Key(runtime)) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
+  const spent = spendPass(note);
+  if (spent) return { status: spent, body: { ok: false, message: "网络错误，稍后重试" } };
+  if (screen) {
+    let action = null;
+    try { action = await domesticComputerAction(record, runtime, fetchImpl); } catch { action = null; }
+    if (!action || typeof action !== "object") return { status: 502, body: { ok: false, message: "看屏幕的决定还没有接上。这一步没有点击，也没有打字。" } };
+    return { status: 200, body: { ok: true, action: redactLk666Secret(action, lk666Key(runtime)) } };
+  }
+  let result;
+  try { result = await domesticHarnessCall(record, runtime, fetchImpl); } catch { result = null; }
+  if (!result?.ok) return { status: result?.status || 502, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
+  return {
+    status: 200,
+    type: "raw",
+    contentType: result.contentType,
+    body: redactLk666Secret(result.body, lk666Key(runtime)),
+  };
+}
+
 /** Hosted chat and the domestic archive. Null for every other route.
  * The model call uses the company key in `env` and `fetchImpl`. A caller-supplied model is refused.
  * Screen and operation fields on the body are not forwarded. */
@@ -1302,7 +1371,10 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     if (method === "POST" && taskMatch[2] === "settle") {
       if (task.kind === "video") return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
       task.status = "done";
-      if (task.hold > 0 && !task.billed) release(task, 0, now);
+      if (task.kind === "turn" && body && body.reached === true && task.hold > 0 && !task.billed) {
+        release(task, task.hold, now);
+        task.billed = true;
+      } else if (task.hold > 0 && !task.billed) release(task, 0, now);
       return { status: 200, body: { ok: true, task: view() } };
     }
     if (method === "GET") return { status: 200, body: { ok: true, task: view() } };
@@ -1397,7 +1469,12 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     const rate = Number.isInteger(awakeMsPerUnit) && awakeMsPerUnit > 0 ? awakeMsPerUnit : null;
     const now = Date.now();
     const media = createDomesticMedia(env);
-    let result = await handleDomesticChat(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { env });
+    const passHeader = request.headers["x-lingqitu-pass"];
+    let result = await handleDesktopModel(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
+      env,
+      pass: typeof passHeader === "string" ? passHeader : "",
+    });
+    result ??= await handleDomesticChat(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { env });
     result ??= await handleDomesticVideo(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { media });
     result ??= handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
       testPhoneCodes,
@@ -1421,11 +1498,13 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     }
     const text = result.type === "text";
     const html = result.type === "html";
+    const bytes = result.type === "raw";
     response.writeHead(result.status, {
-      "content-type": html ? "text/html; charset=utf-8" : text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
+      "content-type": result.contentType
+        ?? (html ? "text/html; charset=utf-8" : text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8"),
       ...cors,
     });
-    response.end(html || text ? String(result.body) : JSON.stringify(result.body));
+    response.end(bytes || html || text ? String(result.body ?? "") : JSON.stringify(result.body));
   });
   server.on("close", () => { clearInterval(computerClock); void store.close(); });
   server.listen(port, "127.0.0.1");

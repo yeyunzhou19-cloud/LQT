@@ -1,4 +1,7 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderInstance } from "../contracts.ts";
 import { LINGQITU_QUOTA_SPENT, LINGQITU_UNPAID } from "../../shared/lingqitu-service.ts";
@@ -6,17 +9,20 @@ import { recordEvents } from "../testing/events.ts";
 import { createLingqituPasses, createLingqituRuntime, LingqituDriver } from "./lingqitu.ts";
 
 const SESSION = "a".repeat(64);
-type Seen = { method: string; path: string; authorization?: string; body: Record<string, unknown> };
-const stream = (res: ServerResponse, output: Array<Record<string, unknown>>) => {
-  const events = [
-    { type: "response.created", response: { id: "resp_1", model: "lingqitu-us" } },
-    ...output.map((item, index) => ({ type: "response.output_item.done", output_index: index, item })),
-    { type: "response.completed", response: { id: "resp_1", model: "lingqitu-us", status: "completed", usage: { input_tokens: 5, output_tokens: 2 } } },
-  ];
-  res.writeHead(200, { "content-type": "text/event-stream" });
-  res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
-};
-const said = (text: string) => ({ type: "message", id: "msg_1", role: "assistant", content: [{ type: "output_text", text }] });
+const KEY = "fixture-lk666-key";
+type Seen = { method: string; path: string; authorization?: string; pass?: string; body: Record<string, unknown> };
+const said = (text: string) => ({ choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }] });
+const called = (name: string, id: string) => ({
+  choices: [{
+    index: 0,
+    message: {
+      role: "assistant",
+      content: "",
+      tool_calls: [{ id, type: "function", function: { name, arguments: "{}" } }],
+    },
+    finish_reason: "tool_calls",
+  }],
+});
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
@@ -33,6 +39,7 @@ describe("灵启途 driver", () => {
   let rounds: Array<(res: ServerResponse) => void>;
   let instances: ProviderInstance[];
   let issued: string[];
+  let restoreEnv = () => {};
 
   beforeEach(async () => {
     seen = [];
@@ -46,7 +53,14 @@ describe("灵启途 driver", () => {
     server = createServer(async (req, res) => {
       let text = "";
       for await (const chunk of req) text += chunk;
-      const entry: Seen = { method: req.method ?? "", path: req.url ?? "", authorization: req.headers.authorization, body: text ? JSON.parse(text) : {} };
+      const passHeader = req.headers["x-lingqitu-pass"];
+      const entry: Seen = {
+        method: req.method ?? "",
+        path: req.url ?? "",
+        authorization: req.headers.authorization,
+        pass: typeof passHeader === "string" ? passHeader : undefined,
+        body: text ? JSON.parse(text) : {},
+      };
       seen.push(entry);
       const passFor = (taskId: string) => {
         const pass = `pass-${taskId}-${issued.length}`;
@@ -61,11 +75,15 @@ describe("灵启途 driver", () => {
       const pass = entry.path.match(/^\/api\/cloud\/tasks\/(t\d+)\/pass$/);
       if (pass) return json(res, 200, { ok: true, pass: passFor(pass[1]) });
       if (/^\/api\/cloud\/tasks\/t\d+\/settle$/.test(entry.path)) return json(res, 200, { ok: true });
-      if (entry.path === "/v1/responses") {
-        if (!issued.includes(entry.authorization?.replace(/^Bearer /, "") ?? "")) return json(res, 401, { error: "pass" });
+      if (entry.path === "/api/board" && entry.method === "GET") {
+        return json(res, 200, { ok: true, tasks: [], turns: quotaLeft ? 1 : 0, total: unpaid ? 0 : 70, paid: !unpaid });
+      }
+      if (entry.path === "/api/cloud/harness") {
+        if (entry.authorization !== `Bearer ${SESSION}`) return json(res, 401, { error: "session" });
+        if (!entry.pass || !issued.includes(entry.pass)) return json(res, 401, { error: "pass" });
         const next = rounds.shift();
         if (next) return next(res);
-        return stream(res, [said("好的。")]);
+        return json(res, 200, said("好的。"));
       }
       json(res, 404, {});
     });
@@ -73,9 +91,16 @@ describe("灵启途 driver", () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("fixture address missing");
     base = `http://127.0.0.1:${address.port}`;
+    const previousKey = process.env.LINGQITU_LK666_KEY;
+    process.env.LINGQITU_LK666_KEY = KEY;
+    restoreEnv = () => {
+      if (previousKey === undefined) delete process.env.LINGQITU_LK666_KEY;
+      else process.env.LINGQITU_LK666_KEY = previousKey;
+    };
   });
 
   afterEach(async () => {
+    restoreEnv();
     await Promise.all(instances.map(instance => instance.dispose()));
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
@@ -97,7 +122,7 @@ describe("灵启途 driver", () => {
   });
 
   it("opens one task per turn, spends a fresh pass on every model call and settles when the turn ends", async () => {
-    rounds.push(res => stream(res, [{ type: "function_call", id: "fc_1", call_id: "c1", name: "no_such_tool", arguments: "{}" }]));
+    rounds.push(res => json(res, 200, called("no_such_tool", "c1")));
     const instance = await create();
     const recorder = recordEvents(instance.adapter);
     try {
@@ -106,39 +131,93 @@ describe("灵启途 driver", () => {
       await expect.poll(() => toPay().some(entry => entry.path.endsWith("/settle"))).toBe(true);
     } finally { recorder.stop(); }
     expect(toPay().map(entry => `${entry.method} ${entry.path}`)).toEqual([
-      "POST /api/cloud/tasks", "POST /api/cloud/tasks/t1/pass", "POST /api/cloud/tasks/t1/settle",
+      "POST /api/cloud/tasks",
+      "POST /api/cloud/harness",
+      "POST /api/cloud/tasks/t1/pass",
+      "POST /api/cloud/harness",
+      "POST /api/cloud/tasks/t1/settle",
     ]);
     expect(toPay().every(entry => entry.authorization === `Bearer ${SESSION}`)).toBe(true);
     expect(toPay()[0].body).toEqual({ messages: [] });
-    const calls = seen.filter(entry => entry.path === "/v1/responses");
-    expect(calls.map(entry => entry.authorization)).toEqual(issued.map(pass => `Bearer ${pass}`));
-    expect(calls.every(entry => entry.body.model === "lingqitu-us" && entry.body.store === false && entry.body.stream === true)).toBe(true);
-    expect(calls.every(entry => !("reasoning" in entry.body))).toBe(true);
-    expect(calls[1].body.input).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: "function_call", call_id: "c1" }),
-      expect.objectContaining({ type: "function_call_output", call_id: "c1" }),
-    ]));
+    const calls = seen.filter(entry => entry.path === "/api/cloud/harness");
+    expect(calls.map(entry => entry.pass)).toEqual(issued);
+    expect(calls.every(entry => !("model" in entry.body) && entry.body.stream === true)).toBe(true);
+    expect(JSON.stringify(seen).includes(KEY)).toBe(false);
+    expect(seen.some(entry => entry.path.startsWith("/v1/") || entry.path.includes("computer-use"))).toBe(false);
+    expect(JSON.stringify(calls[1]?.body)).toContain("c1");
+    expect(toPay().at(-1)?.body).toEqual({ reached: true });
   });
 
-  it("shows an image the hosted image tool made as the turn's image", async () => {
-    rounds.push(res => stream(res, [
-      { type: "image_generation_call", id: "ig_1", status: "completed", result: PIXEL, revised_prompt: "a red dot" },
-      said("画好了。"),
-    ]));
+  it("sends a picture on the domestic messages path", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lingqitu-image-"));
+    const path = join(dir, "dot.png");
+    const bytes = Buffer.from(PIXEL, "base64");
+    writeFileSync(path, bytes);
     const instance = await create();
     const recorder = recordEvents(instance.adapter);
     try {
-      await instance.adapter.sendTurn({ threadId: "th", text: "画一个红点" });
+      await instance.adapter.sendTurn({ threadId: "th", text: "看这张图", images: [{ path, mime: "image/png", bytes: bytes.length }] });
       await recorder.until(event => event.type === "turn.completed");
     } finally { recorder.stop(); }
-    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "assistant_image", data: PIXEL, alt: "a red dot" }));
-    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "assistant_text", text: "画好了。" }));
+    const call = seen.find(entry => entry.path === "/api/cloud/harness");
+    expect(call?.authorization).toBe(`Bearer ${SESSION}`);
+    expect(call?.pass).toBe(issued[0]);
+    expect(JSON.stringify(call?.body)).toContain(PIXEL);
+    expect(JSON.stringify(call?.body)).toContain("image_url");
+    expect(JSON.stringify(seen).includes(KEY)).toBe(false);
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "assistant_text", text: "好的。" }));
+    expect(seen.some(entry => entry.path.startsWith("/v1/") || entry.path.includes("computer-use"))).toBe(false);
+  });
+
+  it("shows OP-5.5 only after the account has paid, and auto-route keeps the product name", async () => {
+    const instance = await create();
+    expect(instance.models.options.map(option => option.id)).toEqual(["lingqitu-us"]);
+    await instance.snapshot();
+    expect(instance.models).toEqual({
+      default: "lingqitu-us",
+      options: [
+        { id: "lingqitu-us", label: "灵启途" },
+        { id: "op-5-5", label: "OP-5.5" },
+      ],
+    });
+    unpaid = true;
+    await instance.snapshot();
+    expect(instance.models.options.map(option => option.label)).toEqual(["灵启途"]);
+  });
+
+  it("sends a manual catalog id instead of auto-routing", async () => {
+    const instance = await create();
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: "th", text: "你好", model: "hk-5-5" });
+      await recorder.until(event => event.type === "turn.completed");
+    } finally { recorder.stop(); }
+    const calls = seen.filter(entry => entry.path === "/api/cloud/harness");
+    expect(calls[0]?.body.model).toBe("hk-5-5");
+    expect(calls[0]?.authorization).toBe(`Bearer ${SESSION}`);
+    expect(calls[0]?.pass).toBe(issued[0]);
+    expect(JSON.stringify(seen).includes(KEY)).toBe(false);
+  });
+
+  it("does not send the company key even when the environment has one", () => {
+    const source = [
+      readFileSync(new URL("./lingqitu.ts", import.meta.url), "utf8"),
+      readFileSync(new URL("../computer-use-client.ts", import.meta.url), "utf8"),
+    ].join("\n");
+    expect(source.includes("LINGQITU_LK666_KEY")).toBe(false);
+    expect(source.includes("LK666_API_KEY")).toBe(false);
+    expect(source.includes("api.lk888.ai")).toBe(false);
+    expect(source.includes("api.openai.com")).toBe(false);
   });
 
   it("runs helper text outside any turn on its own helper task", async () => {
     const instance = await create();
     expect(await instance.generateText?.("给这段对话起个标题")).toBe("好的。");
-    expect(toPay()).toEqual([expect.objectContaining({ path: "/api/cloud/tasks", body: { kind: "helper", messages: [] } })]);
+    expect(toPay().map(entry => entry.path)).toEqual(["/api/cloud/tasks", "/api/cloud/harness"]);
+    expect(toPay()[0].body).toEqual({ kind: "helper", messages: [] });
+    expect(toPay()[1].authorization).toBe(`Bearer ${SESSION}`);
+    expect(toPay()[1].pass).toBe(issued[0]);
+    expect(JSON.stringify(seen).includes(KEY)).toBe(false);
   });
 
   it("stays unavailable and spends nothing while signed out", async () => {
@@ -165,7 +244,7 @@ describe("灵启途 driver", () => {
       await recorder.until(event => event.type === "turn.completed");
       expect(JSON.stringify(recorder.events)).toContain(LINGQITU_UNPAID);
     } finally { recorder.stop(); }
-    expect(seen.some(entry => entry.path === "/v1/responses")).toBe(false);
+    expect(seen.some(entry => entry.path === "/api/cloud/harness" || entry.path.startsWith("/v1/"))).toBe(false);
   });
 
   it("fails a turn refused for an empty balance with the one line the chat offers to buy on", async () => {
@@ -177,7 +256,7 @@ describe("灵启途 driver", () => {
       await recorder.until(event => event.type === "turn.completed");
       expect(JSON.stringify(recorder.events)).toContain(LINGQITU_QUOTA_SPENT);
     } finally { recorder.stop(); }
-    expect(seen.some(entry => entry.path === "/v1/responses")).toBe(false);
+    expect(seen.some(entry => entry.path === "/api/cloud/harness" || entry.path.startsWith("/v1/"))).toBe(false);
   });
 
   it("asks to sign in again when Shenzhen no longer knows the session", async () => {
