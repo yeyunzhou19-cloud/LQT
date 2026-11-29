@@ -267,7 +267,7 @@ test("local execution stays off until a paid account confirms the screenshot not
   assert.equal(kept.body.notice, LOCAL_SCREENSHOT_NOTICE);
   const removed = await completeAccountDelete(
     handlePay("POST", "/api/account/delete", { confirm: true }, authorization),
-    { fetch: () => Promise.reject(new Error("called")) },
+    { env: {}, fetch: () => Promise.reject(new Error("called")) },
   );
   assert.equal(removed.body.ok, true);
   assert.equal(handlePay("GET", "/api/cloud/local-computer", {}, authorization).status, 401);
@@ -752,7 +752,7 @@ test("desktops share one computer, a re-pair drops the old desktop, and an empty
   assert.deepEqual(after.body.computer.apps, ["browser"]);
 });
 
-test("the domestic computer is one machine: it sleeps, wakes, runs routines, and is deleted with the account", () => {
+test("the domestic computer is one machine: it sleeps, wakes, runs routines, and is deleted with the account", async () => {
   const created = signUp("cloud-pc@b.c");
   const authorization = `Bearer ${created.body.token}`;
   const other = signUp("cloud-pc-other@b.c");
@@ -782,9 +782,33 @@ test("the domestic computer is one machine: it sleeps, wakes, runs routines, and
   assert.equal(listed.body.computer.id, first.body.computer.id);
   assert.equal(JSON.stringify(listed.body).includes(opened.body.frame.token), false);
   const page = handlePay("GET", "/computer", {}, "", at);
+  assert.equal(page.status, 200);
   assert.equal(page.type, "html");
-  assert.match(page.body, /这是这个账号的云电脑/);
+  assert.equal(String(page.body).includes("这是这个账号的云电脑"), false);
+  assert.match(page.body, /打不开这台云电脑/);
+  assert.match(page.body, /\/api\/cloud\/computer\/frame/);
+  assert.equal(String(page.body).includes("innerHTML"), false);
   assert.equal(String(page.body).includes(opened.body.frame.token), false);
+  const slash = handlePay("GET", "/computer/", {}, "", at);
+  assert.equal(slash.status, 200);
+  assert.equal(slash.body, page.body);
+  const missingFrame = handlePay("POST", "/api/cloud/computer/frame", {}, "", at);
+  assert.equal(missingFrame.status, 404);
+  assert.equal(JSON.stringify(missingFrame.body).includes("这是这个账号的云电脑"), false);
+  assert.equal(missingFrame.body.message, "打不开这台云电脑。请从账号里重新打开。");
+  const wrongFrame = handlePay("POST", "/api/cloud/computer/frame", { token: "not-a-valid-token" }, "", at);
+  assert.equal(wrongFrame.status, 404);
+  assert.deepEqual(wrongFrame.body, missingFrame.body);
+  const framed = handlePay("POST", "/api/cloud/computer/frame", { token: opened.body.frame.token }, "", at);
+  assert.equal(framed.status, 200);
+  assert.equal(framed.body.computer.state, "awake");
+  assert.equal(framed.body.computer.os, "linux");
+  assert.deepEqual(framed.body.computer.apps, ["browser"]);
+  assert.match(framed.body.text, /这是这个账号的云电脑/);
+  assert.match(framed.body.text, /醒着/);
+  assert.match(framed.body.text, /Linux/);
+  assert.match(framed.body.text, /浏览器/);
+  assert.equal(JSON.stringify(framed.body).includes(opened.body.frame.token), false);
   const idle = handlePay("GET", "/api/cloud/computer", {}, authorization, at + 10 * 60 * 1000);
   assert.equal(idle.body.computer.state, "asleep");
   assert.equal(idle.body.computer.id, first.body.computer.id);
@@ -793,6 +817,10 @@ test("the domestic computer is one machine: it sleeps, wakes, runs routines, and
   assert.equal(handlePay("GET", "/api/cloud/computer", {}, authorization, at + 10 * 60 * 1000).body.computer.state, "awake");
   assert.equal(handlePay("POST", `/api/cloud/tasks/${task.body.task.id}/settle`, {}, authorization, at + 20 * 60 * 1000).status, 200);
   assert.equal(handlePay("GET", "/api/cloud/computer", {}, authorization, at + 20 * 60 * 1000).body.computer.state, "asleep");
+  const asleep = handlePay("POST", "/api/cloud/computer/frame", { token: opened.body.frame.token }, "", at + 20 * 60 * 1000);
+  assert.equal(asleep.body.computer.state, "asleep");
+  assert.match(asleep.body.text, /休眠/);
+  assert.equal(asleep.body.text.includes("醒着"), false);
   const prompt = "看一眼收件箱";
   const stored = handlePay("PUT", "/api/cloud/computer/routines", {
     routines: [{ id: "once", name: "早报", prompt, botId: "bot", schedule: { type: "once", at: at }, nextRunAt: at, conversation: "不要留下" }],
@@ -803,29 +831,226 @@ test("the domestic computer is one machine: it sleeps, wakes, runs routines, and
   const held = JSON.stringify(handlePay("GET", "/api/cloud/computer/routines", {}, authorization, at + 20 * 60 * 1000).body);
   assert.equal(held.includes(prompt), true);
   assert.equal(held.includes("不要留下"), false);
-  const ran = tickAccountComputers(at + 20 * 60 * 1000);
+  const seen = [];
+  const routineEnv = { LINGQITU_LK666_KEY: "fixture-lk666-key" };
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    seen.push(href);
+    const host = new URL(href).hostname;
+    assert.equal(host === "api.lk888.ai" || host === "api.lk666.ai", true, href);
+    const sent = JSON.parse(init.body);
+    assert.equal(sent.messages.some((message) => message.content === prompt), true);
+    assert.equal(sent.tools, undefined);
+    return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "没有新邮件。" }] }) };
+  };
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at + 20 * 60 * 1000).body.turns, 2);
+  const ran = await tickAccountComputers(at + 20 * 60 * 1000, undefined, { env: routineEnv, fetchImpl });
   assert.equal(ran.some((row) => row.accountId === created.body.user.id && row.computerId === first.body.computer.id && row.routineId === "once"), true);
   assert.equal(accountComputerKept(created.body.user.id).computer.state, "awake");
   assert.equal(accountComputerKept(created.body.user.id).runs.some((row) => row.routineId === "once"), true);
-  const again = tickAccountComputers(at + 20 * 60 * 1000 + 1);
+  assert.deepEqual(seen, ["https://api.lk888.ai/v1/messages"]);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization, at + 20 * 60 * 1000).body.turns, 1);
+  const thread = await handleDomesticChat("GET", "/api/conversations", {}, authorization);
+  const threadId = thread.body.conversations[0].id;
+  const storedThread = await handleDomesticChat("GET", `/api/conversations/${threadId}`, {}, authorization);
+  assert.deepEqual(storedThread.body.conversation.messages.map((turn) => turn.content), [prompt, "没有新邮件。"]);
+  assert.equal(JSON.stringify(storedThread.body).includes("op-5-5"), false);
+  assert.equal(JSON.stringify(storedThread.body).includes("fixture-lk666-key"), false);
+  assert.equal((await handleDomesticChat("GET", "/api/conversations", {}, otherAuth)).body.conversations.length, 0);
+  const again = await tickAccountComputers(at + 20 * 60 * 1000 + 1, undefined, { env: routineEnv, fetchImpl });
   assert.equal(again.some((row) => row.accountId === created.body.user.id), false);
+  assert.equal(seen.length, 1);
   const otherDesktop = handlePay("POST", "/api/cloud/desktops", {}, otherAuth, at);
   credit(other.body.user.id, 1);
   const otherOpen = handlePay("POST", "/api/cloud/computer/open", { desktopId: otherDesktop.body.desktop.id }, otherAuth, at);
   assert.notEqual(otherOpen.body.computer.id, first.body.computer.id);
   const pending = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, at);
-  return completeAccountDelete(pending).then((deleted) => {
-    assert.equal(deleted.body.ok, true);
-    const gone = accountComputerKept(created.body.user.id);
-    assert.equal(gone.computer, null);
-    assert.equal(gone.diskId, null);
-    assert.equal(gone.loginId, null);
-    assert.equal(gone.runs.length, 0);
-    assert.equal(accountComputerKept(other.body.user.id).computer.id, otherOpen.body.computer.id);
-    assert.equal(accountComputerKept(other.body.user.id).diskId !== null, true);
-    const found = handlePay("POST", "/api/support", { tracking: "missing" }, "");
-    assert.equal(JSON.stringify(found.body).includes(prompt), false);
+  const deleted = await completeAccountDelete(pending, { env: {} });
+  assert.equal(deleted.body.ok, true);
+  const gone = accountComputerKept(created.body.user.id);
+  assert.equal(gone.computer, null);
+  assert.equal(gone.diskId, null);
+  assert.equal(gone.loginId, null);
+  assert.equal(gone.runs.length, 0);
+  assert.equal(accountComputerKept(other.body.user.id).computer.id, otherOpen.body.computer.id);
+  assert.equal(accountComputerKept(other.body.user.id).diskId !== null, true);
+  const found = handlePay("POST", "/api/support", { tracking: "missing" }, "");
+  assert.equal(JSON.stringify(found.body).includes(prompt), false);
+});
+
+test("a due routine needs a paid balance, and a failed domestic call refunds the freeze", async () => {
+  const routineEnv = { LINGQITU_LK666_KEY: "fixture-lk666-key" };
+  const hosts = [];
+  const refuse = async (url) => {
+    const href = String(url);
+    hosts.push(new URL(href).hostname);
+    assert.equal(href.includes("api.openai.com") || href.includes("us.vgyryo.com"), false, href);
+    return { ok: false, status: 502, text: async () => "" };
+  };
+  const created = signUp("routine-gate@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const at = clock;
+  credit(created.body.user.id, 1);
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, authorization, at);
+  assert.equal(paired.body.ok, true);
+  const file = join(mkdtempSync(join(tmpdir(), "pay-routine-")), "state.json");
+  const prompt = "看看未付款会不会跑";
+  assert.equal(handlePay("PUT", "/api/cloud/computer/routines", {
+    routines: [{ id: "unpaid", name: "未付款", prompt, botId: "bot", schedule: { type: "once", at }, nextRunAt: at }],
+  }, authorization, at).body.ok, true);
+  savePayState(file);
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  const row = saved.usersById.find(([, user]) => user.id === created.body.user.id);
+  row[1].turns = 0;
+  row[1].total = 0;
+  row[1].packs = [{ id: "credit", kind: "credit", remaining: 0, expiresAt: null }];
+  writeFileSync(file, JSON.stringify(saved));
+  loadPayState(file);
+  const unpaidCalls = [];
+  const skipped = await tickAccountComputers(at, undefined, {
+    env: routineEnv,
+    fetchImpl: async (url) => { unpaidCalls.push(String(url)); throw new Error("unpaid"); },
   });
+  assert.equal(skipped.length, 0);
+  assert.equal(unpaidCalls.length, 0);
+  const unpaidBoard = handlePay("GET", "/api/board", {}, authorization, at);
+  assert.equal(unpaidBoard.body.turns, 0);
+  assert.equal(unpaidBoard.body.tasks.length, 0);
+  assert.equal(handlePay("GET", "/api/cloud/computer/routines", {}, authorization, at).body.routines[0].enabled, true);
+  assert.equal(accountComputerKept(created.body.user.id).runs.length, 0);
+  assert.equal((await handleDomesticChat("GET", "/api/conversations", {}, authorization)).body.conversations.length, 0);
+
+  const spent = signUp("routine-spent@b.c");
+  const spentAuth = `Bearer ${spent.body.token}`;
+  credit(spent.body.user.id, 1);
+  handlePay("POST", "/api/cloud/desktops", {}, spentAuth, at);
+  const firstPrompt = "先跑这一条";
+  const secondPrompt = "额度用完就不要跑";
+  assert.equal(handlePay("PUT", "/api/cloud/computer/routines", {
+    routines: [
+      { id: "first", name: "先", prompt: firstPrompt, botId: "bot", schedule: { type: "once", at }, nextRunAt: at },
+      { id: "second", name: "后", prompt: secondPrompt, botId: "bot", schedule: { type: "once", at }, nextRunAt: at },
+    ],
+  }, spentAuth, at).body.ok, true);
+  const spentCalls = [];
+  const ran = await tickAccountComputers(at, undefined, {
+    env: routineEnv,
+    fetchImpl: async (url, init) => {
+      const href = String(url);
+      spentCalls.push(href);
+      assert.equal(new URL(href).hostname, "api.lk888.ai");
+      assert.equal(JSON.parse(init.body).messages[0].content, firstPrompt);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "先做完了。" }] }) };
+    },
+  });
+  assert.deepEqual(ran.map((item) => item.routineId), ["first"]);
+  assert.deepEqual(spentCalls, ["https://api.lk888.ai/v1/messages"]);
+  assert.equal(handlePay("GET", "/api/board", {}, spentAuth, at).body.turns, 0);
+  const spentThread = await handleDomesticChat("GET", "/api/conversations", {}, spentAuth);
+  assert.equal(spentThread.body.conversations.length, 1);
+  const spentOne = await handleDomesticChat("GET", `/api/conversations/${spentThread.body.conversations[0].id}`, {}, spentAuth);
+  assert.deepEqual(spentOne.body.conversation.messages.map((turn) => turn.content), [firstPrompt, "先做完了。"]);
+  assert.equal(JSON.stringify(spentOne.body).includes(secondPrompt), false);
+  const still = handlePay("GET", "/api/cloud/computer/routines", {}, spentAuth, at).body.routines;
+  assert.equal(still.find((item) => item.id === "second").enabled, true);
+  const later = await tickAccountComputers(at + 1, undefined, {
+    env: routineEnv,
+    fetchImpl: async () => { spentCalls.push("again"); throw new Error("spent"); },
+  });
+  assert.equal(later.length, 0);
+  assert.deepEqual(spentCalls, ["https://api.lk888.ai/v1/messages"]);
+  assert.equal(handlePay("GET", "/api/board", {}, spentAuth, at + 1).body.turns, 0);
+
+  const failed = signUp("routine-fail@b.c");
+  const failedAuth = `Bearer ${failed.body.token}`;
+  credit(failed.body.user.id, 1);
+  handlePay("POST", "/api/cloud/desktops", {}, failedAuth, at);
+  assert.equal(handlePay("PUT", "/api/cloud/computer/routines", {
+    routines: [{ id: "fail", name: "失败", prompt: "这一条会失败", botId: "bot", schedule: { type: "once", at }, nextRunAt: at }],
+  }, failedAuth, at).body.ok, true);
+  hosts.length = 0;
+  const failedRun = await tickAccountComputers(at, undefined, { env: routineEnv, fetchImpl: refuse });
+  assert.equal(failedRun.some((item) => item.routineId === "fail"), true);
+  assert.equal(hosts.length > 0, true);
+  assert.equal(hosts.every((host) => host === "api.lk888.ai" || host === "api.lk666.ai"), true);
+  assert.equal(handlePay("GET", "/api/board", {}, failedAuth, at).body.turns, 1);
+  assert.equal((await handleDomesticChat("GET", "/api/conversations", {}, failedAuth)).body.conversations.length, 0);
+  const after = hosts.length;
+  const retry = await tickAccountComputers(at + 1, undefined, { env: routineEnv, fetchImpl: refuse });
+  assert.equal(retry.some((item) => item.accountId === failed.body.user.id), false);
+  assert.equal(hosts.length, after);
+  assert.equal(handlePay("GET", "/api/board", {}, failedAuth, at + 1).body.turns, 1);
+});
+
+test("account deletion clears the mock disk, and calls deleteComputer only when Aliyun is configured", async () => {
+  const quiet = signUp("delete-quiet@b.c");
+  const quietAuth = `Bearer ${quiet.body.token}`;
+  credit(quiet.body.user.id, 1);
+  assert.equal(handlePay("POST", "/api/cloud/desktops", {}, quietAuth, clock).body.ok, true);
+  const quietKept = accountComputerKept(quiet.body.user.id);
+  assert.equal(typeof quietKept.diskId, "string");
+  assert.equal(typeof quietKept.loginId, "string");
+  let quietCalls = 0;
+  const removed = await completeAccountDelete(handlePay("POST", "/api/account/delete", { confirm: true }, quietAuth, clock), {
+    env: {},
+    fetch: () => { quietCalls += 1; return Promise.reject(new Error("called")); },
+  });
+  assert.equal(quietCalls, 0);
+  assert.equal(removed.body.ok, true);
+  assert.equal(accountComputerKept(quiet.body.user.id).diskId, null);
+  assert.equal(accountComputerKept(quiet.body.user.id).loginId, null);
+  assert.equal(accountComputerKept(quiet.body.user.id).computer, null);
+
+  const ali = {
+    LINGQITU_ALIYUN_ACCESS_KEY_ID: "LTAI-test",
+    LINGQITU_ALIYUN_ACCESS_KEY_SECRET: "test-secret",
+    LINGQITU_ALIYUN_IMAGE_ID: "m-desktop",
+    LINGQITU_ALIYUN_INSTANCE_TYPE: "ecs.e-c1m2.large",
+    LINGQITU_ALIYUN_VSWITCH_ID: "vsw-1",
+    LINGQITU_ALIYUN_SECURITY_GROUP_ID: "sg-1",
+  };
+  const created = signUp("delete-aliyun@b.c");
+  const authorization = `Bearer ${created.body.token}`;
+  const other = signUp("delete-aliyun-other@b.c");
+  const otherAuth = `Bearer ${other.body.token}`;
+  credit(created.body.user.id, 1);
+  credit(other.body.user.id, 1);
+  assert.equal(handlePay("POST", "/api/cloud/desktops", {}, authorization, clock).body.ok, true);
+  assert.equal(handlePay("POST", "/api/cloud/desktops", {}, otherAuth, clock).body.ok, true);
+  const kept = accountComputerKept(created.body.user.id);
+  const otherKept = accountComputerKept(other.body.user.id);
+  const failed = await completeAccountDelete(handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock), {
+    env: ali,
+    fetch: async () => { throw new Error("down"); },
+  });
+  assert.equal(failed.status, 502);
+  assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 200);
+  assert.equal(accountComputerKept(created.body.user.id).diskId, kept.diskId);
+  assert.equal(accountComputerKept(created.body.user.id).loginId, kept.loginId);
+  const calls = [];
+  const deleted = await completeAccountDelete(handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock), {
+    env: ali,
+    fetch: async (url, init) => {
+      const parsed = new URL(url);
+      const params = Object.fromEntries(parsed.searchParams);
+      calls.push({ host: parsed.host, action: params.Action, region: params.RegionId, method: init?.method });
+      if (params.Action === "DescribeInstances") {
+        return { ok: true, status: 200, json: async () => ({ Instances: { Instance: [{ InstanceId: "i-hz-1", InstanceName: params.InstanceName, Status: "Stopped" }] } }) };
+      }
+      if (params.Action === "DeleteInstance") return { ok: true, status: 200, json: async () => ({}) };
+      return { ok: false, status: 500, json: async () => ({ Code: "Unknown" }) };
+    },
+  });
+  assert.equal(deleted.body.ok, true);
+  assert.deepEqual(calls.map((item) => item.action), ["DescribeInstances", "DeleteInstance"]);
+  assert.equal(calls.every((item) => item.host === "ecs.cn-hangzhou.aliyuncs.com" && item.region === "cn-hangzhou"), true);
+  assert.equal(calls.some((item) => item.region === "us-west-1" || item.host.includes("us-west-1")), false);
+  assert.equal(accountComputerKept(created.body.user.id).diskId, null);
+  assert.equal(accountComputerKept(created.body.user.id).loginId, null);
+  assert.equal(accountComputerKept(created.body.user.id).computer, null);
+  assert.equal(accountComputerKept(other.body.user.id).diskId, otherKept.diskId);
+  assert.equal(accountComputerKept(other.body.user.id).loginId, otherKept.loginId);
+  assert.equal(handlePay("GET", "/api/auth/me", {}, otherAuth).status, 200);
 });
 
 test("spend, outbound, and delete wait for an exact nod, including under full access", async () => {
@@ -875,7 +1100,7 @@ test("spend, outbound, and delete wait for an exact nod, including under full ac
   assert.equal(disk.includes("\"granted\""), true);
   const kept = handlePay("POST", "/api/approvals", { category: "delete", confirm: true }, otherAuth, at);
   assert.equal(kept.body.performed, true);
-  const removed = await completeAccountDelete(handlePay("POST", "/api/account/delete", { confirm: true }, authorization, at));
+  const removed = await completeAccountDelete(handlePay("POST", "/api/account/delete", { confirm: true }, authorization, at), { env: {} });
   assert.equal(removed.body.ok, true);
   assert.equal(handlePay("GET", "/api/approvals", {}, authorization, at).status, 401);
   savePayState(file);
@@ -1296,7 +1521,7 @@ test("deleting the account removes the Shenzhen login and keeps the order lookup
   assert.equal(pending.body.pass, undefined);
   assert.equal(usDeleteOrigin({}), null);
   let called = 0;
-  const deleted = await completeAccountDelete(pending, { fetch: () => { called += 1; return Promise.reject(new Error("called")); } });
+  const deleted = await completeAccountDelete(pending, { env: {}, fetch: () => { called += 1; return Promise.reject(new Error("called")); } });
   assert.equal(called, 0);
   assert.equal(deleted.body.ok, true);
   assert.equal(deleted.body.pass, undefined);
@@ -1330,11 +1555,12 @@ test("a set US origin receives the delete pass before the Shenzhen account is re
     const pending = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock);
     const refused = await completeAccountDelete(pending, {
       origin,
+      env: {},
       fetch: async () => ({ ok: false }),
     });
     assert.equal(refused.status, 502);
     assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 200);
-    const deleted = await completeAccountDelete(pending, { origin });
+    const deleted = await completeAccountDelete(pending, { origin, env: {} });
     assert.equal(deleted.body.ok, true);
     assert.equal(deleted.body.pass, undefined);
     assert.equal(seen.length, 1);
@@ -1433,7 +1659,7 @@ test("hosted chat stays on Shenzhen, keeps the thread, and leaves the model name
   assert.equal(missingKey.body.message, "云端对话暂不可用");
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 1);
   const pending = handlePay("POST", "/api/account/delete", { confirm: true }, authorization, clock);
-  await completeAccountDelete(pending);
+  await completeAccountDelete(pending, { env: {} });
   assert.equal(readFileSync(file, "utf8").includes("帮我排一下"), true);
   savePayState(file);
   assert.equal(readFileSync(file, "utf8").includes("帮我排一下"), false);

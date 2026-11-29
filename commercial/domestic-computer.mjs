@@ -4,7 +4,7 @@
  * computer. `tick` runs due routines on this computer; no desktop process is involved.
  * `deleteAccount` removes the disk and the login state. */
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { computerIdFor } from "./computer.mjs";
 
 export const DOMESTIC_COMPUTER_IMAGE = { os: "linux", apps: ["browser"], region: "cn" };
@@ -172,21 +172,50 @@ function rememberRun(tables, accountId, run) {
   held.computerRuns.set(accountId, row);
 }
 
-/** Runs due routines on each account's computer. The caller is this process, not a desktop. */
-export function tickDomesticComputers(tables, now) {
+function routineDue(routine, now) {
+  return routine.enabled !== false && typeof routine.nextRunAt === "number" && routine.nextRunAt <= now;
+}
+
+function sameToken(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length > 0 && a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Due routines, without waking the computer or moving the schedule. */
+export function dueDomesticRoutines(tables, now) {
   const held = tablesOf(tables);
   if (!held.computerRoutines) return [];
-  const ran = [];
+  const due = [];
   for (const [accountId, row] of held.computerRoutines) {
     for (const routine of row.routines ?? []) {
-      if (routine.enabled === false || typeof routine.nextRunAt !== "number" || routine.nextRunAt > now) continue;
-      const woken = wakeDomesticComputer(tables, accountId, "task", now);
-      if (!woken) continue;
-      const run = { routineId: routine.id, at: now, computerId: woken.computer.id };
-      rememberRun(tables, accountId, run);
-      advanceRoutine(routine, now);
-      ran.push({ accountId, ...run });
+      if (!routineDue(routine, now)) continue;
+      due.push({ accountId, id: routine.id, prompt: routine.prompt });
     }
+  }
+  return due;
+}
+
+/** Wakes the computer, records the run, and moves the schedule. A routine that is no longer due is left alone. */
+export function commitDomesticRoutine(tables, accountId, routineId, now) {
+  const held = tablesOf(tables);
+  const routine = held.computerRoutines?.get(accountId)?.routines?.find((item) => item.id === routineId);
+  if (!routine || !routineDue(routine, now)) return null;
+  const woken = wakeDomesticComputer(tables, accountId, "task", now);
+  if (!woken) return null;
+  const run = { routineId: routine.id, at: now, computerId: woken.computer.id };
+  rememberRun(tables, accountId, run);
+  advanceRoutine(routine, now);
+  return { accountId, ...run };
+}
+
+/** Runs due routines on each account's computer. The caller is this process, not a desktop. */
+export function tickDomesticComputers(tables, now) {
+  const ran = [];
+  for (const item of dueDomesticRoutines(tables, now)) {
+    const committed = commitDomesticRoutine(tables, item.accountId, item.id, now);
+    if (committed) ran.push(committed);
   }
   return ran;
 }
@@ -209,8 +238,37 @@ export function deleteDomesticComputer(tables, accountId) {
   };
 }
 
+export const DOMESTIC_COMPUTER_REFUSAL = "打不开这台云电脑。请从账号里重新打开。";
+
+export function domesticComputerText(view) {
+  if (!view) return "";
+  const state = view.state === "awake" ? "醒着" : view.state === "asleep" ? "休眠" : "";
+  if (!state || view.os !== "linux" || !Array.isArray(view.apps) || !view.apps.includes("browser")) return "";
+  return `这是这个账号的云电脑。状态：${state}。系统是 Linux，带浏览器。同一账号的桌面看到的是这一台。空闲时休眠，有任务或打开侧栏时唤醒。`;
+}
+
+export function domesticComputerByToken(tables, token) {
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) return null;
+  const held = tablesOf(tables);
+  if (!held.computerLogins) return null;
+  for (const [accountId, login] of held.computerLogins) {
+    if (!sameToken(login?.view, token)) continue;
+    return domesticComputerView(held.computers?.get(accountId));
+  }
+  return null;
+}
+
 export function domesticComputerPage() {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>云电脑</title><body style="font:16px/1.5 sans-serif;margin:24px"><p>这是这个账号的云电脑。</p><p>系统是 Linux，带浏览器。同一账号的桌面看到的是这一台。空闲时休眠，有任务或打开侧栏时唤醒。</p></body></html>`;
+  const refusal = JSON.stringify(DOMESTIC_COMPUTER_REFUSAL);
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>云电脑</title><body style="font:16px/1.5 sans-serif;margin:24px"><p id="status">${DOMESTIC_COMPUTER_REFUSAL}</p><script>
+const status = document.getElementById("status");
+const token = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+if (!token) status.textContent = ${refusal};
+else fetch("/api/cloud/computer/frame", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) })
+  .then(function (response) { return response.json(); })
+  .then(function (body) { status.textContent = body && body.ok === true && typeof body.text === "string" ? body.text : ${refusal}; })
+  .catch(function () { status.textContent = ${refusal}; });
+</script></body></html>`;
 }
 
 /** The provider interface. `tables` are the caller's maps, so a snapshot and account deletion see the same records. */

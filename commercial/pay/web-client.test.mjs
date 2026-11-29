@@ -111,7 +111,23 @@ test("a local browser can open the client on the pay process and a foreign origi
 
     const screen = await fetch(`${base}/computer`);
     assert.equal(screen.status, 200);
-    assert.match(await screen.text(), /这是这个账号的云电脑/);
+    const screenHtml = await screen.text();
+    assert.match(screenHtml, /打不开这台云电脑/);
+    assert.equal(screenHtml.includes("这是这个账号的云电脑"), false);
+    assert.match(screenHtml, /\/api\/cloud\/computer\/frame/);
+    assert.equal(screenHtml.includes("innerHTML"), false);
+    const slash = await fetch(`${base}/computer/`);
+    assert.equal(slash.status, 200);
+    assert.equal(await slash.text(), screenHtml);
+    const refused = await fetch(`${base}/api/cloud/computer/frame`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: "not-the-account" }),
+    });
+    assert.equal(refused.status, 404);
+    const refusedBody = await refused.json();
+    assert.equal(JSON.stringify(refusedBody).includes("这是这个账号的云电脑"), false);
+    assert.equal(refusedBody.message, "打不开这台云电脑。请从账号里重新打开。");
 
     const supportPage = await fetch(`${base}/support`);
     assert.equal(supportPage.status, 200);

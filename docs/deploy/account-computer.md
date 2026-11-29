@@ -33,7 +33,7 @@
 1. 在 `us-west-1` 准备专有网络、交换机，以及安全组。安全组对公网开放 `6901`，SSH 不要对公网全开。
 2. 用上面的软件包做出桌面镜像，上传或注册成自定义镜像，记下镜像 id。这次仓库里没有镜像 id。
 3. 选一个按量实例规格，记下规格 id。
-4. 在美国这台进程的环境里填上这六项，不要写进仓库：`LINGQITU_ALIYUN_ACCESS_KEY_ID`、`LINGQITU_ALIYUN_ACCESS_KEY_SECRET`、`LINGQITU_ALIYUN_IMAGE_ID`、`LINGQITU_ALIYUN_INSTANCE_TYPE`、`LINGQITU_ALIYUN_VSWITCH_ID`、`LINGQITU_ALIYUN_SECURITY_GROUP_ID`。地域默认 `us-west-1`。
+4. 在进程环境里填上这六项，不要写进仓库：`LINGQITU_ALIYUN_ACCESS_KEY_ID`、`LINGQITU_ALIYUN_ACCESS_KEY_SECRET`、`LINGQITU_ALIYUN_IMAGE_ID`、`LINGQITU_ALIYUN_INSTANCE_TYPE`、`LINGQITU_ALIYUN_VSWITCH_ID`、`LINGQITU_ALIYUN_SECURITY_GROUP_ID`。没有设置地域时，代码默认是 `cn-hangzhou`（`https://ecs.cn-hangzhou.aliyuncs.com`）。美国备用进程若仍要用硅谷，必须自己设置 `LINGQITU_ALIYUN_REGION` 和 `LINGQITU_ALIYUN_ECS_ENDPOINT`。
 5. 账号的 `turns` 大于 0 才会开机。没买额度，美国这边不会向 ECS 发请求。
 
 现有的深圳和美国轻量应用服务器是步骤 1 的运行环境，不是这台按账号分配的桌面。不要在那两台上创建这台电脑。

@@ -25,9 +25,13 @@
  * is not returned to the client.
  * The default cloud computer is the domestic mock in this process: one Linux machine with a browser
  * per account, shared by every paired desktop. It sleeps when idle and wakes for a task or the sidebar.
- * Due routines run here, so a closed laptop is not the clock. Deleting the account removes that
- * computer's disk and login state. This path does not call the US host. `/api/cloud/computer/screen`
- * still signs a pass for the US desktop route, which stays as backup.
+ * Due conversation routines run here, so a closed laptop is not the clock. A paid account that
+ * still has quota sends the prompt through the domestic chat route and appends the exchange to
+ * that account's conversation. An unpaid account, or one with no quota left, does not run and is
+ * not charged. A failed call refunds the freeze. This path does not call the US host.
+ * Deleting the account removes that computer's disk and login state. When the six Aliyun settings
+ * are set, deletion also deletes that account's instance. Unset Aliyun settings make no request.
+ * `/api/cloud/computer/screen` still signs a pass for the US desktop route, which stays as backup.
  * GET /app/ serves the web and mobile-browser client from this process. Chat and the computer
  * frame stay on this origin. A loopback page may call this process directly; any other origin
  * receives no CORS headers.
@@ -78,8 +82,9 @@ import { createHash, createPublicKey, randomBytes, randomInt, scryptSync, timing
 import { createServer } from "node:http";
 import { alipayCredentials, alipayPublicKey, alipayTradePagePayUrl, notifyFields, recurringNotify, verifyAlipayNotify } from "../alipay.mjs";
 import { deleteShenzhenAccount } from "../account-delete.mjs";
+import { computerConfigured, deleteComputer } from "../aliyun-computer.mjs";
 import { idleWindow } from "../computer-power.mjs";
-import { createMockComputerProvider, domesticComputerPage } from "../domestic-computer.mjs";
+import { commitDomesticRoutine, createMockComputerProvider, DOMESTIC_COMPUTER_REFUSAL, domesticComputerByToken, domesticComputerPage, domesticComputerText, dueDomesticRoutines } from "../domestic-computer.mjs";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readAwake, readPass, readUsage, signPass } from "../pass.mjs";
@@ -174,10 +179,79 @@ function computerBusy(accountId) {
   return false;
 }
 
-/** The domestic computer's clock. A desktop process is not required. */
-export function tickAccountComputers(now = Date.now(), idle = idleWindow()) {
-  domestic.sweep(now, computerBusy, idle);
-  return domestic.tick(now);
+let computerTickOpen = false;
+
+async function runRoutineConversation(user, prompt, now, env, fetchImpl) {
+  const frozen = freezeBalance(user, TASK_HOLD, now);
+  if (!frozen.ok) return "skip";
+  const task = {
+    id: crypto.randomUUID(),
+    userId: user.id,
+    kind: "turn",
+    title: "对话",
+    body: "",
+    status: "running",
+    openedAt: now,
+    hold: TASK_HOLD,
+    holdUntil: now + PASS_TTL_MS + REPORT_GRACE_MS,
+    charged: 0,
+    billed: false,
+    calls: 1,
+    reported: [],
+    usage: null,
+    holdParts: frozen.parts,
+  };
+  tasks.set(task.id, task);
+  let result = null;
+  try {
+    result = await routeLk666Chat({ messages: [{ role: "user", content: prompt }] }, env, fetchImpl);
+  } catch {
+    result = null;
+  }
+  const spoken = redactLk666Secret(result?.ok === true && typeof result.text === "string" ? result.text.trim() : "", lk666Key(env));
+  const reply = typeof spoken === "string" ? spoken.trim() : "";
+  if (!reply) {
+    release(task, 0, now);
+    task.status = "done";
+    return "failed";
+  }
+  release(task, task.hold, now);
+  task.billed = true;
+  task.status = "done";
+  appendExchange(conversations, user.id, {
+    userText: prompt,
+    assistantText: reply.slice(0, CONVERSATION_TEXT_MAX),
+    now,
+  });
+  return "done";
+}
+
+/** The domestic computer's clock. A desktop process is not required.
+ * A due conversation routine with quota is sent through the domestic chat route.
+ * Unpaid and spent accounts are left due, uncharged, and uncalled. */
+export async function tickAccountComputers(now = Date.now(), idle = idleWindow(), opts = {}) {
+  if (computerTickOpen) return [];
+  computerTickOpen = true;
+  try {
+    const env = opts.env ?? process.env;
+    const fetchImpl = opts.fetchImpl ?? fetch;
+    domestic.sweep(now, computerBusy, idle);
+    const ran = [];
+    for (const item of dueDomesticRoutines(TABLES, now)) {
+      const user = usersById.get(item.accountId);
+      if (user) releaseStale(user.id, now, null);
+      if (!canStartChat(user)) continue;
+      const prompt = typeof item.prompt === "string" ? item.prompt.trim().slice(0, CONVERSATION_TEXT_MAX) : "";
+      if (!prompt) continue;
+      const outcome = await runRoutineConversation(user, prompt, now, env, fetchImpl);
+      if (outcome === "skip") continue;
+      const committed = commitDomesticRoutine(TABLES, item.accountId, item.id, now);
+      if (committed) ran.push(committed);
+    }
+    return ran;
+  } finally {
+    computerTickOpen = false;
+  }
 }
 
 /** Disk and login ids for tests. The view token is not included. */
@@ -1053,7 +1127,20 @@ export async function handleDomesticVideo(method, path, body, authorization, now
  * `awakeMsPerUnit` prices awake time; unset, it settles at zero. */
 export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow(), paymentsOpen = PAYMENTS_OPEN, alipay = null } = {}) {
   domestic.sweep(now, computerBusy, idleMs);
-  if (method === "GET" && path === "/computer") return { status: 200, type: "html", body: domesticComputerPage() };
+  if (method === "GET" && (path === "/computer" || path === "/computer/")) return { status: 200, type: "html", body: domesticComputerPage() };
+  if (method === "POST" && path === "/api/cloud/computer/frame") {
+    const view = domesticComputerByToken(TABLES, body?.token);
+    const text = domesticComputerText(view);
+    if (!view || !text) return { status: 404, body: { ok: false, message: DOMESTIC_COMPUTER_REFUSAL } };
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        computer: { state: view.state, os: view.os, apps: [...view.apps], region: view.region },
+        text,
+      },
+    };
+  }
   if (method === "GET" && path === "/support") return { status: 200, type: "html", body: supportPage() };
   if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, mail } };
   if (method === "GET" && path === "/api/packages") return { status: 200, body: { ok: true, packages: PACKAGES, payments: paymentsOpen === true } };
@@ -1422,15 +1509,23 @@ export async function deliverAccountDelete(origin, pass, fetchImpl = fetch) {
   return response.ok;
 }
 
-/** Sends the delete pass to the US host when `origin` is set, then removes the Shenzhen account.
- * A failed call leaves the Shenzhen account in place. The pass is not part of the reply. */
-export async function completeAccountDelete(result, { origin = null, fetch: fetchImpl = fetch } = {}) {
+/** Sends the delete pass to the US host when `origin` is set, deletes the Aliyun instance when the six
+ * settings are set, then removes the Shenzhen account. A failed call leaves the Shenzhen account in
+ * place. Unset Aliyun settings make no computer request. The pass is not part of the reply. */
+export async function completeAccountDelete(result, { origin = null, fetch: fetchImpl = fetch, env = process.env } = {}) {
   if (!result?.usDelete) return result;
   const { userId, email, pass } = result.usDelete;
   if (origin) {
     let delivered = false;
     try { delivered = await deliverAccountDelete(origin, pass, fetchImpl); } catch { delivered = false; }
     if (!delivered) return { status: 502, body: { ok: false, message: "网络错误，稍后重试" } };
+  }
+  if (computerConfigured(env)) {
+    try {
+      await deleteComputer(userId, { allowed: true, env, fetch: fetchImpl });
+    } catch {
+      return { status: 502, body: { ok: false, message: "网络错误，稍后重试" } };
+    }
   }
   deleteShenzhenAccount(TABLES, userId);
   if (email) {
@@ -1447,7 +1542,11 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
   const testPhoneCodes = env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
   const mailer = payMail(env);
   applyPayState(await store.read());
-  const computerClock = setInterval(() => { tickAccountComputers(Date.now(), idleWindow(env)); }, 30_000);
+  const computerClock = setInterval(() => {
+    void tickAccountComputers(Date.now(), idleWindow(env), { env }).catch((error) => {
+      console.error(`lingqitu-pay: computer clock: ${error instanceof Error ? error.message : "unknown error"}`);
+    });
+  }, 30_000);
   computerClock.unref();
   const server = createServer(async (request, response) => {
     const chunks = [];
@@ -1499,7 +1598,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
       alipay: payAlipay(env),
       awakeMsPerUnit: rate,
     });
-    if (result.usDelete) result = await completeAccountDelete(result, { origin: usDeleteOrigin(env) });
+    if (result.usDelete) result = await completeAccountDelete(result, { origin: usDeleteOrigin(env), env });
     await store.write(paySnapshot());
     if (result.mail && mailer) {
       const { codeKey, ...message } = result.mail;

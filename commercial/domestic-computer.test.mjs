@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createMockComputerProvider, domesticComputerPage, DOMESTIC_COMPUTER_IMAGE } from "./domestic-computer.mjs";
+import { createMockComputerProvider, domesticComputerPage, domesticComputerText, DOMESTIC_COMPUTER_IMAGE } from "./domestic-computer.mjs";
 
 const IDLE = 10 * 60 * 1000;
 
@@ -98,14 +98,25 @@ test("deleting the account removes that computer's disk and login state", () => 
 
 test("the mock provider does not call a cloud API", () => {
   const source = readFileSync(new URL("./domestic-computer.mjs", import.meta.url), "utf8");
-  assert.equal(source.includes("fetch("), false);
+  const code = source.replace(/`(?:\\`|[^`])*`/gs, "``");
+  assert.equal(code.includes("fetch("), false);
   assert.equal(source.includes("aliyuncs.com"), false);
   assert.equal(source.includes("api.openai.com"), false);
   assert.equal(source.includes("lk666"), false);
   assert.equal(source.includes("lk888"), false);
   assert.equal(source.includes("/v1/computer/desktop"), false);
   const page = domesticComputerPage();
-  assert.match(page, /这是这个账号的云电脑/);
+  assert.match(page, /打不开这台云电脑/);
+  assert.equal(page.includes("这是这个账号的云电脑"), false);
+  assert.match(page, /\/api\/cloud\/computer\/frame/);
+  assert.equal(page.includes("innerHTML"), false);
   assert.equal(page.includes("openai"), false);
   assert.equal(page.includes("lk666"), false);
+  const awake = domesticComputerText({ state: "awake", os: "linux", apps: ["browser"] });
+  assert.match(awake, /这是这个账号的云电脑/);
+  assert.match(awake, /醒着/);
+  assert.match(awake, /Linux/);
+  assert.match(awake, /浏览器/);
+  assert.match(domesticComputerText({ state: "asleep", os: "linux", apps: ["browser"] }), /休眠/);
+  assert.equal(domesticComputerText(null), "");
 });
