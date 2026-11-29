@@ -1,7 +1,9 @@
 /** Where an account server or the US runtime keeps its snapshot.
  * A state file path keeps the JSON file. A database URL keeps one jsonb row in PostgreSQL.
  * Setting both is refused, so a host never writes one and reads the other. The JSON file stays
- * the mode production runs until the operator points the process at the database. */
+ * the mode production runs until the operator points the process at the database.
+ * A database host that is not loopback uses TLS and checks the server certificate unless the URL sets sslmode.
+ * The password stays in the URL and is not copied into an error. */
 
 import { basename } from "node:path";
 import { connectPg, quoteLiteral } from "./pg.mjs";
@@ -38,28 +40,50 @@ export function refusedStateFile(file) {
   return basename(String(file ?? "")) === "accounts.json";
 }
 
-/** A snapshot store. `read` returns null when nothing has been written. */
+function sequenced() {
+  let tail = Promise.resolve();
+  return {
+    run(task) {
+      const result = tail.then(task);
+      tail = result.then(() => {}, () => {});
+      return result;
+    },
+    close(task) {
+      return tail.then(() => {}, () => {}).then(task);
+    },
+  };
+}
+
+/** A snapshot store. `read` returns null when nothing has been written.
+ * Reads and writes on one store run one at a time, in call order, on the file and on the database.
+ * A write replaces the whole snapshot. */
 export async function openSnapshot(env, side) {
   const url = env[DATABASE[side]];
   if (url) {
     const db = await connectPg(url);
+    const gate = sequenced();
     const id = quoteLiteral(side);
     return {
-      async read() {
-        const rows = await db.query(`select doc::text as doc from lingqitu_snapshot where id = ${id}`);
-        return rows[0]?.doc ? JSON.parse(rows[0].doc) : null;
+      read() {
+        return gate.run(async () => {
+          const rows = await db.query(`select doc::text as doc from lingqitu_snapshot where id = ${id}`);
+          return rows[0]?.doc ? JSON.parse(rows[0].doc) : null;
+        });
       },
-      async write(data) {
-        const doc = quoteLiteral(JSON.stringify(data));
-        await db.query(`insert into lingqitu_snapshot (id, doc) values (${id}, ${doc}::jsonb) on conflict (id) do update set doc = excluded.doc`);
+      write(data) {
+        return gate.run(async () => {
+          const doc = quoteLiteral(JSON.stringify(data));
+          await db.query(`insert into lingqitu_snapshot (id, doc) values (${id}, ${doc}::jsonb) on conflict (id) do update set doc = excluded.doc`);
+        });
       },
-      close: () => db.close(),
+      close: () => gate.close(() => db.close()),
     };
   }
   const file = env[FILE[side]];
+  const gate = sequenced();
   return {
-    read: async () => readState(file),
-    write: async (data) => writeState(file, data),
-    close: async () => {},
+    read: () => gate.run(async () => readState(file)),
+    write: (data) => gate.run(async () => { writeState(file, data); }),
+    close: () => gate.close(async () => {}),
   };
 }

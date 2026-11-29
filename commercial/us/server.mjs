@@ -15,7 +15,9 @@
  *
  * State is exactly one of:
  * - LINGQITU_US_STATE: path of the state file. This is the backend production runs.
- * - LINGQITU_US_DATABASE_URL: a postgresql URL. The password stays in this environment, never in argv.
+ * - LINGQITU_US_DATABASE_URL: a postgresql URL. The password stays in this environment, never in argv,
+ *   and it is not copied into an error. Loopback is plaintext unless sslmode is set. Any other host
+ *   defaults to verify-full (TLS, certificate and host name checked). sslmode=disable is plaintext on purpose.
  *   Switch with `node commercial/state-migrate.mjs us import`, then unset the file path.
  *
  * Optional settings:
