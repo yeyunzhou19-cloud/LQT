@@ -983,10 +983,12 @@ On the Cloud home (`server/shared-computers.ts`, `server/index.ts`):
   conversations someone else's. A guest never carries it.
 - On a Cloud home a request from the machine itself without a session (a
   bot's shell, any local process) is only a service, whatever
-  `LINGQITU_LOOPBACK_TRUST` says: it may reach the health check, the Slack
-  worker's guarded routes and a turn's own capability routes, decline a card
-  and nothing else. It cannot open a pairing window, change a setting or a
-  bot, answer a card or review memory.
+  `LINGQITU_LOOPBACK_TRUST` says: it may reach the health check and a turn's
+  own capability routes, and nothing else. The Slack worker's routes,
+  including declining a card, answer only `x-lingqitu-slack-worker` when it
+  matches `LINGQITU_SLACK_WORKER_TOKEN` (put that in the secrets file; the
+  launcher passes it on the secrets pipe). It cannot open a pairing window,
+  change a setting or a bot, answer a card or review memory.
 - A bot's memory and its other conversations reach every one of its turns,
   so on a Cloud home nothing a conversation the owner did not write produces
   flows into them (`server/lending-memory.ts`):

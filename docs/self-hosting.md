@@ -700,22 +700,36 @@ loopback request **without a session** is trusted, and logs it:
 
 ```
 local requests: owner trust (self-hosted default)
-local requests: service trust (hosted workspace); without a session, loopback may use only health, the Slack worker's guarded routes and bot capability routes
+local requests: service trust (hosted workspace); without a session, loopback may use only health, identity and bot capability routes
 ```
 
 | Trust | Default for | A session-less loopback request may |
 |---|---|---|
 | `owner` | a self-hosted server, the desktop app | do everything, as today |
-| `service` | a hosted workspace: any of `LINGQITU_ADMIN_URL`, `LINGQITU_ADMIN_WORKSPACE` or `LINGQITU_ADMIN_MEMBERSHIP` set (shared-workspace Full access only works there, so it is covered too) | read health, who-am-I, the bot list, a thread's messages and a bot's picture; open a thread; send through the guarded route; watch and stop its exact request; withdraw a queued line; **decline** a card; use the bots' own capability routes (`/api/internal/*`, which check their own per-turn token) |
+| `service` | a hosted workspace: any of `LINGQITU_ADMIN_URL`, `LINGQITU_ADMIN_WORKSPACE` or `LINGQITU_ADMIN_MEMBERSHIP` set (shared-workspace Full access only works there, so it is covered too) | read health, who-am-I, edition and brand; use the bots' own capability routes (`/api/internal/*`, which check their own per-turn token). The Slack worker's routes answer only a request that also presents the worker credential |
 
 Under `service`, everything else from loopback needs a real session and
 answers 403: settings and keys (`/api/config`), instances, MCP servers,
 webhooks, sessions and pairing, people and sign-in lists, usage, budgets,
 the decision log, fleet, workspace backups, creating or loosening bots, and
-approving or answering any card. The Slack worker (the only session-less
-local caller a hosted workspace has) needs nothing more and keeps working
-unchanged. Sessions — a portal sign-in, an email sign-in or a pairing — work
-exactly as before, with their own scopes.
+approving or answering any card. Sessions — a portal sign-in, an email sign-in
+or a pairing — work exactly as before, with their own scopes. The desktop
+app's owner capability is unchanged.
+
+The Slack worker is a separate workload. It reaches its own routes only by
+sending `x-lingqitu-slack-worker` with the same `LINGQITU_SLACK_WORKER_TOKEN`
+the server holds (`lingqitu_slack_` plus 43 or more base64url characters, at
+least 256 bits). Those routes are the bot list, a thread's messages, an
+attachment, opening a thread, the guarded send, watching and stopping one
+request, withdrawing a queued line, and declining a card. The credential does
+not open owner or admin routes, and it still cannot approve a card. Generate
+one with `node -e "console.log('lingqitu_slack_'+require('crypto').randomBytes(32).toString('base64url'))"`
+and give it to the worker process and to the server. On a Cloud home, put it
+in the secrets file so the launcher passes it on the secrets pipe. Otherwise
+the server reads the environment variable once at startup and deletes it, so
+child processes do not inherit it; that still leaves it in this process's
+`/proc/<pid>/environ`, which the pipe avoids. A bot shell that only has
+loopback, with no credential, is refused (401) on every one of those routes.
 
 Set `LINGQITU_LOOPBACK_TRUST=service` on a self-hosted server people share (with
 an email sign-in list, say), or `LINGQITU_LOOPBACK_TRUST=owner` to opt a hosted
@@ -740,20 +754,11 @@ With `service` on a self-hosted server:
 - A browser on an SSH tunnel gets the sign-in page instead of the app.
 - The MCP server script works with `LINGQITU_TOKEN` set to a paired session.
 
-**What `service` does not close yet.** Any bot's shell can still do
-everything the Slack worker does, and on a shared workspace that is a real
-gap: it can post into any bot's thread through the guarded route, including
-an existing Full-access thread (`expectedApprovalMode: "full"`), and while
-shared Full access is on it can open new Full-access threads. Either way the
-work runs with Full access and no card, so a user who can talk to a bot
-can get Full access through it. It can also stop a request and decline a
-card. It cannot approve a card, change settings, keys, people or sessions,
-or loosen a bot's permissions. The planned fix is a relay token that only
-the Slack worker holds, so these routes stop answering session-less loopback
-at all; until then, turn shared Full access on only where every user may
-have Full access. Files the server's user owns (`config.json`, the engine's
-environment) are also still readable from a bot's shell; that needs a
-second user for engines, a separate change.
+**What `service` does not close yet.** Files the server's user owns
+(`config.json`, the engine's environment) are still readable from a bot's
+shell. That needs a second user for engines, a separate change. The Slack
+worker routes are not part of that gap: a shell without the worker credential
+cannot post, open a thread, stop a request or decline a card through them.
 
 ## Sign in with your email
 

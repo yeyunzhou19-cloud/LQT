@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { holdsCredential } from "../shared/redact.ts";
-import { redactSecrets } from "./redact.ts";
+import { redactSecrets, redactSecretsInText } from "./redact.ts";
 
 const flat = (value: unknown) => JSON.stringify(value);
 
@@ -129,8 +129,6 @@ describe("redactSecrets", () => {
     expect(() => redactSecrets(deep)).not.toThrow();
   });
 });
-
-import { redactSecretsInText } from "./redact.ts";
 
 describe("redactSecretsInText", () => {
   it("masks known key prefixes wherever they appear", () => {
@@ -287,6 +285,15 @@ describe("redactSecretsInText", () => {
     const out = redactSecrets({ command: "curl -H 'Authorization: Bearer abcdefghijklmnop'", note: "fine" }) as Record<string, string>;
     expect(out.command).toContain("«redacted");
     expect(out.note).toBe("fine");
+  });
+
+  it("masks a Slack worker credential wherever it appears", () => {
+    const token = `lingqitu_slack_${"a".repeat(43)}`;
+    const line = `header x-lingqitu-slack-worker: ${token} body {"text":"do not keep"}`;
+    const masked = redactSecretsInText(line);
+    expect(masked).not.toContain(token);
+    expect(masked).toContain("do not keep");
+    expect(holdsCredential(token)).toBe(true);
   });
 
   it("is idempotent for structurally identified credentials", () => {

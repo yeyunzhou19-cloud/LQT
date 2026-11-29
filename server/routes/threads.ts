@@ -46,6 +46,8 @@ export interface ThreadRouteDeps {
   desktopMutationToken(): string | undefined;
   companionMutationToken(): string | undefined;
   cliOwnerToken(): string | undefined;
+  slackWorkerToken?: () => string | undefined;
+  onSlackWorkerRejected?: ResolveOptions["onSlackWorkerRejected"];
   defaultPage: number;
   pageSize(raw: string | null): number | null | undefined;
   messagePage(threadId: string, limit: number | undefined, before?: string | null): MessagePage;
@@ -460,7 +462,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const current = resolveRequestAuth(req, {
         sessions, cookieName: SESSION_COOKIE, streamPath: "/api/events", url,
         loopbackMutationToken: desktopMutationToken, companionMutationToken,
-        features: { sharedComputers: lendingEnabled() }, loopbackTrust: LOOPBACK.trust, cliOwnerToken, trustLocalBrowser: LOOPBACK.localBrowsers,
+        features: { sharedComputers: lendingEnabled() }, loopbackTrust: LOOPBACK.trust, cliOwnerToken, slackWorkerToken: deps.slackWorkerToken?.(), trustLocalBrowser: LOOPBACK.localBrowsers, onSlackWorkerRejected: deps.onSlackWorkerRejected,
       });
       if (!current.auth) return json(res, current.status, { error: current.error });
       const currentVisible = visibleTo(viewerFor(current.auth));

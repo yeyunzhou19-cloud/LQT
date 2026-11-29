@@ -79,6 +79,9 @@ Bots have tools:
      `SERVICE_ALLOW`.
    - It must not reach admin routes, settings, keys, people, sessions or
      pairing, and it must not approve or answer a card.
+   - The Slack worker's routes are a separate allowlist. They answer only
+     `x-lingqitu-slack-worker` matching `LINGQITU_SLACK_WORKER_TOKEN`. That
+     credential does not grant owner or admin routes.
    - A Cloud home always uses `service` trust.
 5. **Phone and tunnel pairing.**
    - The companion sidecar (`companion/src/`) is the only thing a phone talks
@@ -184,10 +187,11 @@ These are deliberate product decisions. Do not report them.
     (`docs/self-hosting.md`).
   - On the desktop, anonymous non-browser loopback reads are allowed;
     mutations need the desktop capability.
-  - Under `service` trust, a bot's shell keeps the Slack worker's guarded
-    routes. It can therefore post into an existing Full-access thread, or open
-    one while shared Full access is on. The planned fix is a worker-only relay
-    token.
+  - Under `service` trust, a bot's shell cannot use the Slack worker's routes
+    unless it also holds `LINGQITU_SLACK_WORKER_TOKEN`. The token is removed
+    from the environment children inherit. A copy that arrived in the
+    server's own initial environment can still be read from
+    `/proc/<pid>/environ` by the same user; pass it on the secrets pipe.
   - On a shared workspace, files that the server's OS user owns
     (`config.json`, the engine environment) are readable from a bot's shell.
   - The companion's direct LAN path and pairing over plain HTTP are

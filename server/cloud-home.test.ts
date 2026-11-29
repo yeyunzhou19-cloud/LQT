@@ -387,7 +387,7 @@ it("lets nobody name the client on an own server unless its owner names a proxy,
 
 it("gives the edge only its routing name and the server the contract, never a gateway's settings or a secret", () => {
   const relay = { LINGQITU_CLOUD_BOAT_TOKEN: `box_lingqitu_${"b".repeat(43)}`, LINGQITU_CLOUD_VOICE_TOKEN: `lingqitu_voice_${"v".repeat(43)}`, LINGQITU_CLOUD_DECIDER_TOKEN: `lingqitu_decide_${"d".repeat(43)}`,
-    LINGQITU_CLOUD_AI_TOKEN: `lingqitu_ai_${"a".repeat(43)}` };
+    LINGQITU_CLOUD_AI_TOKEN: `lingqitu_ai_${"a".repeat(43)}`, LINGQITU_SLACK_WORKER_TOKEN: `lingqitu_slack_${"s".repeat(43)}` };
   const config = cloudHomeConfiguration(withGateway())!;
   const { server, edge, secrets } = cloudHomeChildEnvironments(config, { ...withGateway(), ...relay, PATH: "/usr/bin" }, "/data");
   expect(server).toMatchObject({ HOME: "/data", LINGQITU_DATA_DIR: "/data/.lingqitu", NODE_COMPILE_CACHE: "/data/.lingqitu/cache/node-compile", LINGQITU_PORT: "8799", LINGQITU_WEBHOOK_PORT: "8800",
