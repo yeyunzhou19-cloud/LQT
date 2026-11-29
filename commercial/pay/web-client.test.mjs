@@ -19,6 +19,10 @@ test("the pay process serves only the web client files and CORS only for loopbac
   assert.match(page.body.toString("utf8"), /from "\.\/client\.js"/);
   assert.equal(readWebClient("/app/index.html").type, "text/html; charset=utf-8");
   assert.match(readWebClient("/app/client.js").body.toString("utf8"), /chatUrl\(payOrigin\)/);
+  assert.match(readWebClient("/app/goals.js").body.toString("utf8"), /\/api\/core-agent/);
+  assert.match(page.body.toString("utf8"), /id="goals"/);
+  assert.match(page.body.toString("utf8"), /确认创建/);
+  assert.match(page.body.toString("utf8"), /from "\.\/goals\.js"/);
   assert.match(readWebClient("/app/catalog.js").body.toString("utf8"), /OP-5\.5/);
   assert.deepEqual(browserCatalog, COMPANY_CATALOG);
   assert.deepEqual(COMPANY_CATALOG.map((row) => [row.id, companyCatalogLabel(row.id), browserLabel(row.id)]), [
@@ -64,6 +68,13 @@ test("a local browser can open the client on the pay process and a foreign origi
     const html = await page.text();
     assert.match(html, /购买后才能开始对话/);
     assert.match(html, /id="chat" hidden/);
+    assert.match(html, /id="goals"/);
+    assert.match(html, /确认创建/);
+    const goalsAt = html.indexOf('id="goals"');
+    const deskAt = html.indexOf('id="desk"');
+    const chatAt = html.indexOf('id="chat"');
+    assert.match(html, /id="goals" hidden/);
+    assert.ok(goalsAt < deskAt && deskAt < chatAt);
     assert.match(html, /id="computer" hidden/);
     assert.match(html, /id="video" hidden/);
     assert.equal(html.includes("api.openai.com"), false);
@@ -80,6 +91,10 @@ test("a local browser can open the client on the pay process and a foreign origi
     const catalogScript = await fetch(`${base}/app/catalog.js`);
     assert.equal(catalogScript.status, 200);
     assert.match(await catalogScript.text(), /op-5-5/);
+    const goalsScript = await fetch(`${base}/app/goals.js`);
+    assert.equal(goalsScript.status, 200);
+    assert.match(goalsScript.headers.get("content-type"), /^text\/javascript/);
+    assert.match(await goalsScript.text(), /\/api\/core-agent/);
 
     const leaked = await fetch(`${base}/commercial/pay/server.mjs`);
     assert.equal(leaked.status, 404);
