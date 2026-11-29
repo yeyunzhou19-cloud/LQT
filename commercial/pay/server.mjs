@@ -78,7 +78,12 @@
  * POST /api/approvals grants spend, outbound, or delete only when confirm is exactly true. A full-access
  * field on that body does not skip the nod. A missing or declined confirmation performs nothing and stores
  * no granted row. A stored row is the category, the outcome, and the time. Conversation text, screenshots,
- * and other payloads on the request are not stored. */
+ * and other payloads on the request are not stored.
+ * One signed-in account has at most one core agent in this snapshot. Its id is a new UUID.
+ * POST /api/core-agent creates it. POST /api/core-agent/goals stores a goal with milestones and tasks.
+ * Status changes when that account sends edit, pause, resume, complete, or archive.
+ * A model reply does not complete a goal. Task assigneeRef and runtimeAssignmentId stay empty.
+ * These routes do not grant quota and do not call the model router. */
 
 import { createHash, createPublicKey, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -93,6 +98,7 @@ import { PASS_TTL_MS, privateKey, publicKey, readAwake, readPass, readUsage, sig
 import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
+import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
 import { domesticComputerAction, domesticHarnessCall } from "../lk666-desktop.mjs";
@@ -149,7 +155,11 @@ const approvals = new Map();
 const awakeNotes = new Map();
 const conversations = new Map();
 const localExecutions = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions };
+const coreAgents = new Map();
+const goals = new Map();
+const milestones = new Map();
+const coreTasks = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -168,6 +178,7 @@ function applyPayState(saved) {
     for (const [key, value] of saved?.[name] ?? []) table.set(key, value);
   }
   for (const task of tasks.values()) Object.assign(task, { title: taskTitle(task.kind), body: "" });
+  clearTaskExecutors(coreTasks);
 }
 
 function paySnapshot() {
@@ -1484,6 +1495,8 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     }
     if (method === "GET") return { status: 200, body: { ok: true, task: view() } };
   }
+  const core = routeCoreAgent(method, path, body, userFrom(authorization), TABLES, now);
+  if (core) return core;
   return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
 }
 
