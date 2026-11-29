@@ -108,8 +108,10 @@ export function chatAllowed(body) {
   return accountPaid(body) && typeof turns === "number" && turns > 0;
 }
 
+/** Payment does not make a user's own engine a commercial option. */
 export function ownEngineAllowed(body) {
-  return accountPaid(body);
+  void body;
+  return false;
 }
 
 /** Visitors, and signed-in accounts that have never bought, see purchase guidance. */

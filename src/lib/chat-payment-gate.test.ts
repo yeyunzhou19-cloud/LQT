@@ -20,15 +20,15 @@ describe("desktop payment gate", () => {
     expect(ownEnginesOpen()).toBe(false);
   });
 
-  it("opens own engines for a paid account and blocks chat when the balance is spent", () => {
+  it("keeps own engines closed for a paid account and blocks chat when the balance is spent", () => {
     notePaymentGate({ quota: { turns: 0, total: 70 } });
     expect(chatAccountUnpaid()).toBe(false);
     expect(chatSendBlocked()).toBe(true);
     expect(hostedChatBlocked()).toBe(true);
-    expect(ownEnginesOpen()).toBe(true);
+    expect(ownEnginesOpen()).toBe(false);
     notePaymentGate({ paid: true, turns: 70, total: 70 });
     expect(hostedChatBlocked()).toBe(false);
-    expect(ownEnginesOpen()).toBe(true);
+    expect(ownEnginesOpen()).toBe(false);
     notePaymentGate({ paid: true, turns: 70 });
     expect(chatSendBlocked()).toBe(true);
     expect(ownEnginesOpen()).toBe(false);

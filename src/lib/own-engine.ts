@@ -1,4 +1,4 @@
-/** A paid account's own compatible endpoint, kept in the browser store on this device.
+/** A compatible endpoint kept in the browser store on this device. A commercial account is not allowed to connect one.
  * Account-service calls carry no key. Loopback addresses are accepted only when `allowLoopback` is set. */
 
 const STORAGE_KEY = "lingqitu.ownEngine";
@@ -256,7 +256,7 @@ export async function connectOwnEngine(deps: {
   let payload: Record<string, unknown> | null = null;
   try { payload = await postAccount(deps.fetchImpl, origin, session, "/api/cloud/engines", {}); } catch { payload = null; }
   if (!payload) return { ok: false, message: "网络错误，稍后重试" };
-  if (payload.allowed !== true) return { ok: false, message: scrub(payload.message, record.key) || "购买后才能接入自己的引擎。" };
+  if (payload.allowed !== true) return { ok: false, message: scrub(payload.message, record.key) || "灵启途使用公司提供的模型，不能接入自己的引擎。" };
   try { deps.store.setItem(STORAGE_KEY, JSON.stringify(record)); } catch { return { ok: false, message: "这台设备保存不了密钥。" }; }
   const view = publicOwnEngine(record);
   return view ? { ok: true, engine: view } : { ok: false, message: "网络错误，稍后重试" };

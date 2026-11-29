@@ -23,13 +23,13 @@ describe("own-engine connect gate", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("refuses an unpaid session and allows one the account service marks paid", async () => {
+  it("refuses a signed-in session even when the account service marks it paid", async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, paid: false, allowed: false }), { status: 402 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, paid: true, allowed: true }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, paid: false, allowed: false }), { status: 403 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, paid: true, allowed: false }), { status: 403 }));
     const refused = await unpaidOwnEngineRefusal({ session: "ab".repeat(32), origin: "http://127.0.0.1:8787", fetchImpl });
-    expect(refused).toEqual({ status: 402, body: { error: "购买后才能接入自己的引擎。" } });
-    expect(await unpaidOwnEngineRefusal({ session: "ab".repeat(32), origin: "http://127.0.0.1:8787", fetchImpl })).toBeNull();
+    expect(refused).toEqual({ status: 402, body: { error: "灵启途使用公司提供的模型，不能接入自己的引擎。" } });
+    expect(await unpaidOwnEngineRefusal({ session: "ab".repeat(32), origin: "http://127.0.0.1:8787", fetchImpl })).toEqual(refused);
     expect(fetchImpl.mock.calls[0]?.[0]).toBe("http://127.0.0.1:8787/api/cloud/engines");
   });
 
@@ -37,7 +37,7 @@ describe("own-engine connect gate", () => {
     const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
     expect(await unpaidOwnEngineRefusal({ session: "ab".repeat(32), origin: "http://127.0.0.1:8787", fetchImpl })).toEqual({
       status: 402,
-      body: { error: "购买后才能接入自己的引擎。" },
+      body: { error: "灵启途使用公司提供的模型，不能接入自己的引擎。" },
     });
   });
 

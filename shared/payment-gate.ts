@@ -1,5 +1,5 @@
 /** A granted total is the paid path. A client `paid` flag alone is not. */
-export const UNPAID_ENGINE = "购买后才能接入自己的引擎。";
+export const UNPAID_ENGINE = "灵启途使用公司提供的模型，不能接入自己的引擎。";
 
 export interface PaymentAccount {
   paid?: boolean;
@@ -15,8 +15,10 @@ export function canStartChat(account: PaymentAccount | null | undefined): boolea
   return accountPaid(account) && typeof account?.turns === "number" && account.turns > 0;
 }
 
+/** Payment does not make a user's own engine a commercial option. */
 export function canConnectOwnEngine(account: PaymentAccount | null | undefined): boolean {
-  return accountPaid(account);
+  void account;
+  return false;
 }
 
 /** Visitors, and signed-in accounts that have never been granted quota, see purchase guidance. */
@@ -25,8 +27,9 @@ export function showPurchaseGuidance(signedIn: boolean, account: PaymentAccount 
   return !accountPaid(account);
 }
 
-/** Own-engine settings stay in `hidden` until the account is paid. */
+/** Own-engine settings stay hidden. Payment does not reveal them. */
 export function settingsHiddenUntilPaid<T extends string>(paid: boolean, hidden: ReadonlySet<T>, ownEngine: ReadonlySet<T>): ReadonlySet<T> {
-  if (!paid) return hidden;
-  return new Set([...hidden].filter((id) => !ownEngine.has(id)));
+  void paid;
+  void ownEngine;
+  return hidden;
 }

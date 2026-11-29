@@ -185,6 +185,21 @@ describe("new bot default: one ranking with the welcome, tested AIs first", () =
     expect(pick([claudeReady, openCodeFree], { answered: (instance: SelectableInstance) => instance.instanceId === "opencodeGo" ? true : false })).toBe("opencodeGo");
   });
 
+  it("on a commercial session prefers the company driver over Claude, Codex, and a custom endpoint", () => {
+    const lingqitu = {
+      instanceId: "lingqitu-us", driverKind: "lingqitu",
+      snapshot: { state: "available", authenticated: true } satisfies ProviderSnapshot,
+      models: { default: "lingqitu-us", options: [{ id: "lingqitu-us", label: "灵启途" }] },
+    };
+    const custom = { ...codex, instanceId: "custom", access: "custom" as const };
+    const commercial = { companyDriverFirst: () => true };
+    expect(selectDefaultModelSelection([claude, codex, custom, lingqitu], undefined, commercial))
+      .toEqual({ instanceId: "lingqitu-us", model: "lingqitu-us" });
+    expect(selectDefaultModelSelection([claude, codex, custom, lingqitu], { instanceId: "claude", model: "claude-default" }, commercial))
+      .toEqual({ instanceId: "lingqitu-us", model: "lingqitu-us" });
+    expect(selectDefaultModelSelection([lingqitu, claude])).toEqual({ instanceId: "claude", model: "claude-default" });
+  });
+
   it("never prefers the free backup to a real AI that hasn't been tested yet, or can't be", () => {
     const backupAnswered = (instance: SelectableInstance) => instance.instanceId === "opencodeGo" ? true : undefined;
     expect(pick([claudeReady, openCodeFree], { answered: backupAnswered })).toBe("claude");
@@ -267,7 +282,7 @@ describe("new bot default model selection wiring in index.ts", () => {
   };
   const companyClaude = { ...claude, instanceId: "company.fixture.anthropic", models: { default: "company-claude", options: [{ id: "company-claude", label: "Company" }] } };
   const signedOut = { ...claude, snapshot: { state: "available", authenticated: false } satisfies ProviderSnapshot };
-  function server(instances: unknown[], { enrolled = false, companyModelsOnly = false, saved, credit = null, configs = {}, answered }: { enrolled?: boolean; companyModelsOnly?: boolean; saved?: ModelSelection; credit?: string | null; configs?: Record<string, { enabled?: boolean; access?: EngineAccess }>; answered?: (instance: SelectableInstance) => boolean | undefined } = {}) {
+  function server(instances: unknown[], { enrolled = false, companyModelsOnly = false, saved, credit = null, configs = {}, answered, session = "" }: { enrolled?: boolean; companyModelsOnly?: boolean; saved?: ModelSelection; credit?: string | null; configs?: Record<string, { enabled?: boolean; access?: EngineAccess }>; answered?: (instance: SelectableInstance) => boolean | undefined; session?: string } = {}) {
     const managedPolicy = new ManagedDesktopPolicy();
     if (companyModelsOnly) managedPolicy.apply({ organizationId: "11111111-1111-4111-8111-111111111111", organizationName: "Fixture Company", expiresAt: Date.now() + 60_000,
       version: 1, companyModelsOnly: true, allowedEngines: "all", mcp: { allowCustom: true, allowlist: [] },
@@ -275,10 +290,10 @@ describe("new bot default model selection wiring in index.ts", () => {
     const managedDesktop = { owns: (instanceId: string) => enrolled && instanceId.startsWith("company.") };
     const cloudCredit = credit ? { owns: (instanceId: string) => instanceId === credit } : null;
     const describe = vi.fn(async () => instances);
-    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "cloudCredit", "providerConfigs", "heldKeys", "withInstanceConfig", "testedAi",
+    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "cloudCredit", "providerConfigs", "heldKeys", "withInstanceConfig", "testedAi", "lingqituSession",
       `${code}; return defaultSelection;`)(undefined, { defaultModelSelection: saved }, { describe }, managedDesktop, managedPolicy,
       [{ driverKind: "claudeAgent", metadata: { displayName: "Claude" } }], selectDefaultModelSelection, cloudCredit, () => configs, null, withInstanceConfig,
-      { answered: answered ?? (() => undefined) }) as (saved?: ModelSelection | null, instances?: readonly SelectableInstance[]) => Promise<ModelSelection>;
+      { answered: answered ?? (() => undefined) }, () => session) as (saved?: ModelSelection | null, instances?: readonly SelectableInstance[]) => Promise<ModelSelection>;
     return { defaultSelection, describe, close: () => managedPolicy.close() };
   }
 
@@ -333,6 +348,21 @@ describe("new bot default model selection wiring in index.ts", () => {
     await expect(server([claude, codex], { answered: claudeSilent }).defaultSelection()).resolves.toEqual({ instanceId: "codex", model: "codex-default" });
     await expect(server([claude, codex], { answered: claudeSilent, saved: { instanceId: "claude", model: "claude-default" } }).defaultSelection())
       .resolves.toEqual({ instanceId: "claude", model: "claude-default" });
+  });
+
+  it("with a commercial session prefers the company driver over a personal engine", async () => {
+    const lingqitu = {
+      instanceId: "lingqitu-us", driverKind: "lingqitu",
+      snapshot: { state: "available", authenticated: true } satisfies ProviderSnapshot,
+      models: { default: "lingqitu-us", options: [{ id: "lingqitu-us", label: "灵启途" }] },
+    };
+    const commercial = server([claude, lingqitu], { session: "ab".repeat(32) });
+    await expect(commercial.defaultSelection()).resolves.toEqual({ instanceId: "lingqitu-us", model: "lingqitu-us" });
+    await expect(commercial.defaultSelection({ instanceId: "claude", model: "claude-default" })).resolves.toEqual({ instanceId: "lingqitu-us", model: "lingqitu-us" });
+    const local = server([claude, lingqitu]);
+    await expect(local.defaultSelection()).resolves.toEqual({ instanceId: "claude", model: "claude-default" });
+    commercial.close();
+    local.close();
   });
 
   it("passes the organisation's policy into the choice", async () => {

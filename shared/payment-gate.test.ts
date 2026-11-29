@@ -9,7 +9,7 @@ describe("payment gate", () => {
     expect(UNPAID_ENGINE).toBe(clientEngine);
   });
 
-  it("lets an unpaid account sign in and blocks chat and own engines until quota is granted", () => {
+  it("lets an unpaid account sign in and blocks chat, and never treats an own engine as available", () => {
     const unpaid = { turns: 0, total: 0 };
     const spent = { turns: 0, total: 70 };
     const paid = { turns: 70, total: 70 };
@@ -19,6 +19,8 @@ describe("payment gate", () => {
     expect(canStartChat(spent)).toBe(false);
     expect(canStartChat(paid)).toBe(serverChat(paid));
     expect(canConnectOwnEngine(unpaid)).toBe(false);
+    expect(canConnectOwnEngine(spent)).toBe(false);
+    expect(canConnectOwnEngine(paid)).toBe(false);
     expect(canConnectOwnEngine(spent)).toBe(serverEngine(spent));
     expect(showPurchaseGuidance(false, null)).toBe(true);
     expect(showPurchaseGuidance(true, unpaid)).toBe(true);
@@ -26,10 +28,11 @@ describe("payment gate", () => {
     expect(showPurchaseGuidance(true, spent)).toBe(false);
   });
 
-  it("keeps own-engine settings hidden until the account is paid", () => {
+  it("keeps own-engine settings hidden after the account is paid", () => {
     const hidden = new Set(["engines", "connections", "import"]);
     const own = new Set(["engines", "connections"]);
     expect(settingsHiddenUntilPaid(false, hidden, own)).toBe(hidden);
-    expect([...settingsHiddenUntilPaid(true, hidden, own)]).toEqual(["import"]);
+    expect(settingsHiddenUntilPaid(true, hidden, own)).toBe(hidden);
+    expect([...settingsHiddenUntilPaid(true, hidden, own)]).toEqual(["engines", "connections", "import"]);
   });
 });

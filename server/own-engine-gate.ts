@@ -32,7 +32,7 @@ export interface OwnEngineRefusal {
 }
 
 /**
- * A signed-in Shenzhen account that the account service does not mark paid cannot save an own engine.
+ * A signed-in Shenzhen account cannot save an own engine. Payment does not allow it.
  * No session is this computer without the commercial sign-in; that path is unchanged.
  * The account service must say `allowed: true`. Anything else, including it being unreachable, refuses.
  */

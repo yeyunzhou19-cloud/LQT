@@ -129,12 +129,16 @@ test("the web app posts hosted chat to Shenzhen and buys with the signed-in orde
   assert.match(app, /register" \? \{ email, password, code, agreed: true \}/);
   assert.equal(/ends\.us\)[^\n]*token/.test(app), false);
   assert.equal(/gpt-|claude|模型选择/.test(app), false);
-  assert.match(app, /id="own-engine" hidden/);
-  assert.match(app, /ownEngineAllowed\(board\)/);
-  assert.match(app, /密钥只留在这台设备上/);
-  assert.match(app, /from "\.\/own-engine\.js"/);
+  assert.equal(app.includes('id="own-engine"'), false);
+  assert.equal(app.includes("ownEngineAllowed"), false);
+  assert.equal(app.includes("接入自己的引擎"), false);
+  assert.equal(app.includes("密钥只留在这台设备上"), false);
+  assert.equal(app.includes("自己的服务器"), false);
+  assert.equal(app.includes("自托管"), false);
+  assert.equal(app.includes("私有部署"), false);
+  assert.equal(app.includes('from "./own-engine.js"'), false);
   assert.equal(app.includes("op-5-5"), false);
-  assert.match(app, /value="company" checked/);
+  assert.match(app, /mountCompanyCatalog/);
   assert.match(app, /appendTurn\("我", text, true\)/);
 });
 
@@ -264,7 +268,9 @@ test("an unpaid visitor sees purchase guidance and cannot start a chat until quo
   assert.ok(guidance >= 0 && guidance < gate && gate < desk);
   assert.match(app, /id="chat" hidden/);
   assert.match(app, /购买后才能开始对话/);
-  assert.match(app, /不能开始对话，也不能接入自己的引擎，也不能提交视频/);
+  assert.match(app, /不能开始对话，也不能提交视频/);
+  assert.match(app, /对话使用公司提供的模型/);
+  assert.equal(app.includes("接入自己的引擎"), false);
   assert.match(app, /不会打开支付宝，也不会自动扣款/);
   assert.match(app, /70 元[\s\S]*140 元[\s\S]*700 元[\s\S]*1400 元/);
   assert.match(app, /if \(!chatAllowed\(board\)\)/);
@@ -274,7 +280,8 @@ test("an unpaid visitor sees purchase guidance and cannot start a chat until quo
   assert.equal(chatAllowed({ turns: 3, total: 0 }), false);
   assert.equal(chatAllowed({ turns: 0, total: 70 }), false);
   assert.equal(chatAllowed({ turns: 70, total: 70 }), true);
-  assert.equal(ownEngineAllowed({ turns: 0, total: 70 }), true);
+  assert.equal(ownEngineAllowed({ turns: 0, total: 70 }), false);
+  assert.equal(ownEngineAllowed({ turns: 70, total: 70 }), false);
   assert.equal(ownEngineAllowed({ paid: true }), false);
   assert.equal(showPurchaseGuidance(false, null), true);
   assert.equal(showPurchaseGuidance(true, { turns: 0, total: 0 }), true);

@@ -226,15 +226,15 @@ describe("Settings in Simple mode", () => {
       "Keep prompt cache warm", "Repeat computer tasks without AI"]);
   });
 
-  it("shows the Chinese own-engine form on the provider page only after the account is paid", () => {
+  it("keeps the own-engine form off the provider page after the account is paid", () => {
     expect(open("engines")).not.toContain("data-own-engine");
     notePaymentGate({ turns: 2, total: 70 });
     const html = open("engines");
-    expect(html).toContain("data-own-engine");
-    expect(html).toContain("接入自己的引擎");
-    expect(html).toContain("密钥只留在这台设备上");
-    expect(html).not.toContain("op-5-5");
-    expect(html).toContain("MARKER:engines;");
+    expect(html).not.toContain("data-own-engine");
+    expect(html).not.toContain("接入自己的引擎");
+    expect(html).not.toContain("密钥只留在这台设备上");
+    expect(html).toContain("灵启途 account");
+    expect(html).not.toContain("MARKER:engines;");
   });
 
   it("opens the hosted account instead of the provider page", () => {

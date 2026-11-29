@@ -17,6 +17,8 @@ export interface DefaultSelectionContext {
   refusal?: (instance: SelectableInstance) => string | undefined;
   /** What this AI's test message showed: true it answered, false it didn't, undefined not tested (server/tested-ai.ts). */
   answered?: (instance: SelectableInstance) => boolean | undefined;
+  /** Commercial session: a ready company driver is the default, ahead of a personal engine. */
+  companyDriverFirst?: () => boolean;
 }
 
 /** The shared ranking (shared/ai-ranking.ts), with an AI that answered its test ahead of one that didn't or wasn't tested.
@@ -81,12 +83,19 @@ export function fillEmptyDefaultBots<Bot extends { id: string; defaultBot?: unkn
 }
 
 /** A saved choice is intentional: an unavailable provider sends new bots to setup, never silently to another provider. On
- * an enrolled desktop a working personal engine beats a Company one, so billing stays the person's choice. */
+ * an enrolled desktop a working personal engine beats a Company one, so billing stays the person's choice.
+ * A commercial session sets `companyDriverFirst`: the company driver is the default, and a saved personal engine is not. */
 export function selectDefaultModelSelection(
   instances: readonly SelectableInstance[],
   preferred?: ModelSelection,
   context: DefaultSelectionContext = {},
 ): ModelSelection {
+  if (context.companyDriverFirst?.()) {
+    const companyDriver = instances.find((instance) => instance.driverKind === "lingqitu" && readyToRun(instance, context) && defaultModel(instance));
+    if (companyDriver && preferred?.instanceId !== companyDriver.instanceId) {
+      return { instanceId: companyDriver.instanceId, model: defaultModel(companyDriver) };
+    }
+  }
   if (preferred && (preferred.instanceId || preferred.model)) {
     const instance = instances.find((candidate) => candidate.instanceId === preferred.instanceId);
     if (
