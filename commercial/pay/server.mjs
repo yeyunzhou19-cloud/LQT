@@ -83,8 +83,9 @@
  * One signed-in account has at most one core agent in this snapshot. Its id is a new UUID.
  * POST /api/core-agent creates it. POST /api/core-agent/goals stores a goal with milestones and tasks.
  * Status changes when that account sends edit, pause, resume, complete, or archive.
- * A model reply does not complete a goal. Task assigneeRef and runtimeAssignmentId stay empty.
- * These routes do not grant quota and do not call the model router. */
+ * A model reply does not complete a goal. A client cannot set a task's runtime assignment.
+ * A dispatch route records one only after the runtime store returns it.
+ * These goal routes do not grant quota and do not call the model router. */
 
 import { createHash, createPublicKey, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -94,12 +95,13 @@ import { computerConfigured, deleteComputer } from "../aliyun-computer.mjs";
 import { idleWindow } from "../computer-power.mjs";
 import { commitDomesticRoutine, createMockComputerProvider, DOMESTIC_COMPUTER_REFUSAL, domesticComputerByToken, domesticComputerPage, domesticComputerText, dueDomesticRoutines } from "../domestic-computer.mjs";
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
-import { accountComputer, canStartComputer, desktopOwned, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
+import { accountComputer, canStartComputer, desktopOwned, desktopSession, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readAwake, readPass, readUsage, signPass } from "../pass.mjs";
 import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
+import { routeOrchestration } from "../orchestration.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
 import { domesticComputerAction, domesticHarnessCall } from "../lk666-desktop.mjs";
@@ -160,7 +162,12 @@ const coreAgents = new Map();
 const goals = new Map();
 const milestones = new Map();
 const coreTasks = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks };
+const coreDispatches = new Map();
+const coreGrants = new Map();
+const coreAudit = new Map();
+const coreInventories = new Map();
+const coreHolds = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -428,6 +435,30 @@ function userFrom(authorization) {
   const raw = String(authorization ?? "").replace(/^Bearer /, "");
   if (!raw) return null;
   return usersById.get(sessions.get(sessionKey(raw))) ?? null;
+}
+
+function accountFor(authorization) {
+  const user = userFrom(authorization);
+  if (user) return { user, surface: "web" };
+  const raw = String(authorization ?? "").replace(/^Bearer /, "");
+  const desktop = desktopSession(desktops, raw);
+  const desktopUser = desktop ? usersById.get(desktop.accountId) : null;
+  if (!desktopUser) return null;
+  return { user: desktopUser, surface: "desktop", desktopId: desktop.desktopId };
+}
+
+/** Session routes, plus core-agent routes for the same account's paired desktop. */
+export async function handlePayRequest(method, path, body, authorization, now = Date.now(), options = {}) {
+  if (typeof path === "string" && path.startsWith("/api/core-agent")) {
+    const account = accountFor(authorization);
+    const scheduled = await routeOrchestration(method, path, body, account, TABLES, now);
+    if (scheduled) return scheduled;
+    if (account?.surface === "desktop") {
+      const core = routeCoreAgent(method, path, body, account.user, TABLES, now);
+      if (core) return core;
+    }
+  }
+  return handlePay(method, path, body, authorization, now, options);
 }
 
 /** The /terms/ and /privacy/ revision a new account agrees to; bump it whenever either page changes. */
@@ -1583,7 +1614,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     });
     result ??= await handleDomesticChat(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { env });
     result ??= await handleDomesticVideo(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { media });
-    result ??= handlePay(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
+    result ??= await handlePayRequest(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
       testPhoneCodes,
       mail: Boolean(mailer),
       alipayPublicKey: alipayPublicKey(env.LINGQITU_ALIPAY_PUBLIC_KEY),

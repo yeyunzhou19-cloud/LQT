@@ -1,20 +1,43 @@
 /** Goal view on the Shenzhen pay origin.
  * A signed-in page creates, confirms, edits, and changes status through /api/core-agent.
  * A status request is only the action the person chose.
- * Tasks stay undispatched: this client never sends an assignee or a runtime id. */
+ * This client never sends an assignee or a runtime id.
+ * A task that has not been dispatched is ready, not in progress. */
 
 import { payOriginOf, publicNote, sessionToken } from "./pay.js";
+
+const DESKTOP_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PRIORITIES = new Set(["low", "normal", "high"]);
 const STATUS_ACTIONS = new Set(["pause", "resume", "complete", "archive"]);
-const STATUS_LABELS = { active: "进行中", paused: "已暂停", completed: "已完成", archived: "已归档" };
+const GOAL_LABELS = { active: "进行中", paused: "已暂停", completed: "已完成", archived: "已归档" };
+export const TASK_STATUS_LABELS = {
+  draft: "草稿",
+  ready: "待派发",
+  queued: "已排队",
+  running: "执行中",
+  waiting_approval: "待审批",
+  blocked: "已阻塞",
+  verifying: "待验证",
+  completed: "已完成",
+  failed: "未完成",
+  cancelled: "已取消",
+  paused: "已暂停",
+  archived: "已归档",
+};
 const PRIORITY_LABELS = { low: "低", normal: "普通", high: "高" };
 const TITLE_MAX = 80;
 const TEXT_MAX = 4000;
 const MAX_MILESTONES = 20;
 const MAX_TASKS = 40;
 const EMPTY_PROGRESS = "还没有目标。写下标题、描述和成功标准就可以开始。";
+
+export function coreBearer(value) {
+  const session = sessionToken(value);
+  if (session) return session;
+  return typeof value === "string" && DESKTOP_TOKEN.test(value) ? value : "";
+}
 
 function uuidOf(value) {
   return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : "";
@@ -245,8 +268,27 @@ export function statusBody(action) {
   return { action };
 }
 
-function statusLabel(status) {
-  return STATUS_LABELS[status] || "进行中";
+function goalStatusLabel(status) {
+  return GOAL_LABELS[status] || "进行中";
+}
+
+export function taskStatusLabel(status) {
+  return TASK_STATUS_LABELS[status] || "待派发";
+}
+
+function issuedExecution(row) {
+  const id = typeof row?.runtimeAssignmentId === "string" ? row.runtimeAssignmentId : "";
+  if (!UUID.test(id)) return null;
+  const execution = row.execution;
+  if (!execution || execution.runtimeAssignmentId !== id) return null;
+  if (execution.location !== "cloud" && execution.location !== "local") return null;
+  return execution;
+}
+
+export function shownTaskStatus(row) {
+  const raw = typeof row?.status === "string" && row.status ? row.status : "ready";
+  if (raw === "active" && !issuedExecution(row)) return "ready";
+  return raw;
 }
 
 function priorityLabel(priority) {
@@ -270,12 +312,23 @@ function statusPhrase(noun, counts) {
   return parts.length ? `${noun} ${parts.join("，")}` : `没有${noun}`;
 }
 
+function taskPhrase(tasks) {
+  const counts = {};
+  for (const task of tasks) {
+    const status = shownTaskStatus(task);
+    counts[status] = (counts[status] || 0) + 1;
+  }
+  const parts = [];
+  for (const [status, count] of Object.entries(counts)) parts.push(`${count} 个${taskStatusLabel(status)}`);
+  return parts.length ? `任务 ${parts.join("，")}` : "没有任务";
+}
+
 function workProgress(goals) {
   if (!goals.length) return EMPTY_PROGRESS;
   const tasks = goals.flatMap((goal) => (Array.isArray(goal.tasks) ? goal.tasks : []));
   const goalsLine = statusPhrase("目标", countStatuses(goals));
   if (!tasks.length) return `${goalsLine}。还没有任务。`;
-  return `${goalsLine}。${statusPhrase("任务", countStatuses(tasks))}。这些任务还没有派发。`;
+  return `${goalsLine}。${taskPhrase(tasks)}。`;
 }
 
 function presentMilestone(row) {
@@ -284,20 +337,28 @@ function presentMilestone(row) {
     title: typeof row.title === "string" ? row.title : "",
     order: Number.isInteger(row.order) ? row.order : 0,
     status: row.status || "active",
-    statusLabel: statusLabel(row.status || "active"),
+    statusLabel: goalStatusLabel(row.status || "active"),
   };
 }
 
+function locationLabel(execution) {
+  if (execution?.location === "cloud") return "云端";
+  if (execution?.location === "local") return "本机";
+  return "";
+}
+
 function presentTask(row, depth) {
+  const issued = issuedExecution(row);
+  const status = shownTaskStatus(row);
   return {
     id: typeof row.id === "string" ? row.id : "",
     title: typeof row.title === "string" ? row.title : "",
     brief: typeof row.brief === "string" ? row.brief : "",
     doneWhen: typeof row.doneWhen === "string" ? row.doneWhen : "",
-    status: row.status || "active",
-    statusLabel: statusLabel(row.status || "active"),
+    status,
+    statusLabel: taskStatusLabel(status),
     depth,
-    pending: "尚未派发",
+    pending: locationLabel(issued),
     parentTaskId: typeof row.parentTaskId === "string" ? row.parentTaskId : "",
   };
 }
@@ -364,7 +425,7 @@ function presentGoal(goal) {
     description: typeof goal.description === "string" ? goal.description : "",
     successCriteria: typeof goal.successCriteria === "string" ? goal.successCriteria : "",
     status: goal.status || "active",
-    statusLabel: statusLabel(goal.status || "active"),
+    statusLabel: goalStatusLabel(goal.status || "active"),
     priority: PRIORITIES.has(goal.priority) ? goal.priority : "normal",
     priorityLabel: priorityLabel(goal.priority),
     dueAt: typeof goal.dueAt === "string" ? goal.dueAt : "",
@@ -608,13 +669,23 @@ function renderTask(document, task) {
     box.dataset.item = task.id;
     box.dataset.kind = "task";
   }
+  const meta = task.pending ? `${task.statusLabel} · ${task.pending}` : task.statusLabel;
   box.append(
     element(document, "h3", "", task.title),
-    element(document, "p", "meta", `${task.statusLabel} · ${task.pending}`),
+    element(document, "p", "meta", meta),
     textBlock(document, "说明", task.brief),
     textBlock(document, "完成条件", task.doneWhen),
   );
-  if (task.id) box.append(actionRow(document, "task", task.id), noteFor(document, task.id));
+  if (task.id) {
+    const run = element(document, "div", "row");
+    run.append(
+      actionButton(document, "task", task.id, "dispatch", "派发"),
+      actionButton(document, "task", task.id, "execution", "查看执行"),
+      actionButton(document, "task", task.id, "stop-run", "停止"),
+      actionButton(document, "task", task.id, "approve-run", "批准"),
+    );
+    box.append(actionRow(document, "task", task.id), run, noteFor(document, task.id));
+  }
   return box;
 }
 
@@ -702,6 +773,10 @@ function interpret(sent) {
   return {
     ok: true,
     status: sent.status,
+    message: typeof payload.message === "string" ? publicNote(payload.message) : "",
+    performed: payload.performed === true,
+    execution: payload.execution ?? null,
+    notify: payload.notify ?? null,
     coreAgent: payload.coreAgent ?? null,
     goal: payload.goal ?? null,
     milestone: payload.milestone ?? null,
@@ -711,7 +786,7 @@ function interpret(sent) {
 
 async function callCore(fetchImpl, payOrigin, token, method, path, body) {
   const origin = payOriginOf(payOrigin);
-  const session = sessionToken(token);
+  const session = coreBearer(token);
   if (!origin || !session || typeof fetchImpl !== "function" || typeof path !== "string" || !path.startsWith("/api/core-agent")) {
     return { ok: false, message: "网络错误，稍后重试", status: 0 };
   }
@@ -757,6 +832,37 @@ export function postCoreEdit({ fetchImpl, payOrigin, token, kind, id, fields }) 
   if (!built.ok) return Promise.resolve({ ...built, status: 0 });
   if (!path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
   return callCore(fetchImpl, payOrigin, token, "POST", path, built.body);
+}
+
+function taskRunPath(id, leaf) {
+  const key = uuidOf(id);
+  return key ? `/api/core-agent/tasks/${key}/${leaf}` : "";
+}
+
+export function dispatchTask({ fetchImpl, payOrigin, token, taskId, capabilityId, action }) {
+  const path = taskRunPath(taskId, "dispatch");
+  if (!path || typeof capabilityId !== "string" || !capabilityId || typeof action !== "string" || !action) {
+    return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
+  }
+  return callCore(fetchImpl, payOrigin, token, "POST", path, { capabilityId, action });
+}
+
+export function loadExecution({ fetchImpl, payOrigin, token, taskId }) {
+  const path = taskRunPath(taskId, "execution");
+  if (!path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
+  return callCore(fetchImpl, payOrigin, token, "GET", path);
+}
+
+export function cancelTask({ fetchImpl, payOrigin, token, taskId }) {
+  const path = taskRunPath(taskId, "cancel");
+  if (!path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
+  return callCore(fetchImpl, payOrigin, token, "POST", path, {});
+}
+
+export function approveTask({ fetchImpl, payOrigin, token, taskId }) {
+  const path = taskRunPath(taskId, "approve");
+  if (!path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
+  return callCore(fetchImpl, payOrigin, token, "POST", path, { confirm: true });
 }
 
 export function postCoreCreateChild({ fetchImpl, payOrigin, token, goalId, kind, fields }) {

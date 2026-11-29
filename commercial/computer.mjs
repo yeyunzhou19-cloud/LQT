@@ -2,7 +2,7 @@
  * A desktop token is returned once and stored only as a hash. Re-pairing deletes the old desktop
  * before the new token exists, so the old desktop cannot open the computer again. */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const MAX_DESKTOPS = 8;
 
@@ -70,6 +70,19 @@ export function revokeDesktop(desktops, accountId, desktopId) {
   if (!current || current.accountId !== accountId) return false;
   desktops.delete(desktopId);
   return true;
+}
+
+/** The account and desktop id for a pairing token, or null. The token is not stored. */
+export function desktopSession(desktops, token) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 200) return null;
+  const digest = hash(token);
+  const left = Buffer.from(digest, "hex");
+  for (const row of desktops.values()) {
+    if (!row || typeof row.tokenHash !== "string" || row.tokenHash.length !== digest.length) continue;
+    const right = Buffer.from(row.tokenHash, "hex");
+    if (left.length === right.length && timingSafeEqual(left, right)) return { accountId: row.accountId, desktopId: row.id };
+  }
+  return null;
 }
 
 export function desktopOwned(desktops, accountId, desktopId) {

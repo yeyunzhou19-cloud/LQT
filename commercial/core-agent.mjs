@@ -1,9 +1,10 @@
 /** Goals, milestones, and tasks for one Shenzhen account.
  * Rows sit in the pay snapshot and are readable only by that account's user id.
- * One account has one core agent, and its id is a new UUID.
- * Status moves only through a user action: edit, pause, resume, complete, archive.
- * A model reply is refused and leaves the goal status untouched.
- * A task's assigneeRef and runtimeAssignmentId stay empty. */
+ * One account has one core agent, and its id is a new UUID that is not a model id.
+ * Goal status moves only through a user action: edit, pause, resume, complete, archive.
+ * A new task is ready, not running. A model reply cannot complete a goal or a task.
+ * Client-supplied assignee and runtime ids are dropped. A dispatch row is the only
+ * source of a runtime assignment id. */
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_ACTIONS = new Set(["edit", "pause", "resume", "complete", "archive"]);
@@ -112,6 +113,9 @@ function countWhere(table, pred) {
   return count;
 }
 
+const TASK_PLAN = new Set(["draft", "ready", "queued"]);
+const TASK_LIVE = new Set(["running", "waiting_approval", "blocked", "verifying"]);
+
 function mutable(row) {
   return row.status === "active" || row.status === "paused";
 }
@@ -124,8 +128,16 @@ function transition(status, action) {
   return "";
 }
 
-function applyStatus(row, action, now) {
-  const next = transition(row.status, action);
+function taskTransition(status, action) {
+  if (action === "pause" && (TASK_PLAN.has(status) || TASK_LIVE.has(status))) return "paused";
+  if (action === "resume" && status === "paused") return "ready";
+  if (action === "complete" && status !== "completed" && status !== "archived" && status !== "cancelled") return "completed";
+  if (action === "archive" && status !== "archived") return "archived";
+  return "";
+}
+
+function applyStatus(row, action, now, kind) {
+  const next = kind === "task" ? taskTransition(row.status, action) : transition(row.status, action);
   if (!next) return fail(409, NOT_NOW);
   row.status = next;
   row.updatedAt = stamp(now);
@@ -258,21 +270,47 @@ function blankExecutor(row) {
   }
   row.assigneeRef = "";
   row.runtimeAssignmentId = "";
+  if (row.status === "active") row.status = "ready";
 }
 
-function taskView(row) {
-  return {
+function issuedDispatch(tables, task) {
+  const table = tables?.coreDispatches;
+  if (!table || typeof table.values !== "function") return null;
+  let found = null;
+  for (const row of table.values()) {
+    if (!row || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId) continue;
+    if (row.issuedBy !== "runtime" || !uuid(row.runtimeAssignmentId)) continue;
+    if (row.location !== "cloud" && row.location !== "local") continue;
+    if (!found || String(row.createdAt) > String(found.createdAt)) found = row;
+  }
+  return found;
+}
+
+function taskView(tables, row) {
+  const issued = issuedDispatch(tables, row);
+  const status = row.status === "active" && !issued ? "ready" : row.status;
+  const view = {
     id: row.id,
     goalId: row.goalId,
     parentTaskId: row.parentTaskId || "",
     title: row.title,
     brief: row.brief,
     doneWhen: row.doneWhen,
-    status: row.status,
-    assigneeRef: "",
-    runtimeAssignmentId: "",
+    status,
+    assigneeRef: issued ? String(issued.capabilityId || "") : "",
+    runtimeAssignmentId: issued ? issued.runtimeAssignmentId : "",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+  };
+  if (!issued) return view;
+  return {
+    ...view,
+    execution: {
+      runtimeAssignmentId: issued.runtimeAssignmentId,
+      location: issued.location,
+      verified: issued.verified === true,
+      status: typeof issued.runtimeStatus === "string" ? issued.runtimeStatus : status,
+    },
   };
 }
 
@@ -284,7 +322,7 @@ function goalView(tables, goal) {
   const tasks = [...tables.coreTasks.values()]
     .filter((row) => row && row.goalId === goal.id && row.ownerUserId === goal.ownerUserId)
     .sort(byCreated)
-    .map(taskView);
+    .map((row) => taskView(tables, row));
   return {
     id: goal.id,
     coreAgentId: goal.coreAgentId,
@@ -446,7 +484,7 @@ function postGoal(tables, userId, input, now) {
       title: item.title,
       brief: item.brief,
       doneWhen: item.doneWhen,
-      status: "active",
+      status: "ready",
       assigneeRef: "",
       runtimeAssignmentId: "",
       createdAt: at,
@@ -559,14 +597,14 @@ function postTask(tables, userId, goalId, input, now) {
     title: title.value,
     brief: brief.value,
     doneWhen: doneWhen.value,
-    status: "active",
+    status: "ready",
     assigneeRef: "",
     runtimeAssignmentId: "",
     createdAt: at,
     updatedAt: at,
   };
   tables.coreTasks.set(row.id, row);
-  return { status: 200, body: { ok: true, task: taskView(row), goal: goalView(tables, opened.goal) } };
+  return { status: 200, body: { ok: true, task: taskView(tables, row), goal: goalView(tables, opened.goal) } };
 }
 
 function childGoal(tables, userId, row) {
@@ -629,7 +667,7 @@ function editTask(tables, task, input, now) {
   Object.assign(task, next, { assigneeRef: "", runtimeAssignmentId: "" });
   task.updatedAt = stamp(now);
   const goal = tables.goals.get(task.goalId);
-  return { status: 200, body: { ok: true, task: taskView(task), goal: goalView(tables, goal) } };
+  return { status: 200, body: { ok: true, task: taskView(tables, task), goal: goalView(tables, goal) } };
 }
 
 function postMilestoneAction(tables, userId, milestoneId, input, now) {
@@ -653,11 +691,11 @@ function postTaskAction(tables, userId, taskId, input, now) {
   const action = actionOf(input);
   if (action.status) return action;
   if (action.action === "edit") return editTask(tables, row, input, now);
-  const blocked = applyStatus(row, action.action, now);
+  const blocked = applyStatus(row, action.action, now, "task");
   if (blocked) return blocked;
   row.assigneeRef = "";
   row.runtimeAssignmentId = "";
-  return { status: 200, body: { ok: true, task: taskView(row), goal: goalView(tables, parent.goal) } };
+  return { status: 200, body: { ok: true, task: taskView(tables, row), goal: goalView(tables, parent.goal) } };
 }
 
 function postGoalAction(tables, userId, goalId, input, now) {
