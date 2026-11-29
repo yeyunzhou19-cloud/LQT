@@ -8,3 +8,4 @@ export {
   loadExecution,
   taskStatusLabel,
 } from "./goals.js";
+export { createMemory, loadMemories, postMemoryAction } from "./memory.js";

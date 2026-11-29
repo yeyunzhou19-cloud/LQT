@@ -83,7 +83,8 @@
       .plan span { color: var(--muted); font-size: 14px; }
       .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
       .section { margin-top: 16px; }
-      #goals:not([hidden]) + #purchase-guidance { margin-top: 16px; }
+      #goals:not([hidden]) + #memories { margin-top: 16px; }
+      #memories:not([hidden]) + #purchase-guidance { margin-top: 16px; }
       .goal { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-soft); }
       .goal h3 { margin: 0; font-size: 17px; font-weight: 700; }
       .goal h4 { margin: 16px 0 0; font-size: 14px; font-weight: 700; }
@@ -164,6 +165,41 @@
             <button class="ghost" id="goal-confirm-back" type="button">返回修改</button>
           </div>
         </div>
+      </section>
+
+      <section class="card" id="memories" hidden aria-labelledby="memories-title">
+        <h2 id="memories-title">记忆</h2>
+        <p class="quiet" id="memories-progress">还没有用户级记忆。写下一句明确的事实，它只存在这个账号的云端。</p>
+        <div id="memory-list"></div>
+        <form id="memory-form" novalidate>
+          <h3 class="stage-title">记下一条</h3>
+          <p class="quiet">网页和已配对的桌面读写的是这一份。项目里的事实留在那个目标上，不会写成账号级记忆。</p>
+          <label>类型
+            <select name="type">
+              <option value="fact">事实</option>
+              <option value="preference">偏好</option>
+              <option value="decision">决定</option>
+              <option value="progress">进展</option>
+            </select>
+          </label>
+          <label>内容<textarea name="content" maxlength="4000" required></textarea></label>
+          <label>来源
+            <select name="sourceType">
+              <option value="user">我明确说的</option>
+              <option value="inference">推断，还不是事实</option>
+              <option value="pending">待确认</option>
+            </select>
+          </label>
+          <label>作用域
+            <select name="scope">
+              <option value="user">账号</option>
+              <option value="project">项目</option>
+            </select>
+          </label>
+          <label id="memory-goal-label" hidden>项目<select name="scopeRef"></select></label>
+          <button class="btn" type="submit">保存</button>
+          <p class="note" id="memory-note" role="status"></p>
+        </form>
       </section>
 
       <section class="card" id="purchase-guidance" aria-labelledby="purchase-title">
@@ -269,6 +305,8 @@
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
       import { buildEditForm, createGoal, findOwned, goalCreateBody, loadCoreAgent, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
+      import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
+      import { clearOwnEngine } from "./own-engine.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -288,8 +326,10 @@
       let resendTimer = 0
       let stage = localStorage.getItem(EMAIL_KEY) ? "login" : "register"
       let goalTree = null
+      let memoryRows = []
       let pendingFields = null
       let goalBusy = false
+      let memoryBusy = false
       let taskKey = 1
 
       const gate = document.querySelector("#gate")
@@ -348,6 +388,32 @@
       })
       document.querySelector("#goal-confirm-submit").addEventListener("click", () => {
         void confirmGoal()
+      })
+      document.querySelector("#memory-form").addEventListener("submit", (event) => {
+        event.preventDefault()
+        void submitMemory()
+      })
+      document.querySelector("#memory-form").elements.scope.addEventListener("change", () => {
+        syncMemoryGoal()
+      })
+      document.querySelector("#memory-list").addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-action]")
+        if (!button || !document.querySelector("#memory-list").contains(button)) return
+        const action = button.dataset.action
+        const id = button.dataset.id
+        if (action === "cancel") {
+          button.form?.remove()
+          return
+        }
+        if (action === "edit") {
+          document.querySelector("#memory-list form[data-edit]")?.remove()
+          const row = memoryRows.find((item) => item.id === id)
+          const card = button.closest("[data-memory]")
+          if (!row || !card) return
+          card.append(memoryEditForm(row))
+          return
+        }
+        void runMemory(id, () => postMemoryAction({ fetchImpl: fetch, payOrigin: ends.pay, token, id, action }))
       })
       document.querySelector("#goal-list").addEventListener("click", (event) => {
         const button = event.target.closest("button[data-action]")
@@ -490,9 +556,14 @@
         document.querySelector("#goal-list").replaceChildren()
         document.querySelector("#goals-progress").textContent = "还没有目标。写下标题、描述和成功标准就可以开始。"
         sayGoal("", false)
+        memoryRows = []
+        document.querySelector("#memory-list").replaceChildren()
+        document.querySelector("#memories-progress").textContent = "还没有用户级记忆。写下一句明确的事实，它只存在这个账号的云端。"
+        sayMemory("", false)
         hideComputerFrame()
         window.clearInterval(payTimer)
         document.querySelector("#goals").hidden = true
+        document.querySelector("#memories").hidden = true
         gate.hidden = false
         desk.hidden = true
         logout.hidden = true
@@ -502,6 +573,7 @@
 
       async function enter() {
         document.querySelector("#goals").hidden = false
+        document.querySelector("#memories").hidden = false
         gate.hidden = true
         desk.hidden = false
         logout.hidden = false
@@ -512,6 +584,7 @@
         await loadArchive()
         syncGoalSource()
         await refreshGoals()
+        await refreshMemories()
         applyGate()
       }
 
@@ -797,6 +870,144 @@
         note.classList.toggle("error", Boolean(failed))
       }
 
+      function goalChoices() {
+        return goalTree && Array.isArray(goalTree.goals) ? goalTree.goals : []
+      }
+
+      function sayMemory(text, failed) {
+        const note = document.querySelector("#memory-note")
+        note.textContent = text
+        note.classList.toggle("error", Boolean(failed))
+      }
+
+      function syncMemoryGoal() {
+        const form = document.querySelector("#memory-form")
+        document.querySelector("#memory-goal-label").hidden = form.elements.scope.value !== "project"
+      }
+
+      function memoryEditForm(row) {
+        const form = document.createElement("form")
+        form.className = "draft-row"
+        form.dataset.edit = "memory"
+        form.dataset.id = row.id
+        const content = document.createElement("textarea")
+        content.name = "content"
+        content.maxLength = 4000
+        content.value = row.content
+        const type = document.createElement("select")
+        type.name = "type"
+        for (const [value, label] of [["fact", "事实"], ["preference", "偏好"], ["decision", "决定"], ["progress", "进展"]]) {
+          const option = document.createElement("option")
+          option.value = value
+          option.textContent = label
+          type.append(option)
+        }
+        type.value = row.type || "fact"
+        form.append(fieldLabel("内容", content), fieldLabel("类型", type))
+        let source = null
+        if (row.sourceType !== "verified") {
+          source = document.createElement("select")
+          source.name = "sourceType"
+          for (const [value, label] of [["user", "我明确说的"], ["inference", "推断，还不是事实"], ["pending", "待确认"]]) {
+            const option = document.createElement("option")
+            option.value = value
+            option.textContent = label
+            source.append(option)
+          }
+          source.value = row.sourceType || "user"
+          form.append(fieldLabel("来源", source))
+        }
+        const save = document.createElement("button")
+        save.className = "btn"
+        save.type = "submit"
+        save.textContent = "保存"
+        const cancel = document.createElement("button")
+        cancel.className = "ghost"
+        cancel.type = "button"
+        cancel.dataset.action = "cancel"
+        cancel.textContent = "取消"
+        const actions = document.createElement("div")
+        actions.className = "row"
+        actions.append(save, cancel)
+        form.append(actions)
+        form.addEventListener("submit", (event) => {
+          event.preventDefault()
+          const fields = { content: content.value, type: type.value }
+          if (source) fields.sourceType = source.value
+          const built = memoryEditBody(fields)
+          if (!built.ok) return sayMemory(built.message, true)
+          void runMemory(row.id, () => postMemoryAction({ fetchImpl: fetch, payOrigin: ends.pay, token, id: row.id, action: "edit", fields }))
+        })
+        return form
+      }
+
+      async function refreshMemories() {
+        if (!token) return false
+        fillMemoryGoals(document, document.querySelector("#memory-form").elements.scopeRef, goalChoices())
+        syncMemoryGoal()
+        const result = await loadMemories({ fetchImpl: fetch, payOrigin: ends.pay, token })
+        if (!result.ok) {
+          if (result.status === 401) {
+            memoryRows = []
+            document.querySelector("#memory-list").replaceChildren()
+          }
+          sayMemory(result.message, true)
+          return false
+        }
+        const view = paintMemories(document, document.querySelector("#memory-list"), { memories: result.memories }, goalChoices())
+        memoryRows = view.memories
+        document.querySelector("#memories-progress").textContent = view.progress
+        const note = document.querySelector("#memory-note")
+        if (note.classList.contains("error")) sayMemory("", false)
+        return true
+      }
+
+      async function runMemory(id, request) {
+        if (!token) return sayMemory("请先登录。", true)
+        if (memoryBusy) return
+        memoryBusy = true
+        try {
+          const result = await request()
+          if (!result.ok) {
+            const note = id ? document.querySelector("#memory-list [data-note=\"" + CSS.escape(id) + "\"]") : null
+            if (note) {
+              note.textContent = result.message
+              note.classList.add("error")
+            } else sayMemory(result.message, true)
+            return
+          }
+          if (await refreshMemories()) sayMemory(result.deleted ? "已删除。" : "已更新。", false)
+        } finally {
+          memoryBusy = false
+        }
+      }
+
+      async function submitMemory() {
+        if (!token) return sayMemory("请先登录。", true)
+        const form = document.querySelector("#memory-form")
+        const fields = {
+          type: form.elements.type.value,
+          content: form.elements.content.value,
+          sourceType: form.elements.sourceType.value,
+          scope: form.elements.scope.value,
+          scopeRef: form.elements.scope.value === "project" ? form.elements.scopeRef.value : "",
+        }
+        const built = memoryCreateBody(fields)
+        if (!built.ok) return sayMemory(built.message, true)
+        if (memoryBusy) return
+        memoryBusy = true
+        try {
+          const result = await createMemory({ fetchImpl: fetch, payOrigin: ends.pay, token, fields })
+          if (!result.ok) return sayMemory(result.message, true)
+          form.elements.content.value = ""
+          form.elements.scope.value = "user"
+          syncMemoryGoal()
+          if (await refreshMemories()) sayMemory("已记下。", false)
+        } finally {
+          memoryBusy = false
+        }
+      }
+
       function sayItem(id, text, failed) {
         const note = id ? document.querySelector("#goal-list [data-note=\"" + CSS.escape(id) + "\"]") : null
         if (!note) return sayGoal(text, failed)
@@ -978,6 +1189,8 @@
         goalTree = result.coreAgent
         const view = paintGoals(document, document.querySelector("#goal-list"), result.coreAgent)
         document.querySelector("#goals-progress").textContent = view.progress
+        fillMemoryGoals(document, document.querySelector("#memory-form").elements.scopeRef, goalChoices())
+        syncMemoryGoal()
         const note = document.querySelector("#goal-note")
         if (note.classList.contains("error")) sayGoal("", false)
         return true
@@ -998,7 +1211,10 @@
             sayItem(noteId, result.message, true)
             return
           }
-          if (await refreshGoals()) sayGoal("已更新。", false)
+          if (await refreshGoals()) {
+            await refreshMemories()
+            sayGoal("已更新。", false)
+          }
         } finally {
           goalBusy = false
         }

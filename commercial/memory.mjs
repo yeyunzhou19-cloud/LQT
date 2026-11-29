@@ -1,0 +1,403 @@
+/** User-level memory for one company-cloud account.
+ * Rows live in the pay snapshot on that account's core agent.
+ * A project fact stays on that goal. Bot workspace files are not read or merged.
+ * A secret is refused and not stored. */
+
+const TYPES = new Set(["fact", "preference", "decision", "progress"]);
+const SOURCES = new Set(["user", "inference", "pending"]);
+const SCOPES = new Set(["user", "project"]);
+const CONFIDENCE = { user: "stated", inference: "inferred", pending: "unconfirmed", verified: "verified" };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SECRET_VALUE = /(?:\b(?:bearer|token|secret|password|api[_-]?key)\b\s*[:=]\s*\S{4,}|\bbearer\s+[a-z0-9._~+/-]{12,}|sk-[a-z0-9]{8,})/i;
+const OPAQUE = /^[A-Za-z0-9_-]{43,}$/;
+const BOT_FILE = /MEMORY\.md|about-me|about me/i;
+const CONTENT_MAX = 4000;
+const REF_MAX = 200;
+const MAX_MEMORIES = 200;
+const NETWORK = "网络错误，稍后重试";
+const SECRET_MESSAGE = "不能把密钥记进记忆。";
+const PROJECT_MESSAGE = "项目事实不能写成全局记忆。";
+const BOT_MESSAGE = "不能把 Bot 的记忆收成全局事实。";
+const VERIFIED_MESSAGE = "这条不能标成已验证。";
+
+function fail(status, message) {
+  return { status, body: { ok: false, message } };
+}
+
+function stamp(now) {
+  return new Date(typeof now === "number" ? now : Date.now()).toISOString();
+}
+
+function pathId(raw) {
+  try { return decodeURIComponent(String(raw ?? "")); } catch { return ""; }
+}
+
+function uuid(value) {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : "";
+}
+
+function secretText(value) {
+  return typeof value === "string" && (SECRET_VALUE.test(value) || OPAQUE.test(value.trim()));
+}
+
+function memoriesOf(tables) {
+  if (!tables.coreMemories) tables.coreMemories = new Map();
+  return tables.coreMemories;
+}
+
+function agentFor(tables, userId) {
+  let found = null;
+  for (const row of tables.coreAgents?.values?.() ?? []) {
+    if (!row || row.ownerUserId !== userId || row.retainUntil) continue;
+    if (!found || String(row.createdAt) < String(found.createdAt)) found = row;
+  }
+  return found;
+}
+
+function ensureAgent(tables, userId, now) {
+  const existing = agentFor(tables, userId);
+  if (existing) return existing;
+  if (!tables.coreAgents) tables.coreAgents = new Map();
+  const at = stamp(now);
+  let id = crypto.randomUUID();
+  while (id === userId) id = crypto.randomUUID();
+  const agent = {
+    id,
+    ownerUserId: userId,
+    displayName: "主助理",
+    status: "active",
+    createdAt: at,
+    updatedAt: at,
+  };
+  tables.coreAgents.set(agent.id, agent);
+  return agent;
+}
+
+function ownedGoal(tables, userId, goalId) {
+  const id = uuid(goalId);
+  const goal = id && tables.goals ? tables.goals.get(id) : null;
+  if (!goal || goal.ownerUserId !== userId || goal.retainUntil) return null;
+  return goal;
+}
+
+function countOwned(table, userId) {
+  let count = 0;
+  for (const row of table.values()) if (row?.ownerUserId === userId && !row.retainUntil) count += 1;
+  return count;
+}
+
+function readContent(value) {
+  if (typeof value !== "string") return fail(400, "先写记忆内容。");
+  const trimmed = value.trim();
+  if (!trimmed) return fail(400, "先写记忆内容。");
+  if ([...trimmed].length > CONTENT_MAX) return fail(400, "写得太长了。");
+  if (secretText(trimmed)) return fail(400, SECRET_MESSAGE);
+  return { value: trimmed };
+}
+
+function botLift(input) {
+  if (!input || typeof input !== "object") return false;
+  for (const key of ["botId", "botMemories", "memoryFile", "aboutMe"]) {
+    if (Object.hasOwn(input, key) && input[key]) return true;
+  }
+  const ref = `${typeof input.sourceRef === "string" ? input.sourceRef : ""} ${typeof input.source === "string" ? input.source : ""} ${typeof input.file === "string" ? input.file : ""}`;
+  return BOT_FILE.test(ref);
+}
+
+function readScope(tables, userId, input, fallback) {
+  const scope = Object.hasOwn(input, "scope") ? input.scope : fallback;
+  if (!SCOPES.has(scope)) return fail(400, "作用域不对。");
+  const hasProject = Boolean(input.goalId || input.projectId || (typeof input.scopeRef === "string" && input.scopeRef));
+  if (scope === "user" && hasProject) return fail(400, PROJECT_MESSAGE);
+  if (scope === "user" && (input.sourceType === "verified" || input.sourceType === "project")) return fail(400, PROJECT_MESSAGE);
+  if (scope === "user") return { scope, scopeRef: "" };
+  const goal = ownedGoal(tables, userId, input.scopeRef || input.goalId || input.projectId);
+  if (!goal) return fail(400, "项目不对。");
+  return { scope, scopeRef: goal.id };
+}
+
+function readSource(input, fallback) {
+  const sourceType = Object.hasOwn(input, "sourceType") ? input.sourceType : fallback;
+  if (sourceType === "verified") return fail(400, VERIFIED_MESSAGE);
+  if (!SOURCES.has(sourceType)) return fail(400, "来源不对。");
+  let sourceRef = "";
+  if (Object.hasOwn(input, "sourceRef") && input.sourceRef !== undefined && input.sourceRef !== null && input.sourceRef !== "") {
+    if (typeof input.sourceRef !== "string") return fail(400, "来源不对。");
+    sourceRef = input.sourceRef.trim();
+    if ([...sourceRef].length > REF_MAX || secretText(sourceRef) || BOT_FILE.test(sourceRef)) return fail(400, "来源不对。");
+  }
+  return { sourceType, sourceRef, confidence: CONFIDENCE[sourceType] };
+}
+
+function readType(value, fallback) {
+  const type = value === undefined ? fallback : value;
+  if (!TYPES.has(type)) return fail(400, "类型不对。");
+  return { value: type };
+}
+
+export function memoryView(row) {
+  return {
+    id: row.id,
+    ownerUserId: row.ownerUserId,
+    coreAgentId: row.coreAgentId,
+    type: row.type,
+    content: row.content,
+    sourceType: row.sourceType,
+    sourceRef: row.sourceRef || "",
+    confidence: row.confidence,
+    status: row.status,
+    scope: row.scope,
+    scopeRef: row.scopeRef || "",
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function ownedMemory(tables, userId, id) {
+  const key = uuid(id);
+  const row = key ? memoriesOf(tables).get(key) : null;
+  if (!row || row.ownerUserId !== userId || row.retainUntil) return null;
+  return row;
+}
+
+function listed(tables, userId, usable) {
+  const rows = [...memoriesOf(tables).values()]
+    .filter((row) => row && row.ownerUserId === userId && !row.retainUntil && (!usable || row.status === "active"))
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || a.id.localeCompare(b.id))
+    .map(memoryView);
+  return rows;
+}
+
+export function listUsableMemories(tables, userId) {
+  if (!tables || !userId) return [];
+  return listed(tables, userId, true);
+}
+
+export function memoryContext(tables, userId, goalId) {
+  const goal = uuid(goalId);
+  return listUsableMemories(tables, userId)
+    .filter((row) => row.scope === "user" || (row.scope === "project" && row.scopeRef === goal))
+    .slice(0, 40);
+}
+
+function upsert(tables, userId, sourceRef, fields, now) {
+  const table = memoriesOf(tables);
+  let existing = null;
+  for (const row of table.values()) {
+    if (row?.ownerUserId === userId && row.sourceRef === sourceRef && !row.retainUntil) {
+      existing = row;
+      break;
+    }
+  }
+  const at = stamp(now);
+  if (existing) {
+    const status = existing.status === "disabled" ? "disabled" : "active";
+    Object.assign(existing, fields, { updatedAt: at, status });
+    return existing;
+  }
+  const agent = ensureAgent(tables, userId, now);
+  const row = {
+    id: crypto.randomUUID(),
+    ownerUserId: userId,
+    coreAgentId: agent.id,
+    status: "active",
+    createdAt: at,
+    updatedAt: at,
+    sourceRef,
+    ...fields,
+  };
+  table.set(row.id, row);
+  return row;
+}
+
+function factText(text) {
+  if (typeof text !== "string") return "";
+  const trimmed = text.trim();
+  if (!trimmed || secretText(trimmed) || [...trimmed].length > CONTENT_MAX) return "";
+  return trimmed;
+}
+
+function evidenceClause(evidence) {
+  if (!evidence || typeof evidence !== "object") return "";
+  if (evidence.summary === "read") return "已读到任务说明";
+  if (evidence.summary === "delete") return "已删除指定文件";
+  const tools = Number(evidence.okToolCalls) || 0;
+  const commands = Number(evidence.commands) || 0;
+  const files = Array.isArray(evidence.filesChanged) ? evidence.filesChanged.length : 0;
+  if (tools > 0 || commands > 0 || files > 0) return "执行证据已核对";
+  return "";
+}
+
+function goalFullyVerified(tables, goal) {
+  const tasks = [];
+  for (const row of tables.coreTasks?.values?.() ?? []) {
+    if (!row || row.goalId !== goal.id || row.ownerUserId !== goal.ownerUserId || row.retainUntil) continue;
+    if (row.status === "cancelled" || row.status === "archived") continue;
+    tasks.push(row);
+  }
+  if (!tasks.length) return false;
+  return tasks.every((task) => task.status === "completed" && dispatchVerified(tables, task));
+}
+
+function dispatchVerified(tables, task) {
+  for (const row of tables.coreDispatches?.values?.() ?? []) {
+    if (!row || row.retainUntil || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId) continue;
+    if (row.issuedBy === "runtime" && row.verified === true) return true;
+  }
+  return false;
+}
+
+/** Writes a project-scoped memory from a verified task. Model text is not a source. */
+export function rememberVerifiedResult(tables, task, evidence, now = Date.now()) {
+  if (!tables || !task || task.retainUntil || task.status !== "completed") return null;
+  const goal = tables.goals?.get(task.goalId);
+  if (!goal || goal.ownerUserId !== task.ownerUserId || goal.retainUntil) return null;
+  const clause = evidenceClause(evidence);
+  if (!clause) return null;
+  const taskContent = factText(`${task.title}：${clause}。完成条件：${task.doneWhen}`);
+  if (!taskContent) return null;
+  const written = upsert(tables, task.ownerUserId, `task:${task.id}`, {
+    type: "progress",
+    content: taskContent,
+    sourceType: "verified",
+    confidence: CONFIDENCE.verified,
+    scope: "project",
+    scopeRef: goal.id,
+    coreAgentId: goal.coreAgentId,
+  }, now);
+  if (!goalFullyVerified(tables, goal)) return written;
+  const goalContent = factText(`${goal.title}：这个目标下已核对的任务都有执行证据。成功标准：${goal.successCriteria}`);
+  if (!goalContent) return written;
+  upsert(tables, task.ownerUserId, `goal:${goal.id}`, {
+    type: "progress",
+    content: goalContent,
+    sourceType: "verified",
+    confidence: CONFIDENCE.verified,
+    scope: "project",
+    scopeRef: goal.id,
+    coreAgentId: goal.coreAgentId,
+  }, now);
+  return written;
+}
+
+export function forgetMemories(tables, userId) {
+  const table = tables?.coreMemories;
+  if (!table) return;
+  for (const [key, row] of table.entries()) if (row?.ownerUserId === userId) table.delete(key);
+}
+
+function createMemory(tables, userId, input, now) {
+  if (botLift(input)) return fail(400, BOT_MESSAGE);
+  if (input.sourceType === "verified") return fail(400, VERIFIED_MESSAGE);
+  const type = readType(input.type);
+  if (type.status) return type;
+  const content = readContent(input.content);
+  if (content.status) return content;
+  const source = readSource(input);
+  if (source.status) return source;
+  const scope = readScope(tables, userId, input);
+  if (scope.status) return scope;
+  const table = memoriesOf(tables);
+  if (countOwned(table, userId) >= MAX_MEMORIES) return fail(400, "记忆太多了。");
+  const agent = ensureAgent(tables, userId, now);
+  const at = stamp(now);
+  const avoid = new Set([userId, agent.id, scope.scopeRef, input.id, input.botId, input.threadId, input.model, input.modelId, input.deviceId].filter((value) => typeof value === "string"));
+  let id = crypto.randomUUID();
+  while (avoid.has(id)) id = crypto.randomUUID();
+  const row = {
+    id,
+    ownerUserId: userId,
+    coreAgentId: agent.id,
+    type: type.value,
+    content: content.value,
+    sourceType: source.sourceType,
+    sourceRef: source.sourceRef,
+    confidence: source.confidence,
+    status: "active",
+    scope: scope.scope,
+    scopeRef: scope.scopeRef,
+    createdAt: at,
+    updatedAt: at,
+  };
+  table.set(row.id, row);
+  return { status: 200, body: { ok: true, memory: memoryView(row) } };
+}
+
+function editMemory(tables, userId, row, input, now) {
+  if (botLift(input)) return fail(400, BOT_MESSAGE);
+  if (input.sourceType === "verified") return fail(400, VERIFIED_MESSAGE);
+  const next = {};
+  let any = false;
+  if (Object.hasOwn(input, "content")) {
+    any = true;
+    const content = readContent(input.content);
+    if (content.status) return content;
+    next.content = content.value;
+  }
+  if (Object.hasOwn(input, "type")) {
+    any = true;
+    const type = readType(input.type);
+    if (type.status) return type;
+    next.type = type.value;
+  }
+  if (Object.hasOwn(input, "sourceType") || Object.hasOwn(input, "sourceRef")) {
+    any = true;
+    const source = readSource(input, row.sourceType);
+    if (source.status) return source;
+    next.sourceType = source.sourceType;
+    next.sourceRef = source.sourceRef;
+    next.confidence = source.confidence;
+  }
+  if (Object.hasOwn(input, "scope") || Object.hasOwn(input, "scopeRef") || Object.hasOwn(input, "goalId") || Object.hasOwn(input, "projectId")) {
+    any = true;
+    const requested = Object.hasOwn(input, "scope") ? input.scope : row.scope;
+    if (row.scope === "project" && requested === "user") return fail(400, PROJECT_MESSAGE);
+    const scope = readScope(tables, userId, {
+      scope: requested,
+      scopeRef: Object.hasOwn(input, "scopeRef") ? input.scopeRef : (requested === "project" ? row.scopeRef : ""),
+      goalId: input.goalId,
+      projectId: input.projectId,
+      sourceType: Object.hasOwn(input, "sourceType") ? input.sourceType : row.sourceType,
+    });
+    if (scope.status) return scope;
+    if (scope.scope === "user" && row.scope === "project") return fail(400, PROJECT_MESSAGE);
+    next.scope = scope.scope;
+    next.scopeRef = scope.scopeRef;
+  }
+  if (!any) return fail(400, "没有要改的内容。");
+  Object.assign(row, next, { updatedAt: stamp(now) });
+  return { status: 200, body: { ok: true, memory: memoryView(row) } };
+}
+
+/** Null when `path` is not a memory route. */
+export function routeMemory(method, path, body, user, tables, now = Date.now()) {
+  if (typeof path !== "string") return null;
+  const usable = path === "/api/core-agent/memories/usable";
+  const list = path === "/api/core-agent/memories";
+  const item = path.match(/^\/api\/core-agent\/memories\/([^/]+)$/);
+  if (!usable && !list && !item) return null;
+  if (!user || typeof user.id !== "string" || !user.id) return fail(401, NETWORK);
+  if (!tables) return fail(401, NETWORK);
+  const input = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  if (method === "GET" && usable) return { status: 200, body: { ok: true, memories: listed(tables, user.id, true) } };
+  if (method === "GET" && list) return { status: 200, body: { ok: true, memories: listed(tables, user.id, false) } };
+  if (method === "POST" && list) {
+    if (Object.hasOwn(input, "action") && input.action !== "create") return fail(400, "没有这项操作。");
+    return createMemory(tables, user.id, input, now);
+  }
+  if (!item) return fail(404, NETWORK);
+  const row = ownedMemory(tables, user.id, pathId(item[1]));
+  if (!row) return fail(404, "没有这条记忆。");
+  if (method !== "POST") return fail(404, NETWORK);
+  if (input.action === "delete") {
+    memoriesOf(tables).delete(row.id);
+    return { status: 200, body: { ok: true, deleted: true } };
+  }
+  if (input.action === "disable" || input.action === "enable") {
+    row.status = input.action === "disable" ? "disabled" : "active";
+    row.updatedAt = stamp(now);
+    return { status: 200, body: { ok: true, memory: memoryView(row) } };
+  }
+  if (input.action === "edit") return editMemory(tables, user.id, row, input, now);
+  return fail(400, "没有这项操作。");
+}
