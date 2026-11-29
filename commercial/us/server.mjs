@@ -1,7 +1,8 @@
 /** US runtime. The OpenAI key and the model name live only in this process.
  * Every model call needs a Shenzhen pass, and one pass buys one call. The Shenzhen session token is never accepted here.
- * POST /v1/responses is the route the desktop harness drives, tools and all; the pass is its bearer. It still calls
- * OpenAI's Responses API. POST /v1/chat/completions takes the same pass from desktop builds that speak Chat Completions
+ * POST /v1/responses stays in this process as a non-default backup. It still calls
+ * https://api.openai.com/v1/responses. Commercial clients do not send model calls here.
+ * POST /v1/chat/completions takes the same pass from desktop builds that speak Chat Completions
  * and is translated onto that same OpenAI call. POST /api/chat remains as a backup of plain web chat: it is
  * answered by the company lk666 router and does not call OpenAI. The default hosted chat is the Shenzhen
  * process, which keeps the conversation. This process does not store conversation bodies. A caller of /api/chat

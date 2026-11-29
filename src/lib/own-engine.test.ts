@@ -81,50 +81,27 @@ it("refuses an unpaid desktop session before the user's endpoint, and keeps the 
   expect(calls.every((call) => !call.body.includes(KEY))).toBe(true);
 });
 
-it("connects an anthropic-compatible endpoint and charges one turn only after the model answers", async () => {
+it("does not connect an endpoint or spend quota for a paid desktop session", async () => {
   const created = signUp("own-desk-paid@b.c");
   credit(created.body.user.id, 1);
   const store = memoryStore();
-  const seen: string[] = [];
-  const { calls, fetchImpl } = routed(async (href, init) => {
-    seen.push(href);
-    expect(href).toBe("https://desktop.example.test/v1/messages");
-    expect(new Headers(init.headers).get("x-api-key")).toBe(KEY);
-    expect(JSON.stringify(init.body)).not.toContain("op-5-5");
-    return new Response(JSON.stringify({ content: [{ type: "text", text: "桌面回复" }] }), { status: 200 });
-  });
+  const { calls, fetchImpl } = routed(() => Promise.reject(new Error("upstream")));
   const connected = await connectOwnEngine({ fetchImpl, payOrigin: PAY, token: created.body.token, engine, store });
-  expect(connected).toMatchObject({ ok: true, engine: { name: "桌面上的接口" } });
+  expect(connected).toEqual({ ok: false, message: "灵启途使用公司提供的模型，不能接入自己的引擎。" });
   expect(JSON.stringify(connected)).not.toContain(KEY);
-  expect(seen).toEqual([]);
-  const saved = readOwnEngine(store);
-  expect(saved?.key).toBe(KEY);
+  expect(readOwnEngine(store)).toBeNull();
   const spoken = await runOwnEngineTurn({
-    fetchImpl, payOrigin: PAY, token: created.body.token, engine: saved ?? engine, messages: [{ role: "user", content: "你好" }],
-  });
-  expect(spoken).toEqual({ ok: true, text: "桌面回复", name: "桌面上的接口" });
-  const board = handlePay("GET", "/api/board", {}, `Bearer ${created.body.token}`) as { body: { turns: number } };
-  expect(board.body.turns).toBe(0);
-  expect(calls.some((call) => call.href.includes("/api/chat"))).toBe(false);
-  expect(calls.filter((call) => call.href.startsWith(PAY)).every((call) => !call.body.includes(KEY))).toBe(true);
-  const file = join(mkdtempSync(join(tmpdir(), "own-desk-")), "state.json");
-  savePayState(file);
-  expect(readFileSync(file, "utf8").includes(KEY)).toBe(false);
-  const again = await runOwnEngineTurn({
-    fetchImpl, payOrigin: PAY, token: created.body.token, engine, messages: [{ role: "user", content: "还有" }],
-  });
-  expect(again).toMatchObject({ ok: false, message: "额度已用完。" });
-  expect(seen).toEqual(["https://desktop.example.test/v1/messages"]);
-});
-
-it("refunds the hold when the user's endpoint never answers", async () => {
-  const created = signUp("own-desk-refund@b.c");
-  credit(created.body.user.id, 1);
-  const { fetchImpl } = routed(() => Promise.reject(new Error("offline")));
-  const refunded = await runOwnEngineTurn({
     fetchImpl, payOrigin: PAY, token: created.body.token, engine, messages: [{ role: "user", content: "你好" }],
   });
-  expect(refunded.ok).toBe(false);
+  expect(spoken.ok).toBe(false);
   const board = handlePay("GET", "/api/board", {}, `Bearer ${created.body.token}`) as { body: { turns: number } };
   expect(board.body.turns).toBe(1);
+  expect(calls.some((call) => call.href.includes("desktop.example.test") || call.href.includes("/api/chat") || call.href.includes("us.vgyryo.com"))).toBe(false);
+  expect(calls.filter((call) => call.href.startsWith(PAY)).every((call) => !call.body.includes(KEY) && !call.body.includes("你好"))).toBe(true);
+  const file = join(mkdtempSync(join(tmpdir(), "own-desk-")), "state.json");
+  savePayState(file);
+  const disk = readFileSync(file, "utf8");
+  expect(disk.includes(KEY)).toBe(false);
+  expect(disk.includes("desktop.example.test")).toBe(false);
+  expect(disk.includes("你好")).toBe(false);
 });

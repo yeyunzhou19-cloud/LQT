@@ -66,7 +66,7 @@ export function OwnEngineConnect() {
   return (
     <section data-own-engine className="mx-4 mb-4 rounded-2xl border border-hairline/60 bg-card p-4">
       <h2 className="text-[15px] font-medium text-ink">接入自己的引擎</h2>
-      <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">购买之后可以接入一个兼容接口。密钥只留在这台设备上，不会交给账户服务。用自己的接口发起对话，同样扣一次额度。</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">灵启途使用公司提供的模型，不能接入自己的引擎。密钥不会交给账户服务。</p>
       {saved && <p className="mt-2 text-[13px] text-ink">当前接口：{saved.name}</p>}
       <form onSubmit={(event) => void save(event)} className="mt-3 grid gap-3">
         <label className="grid gap-1 text-[13px] text-ink">显示名称（可选）

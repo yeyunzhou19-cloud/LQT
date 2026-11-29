@@ -195,7 +195,7 @@ test("a new account gets no quota and cannot open a task", async () => {
   assert.equal(chat.body.pass, undefined);
 });
 
-test("an unpaid account can register and sign in, and cannot start a chat or connect an engine until quota is granted", () => {
+test("an unpaid account can register and sign in, and a paid account still cannot connect an engine", () => {
   const created = signUp("gate@b.c");
   assert.equal(created.body.ok, true);
   assert.equal(created.body.user.paid, false);
@@ -211,7 +211,7 @@ test("an unpaid account can register and sign in, and cannot start a chat or con
   assert.equal(chat.body.message, UNPAID_CHAT);
   const secret = "sk-live-not-stored";
   const engines = handlePay("POST", "/api/cloud/engines", { token: secret, baseUrl: "https://example.test/v1" }, authorization);
-  assert.equal(engines.status, 402);
+  assert.equal(engines.status, 403);
   assert.equal(engines.body.allowed, false);
   assert.equal(engines.body.message, UNPAID_ENGINE);
   assert.equal(JSON.stringify(engines.body).includes(secret), false);
@@ -223,10 +223,13 @@ test("an unpaid account can register and sign in, and cannot start a chat or con
   const opened = handlePay("POST", "/api/cloud/tasks", {}, authorization);
   assert.equal(opened.body.ok, true);
   assert.equal(typeof opened.body.pass, "string");
-  const allowed = handlePay("POST", "/api/cloud/engines", { token: secret }, authorization);
-  assert.equal(allowed.status, 200);
-  assert.equal(allowed.body.allowed, true);
+  const allowed = handlePay("POST", "/api/cloud/engines", { token: secret, baseUrl: "https://user:secret@engine.example.test/v1" }, authorization);
+  assert.equal(allowed.status, 403);
+  assert.equal(allowed.body.paid, true);
+  assert.equal(allowed.body.allowed, false);
+  assert.equal(allowed.body.message, UNPAID_ENGINE);
   assert.equal(JSON.stringify(allowed.body).includes(secret), false);
+  assert.equal(handlePay("GET", "/api/cloud/engines", {}, authorization).body.allowed, false);
   assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
 });
 
@@ -1746,7 +1749,7 @@ test("a paid catalog pick is named, and a model field cannot skip the payment ga
   assert.equal(/op-5-5|sn-5-5|fb-5-2|hk-5-5|OP-5\.5/.test(stored), false);
 });
 
-test("an own-engine turn holds one dialogue here and never calls the user's upstream", () => {
+test("a paid account cannot open an own-engine turn, and the key is not stored", () => {
   const source = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
   const own = source.slice(source.indexOf('path === "/api/cloud/engines/turns"'), source.indexOf('path === "/api/cloud/tasks"'));
   assert.equal(own.includes("fetch"), false);
@@ -1755,39 +1758,40 @@ test("an own-engine turn holds one dialogue here and never calls the user's upst
   const secret = "fixture-user-key";
   const created = signUp("own-engine@b.c");
   const authorization = `Bearer ${created.body.token}`;
-  const unpaid = handlePay("POST", "/api/cloud/engines/turns", { key: secret, token: secret, baseUrl: "https://engine.example.test/v1" }, authorization);
+  const unpaid = handlePay("POST", "/api/cloud/engines/turns", { key: secret, token: secret, baseUrl: "https://engine.example.test/v1", message: "你好" }, authorization);
+  assert.equal(unpaid.status, 403);
   assert.equal(unpaid.body.ok, false);
-  assert.equal(unpaid.body.message, UNPAID_CHAT);
+  assert.equal(unpaid.body.allowed, false);
+  assert.equal(unpaid.body.message, UNPAID_ENGINE);
+  assert.equal(unpaid.body.turnId, undefined);
   assert.equal(JSON.stringify(unpaid.body).includes(secret), false);
+  assert.equal(JSON.stringify(unpaid.body).includes("你好"), false);
   assert.equal(handlePay("POST", "/api/cloud/engines", { token: secret, baseUrl: "https://engine.example.test/v1" }, authorization).body.allowed, false);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
   credit(created.body.user.id, 1);
   const allowed = handlePay("POST", "/api/cloud/engines", { token: secret, baseUrl: "https://user:secret@engine.example.test/v1" }, authorization);
-  assert.equal(allowed.body.allowed, true);
+  assert.equal(allowed.body.allowed, false);
   assert.equal(JSON.stringify(allowed.body).includes(secret), false);
   const opened = handlePay("POST", "/api/cloud/engines/turns", { key: secret, token: secret, baseUrl: "https://engine.example.test/v1", message: "你好" }, authorization);
-  assert.equal(opened.body.ok, true);
-  assert.equal(opened.body.turns, 0);
+  assert.equal(opened.status, 403);
+  assert.equal(opened.body.ok, false);
+  assert.equal(opened.body.allowed, false);
+  assert.equal(opened.body.turns, 1);
+  assert.equal(opened.body.turnId, undefined);
   assert.equal(JSON.stringify(opened.body).includes(secret), false);
   assert.equal(JSON.stringify(opened.body).includes("你好"), false);
-  const refunded = handlePay("POST", `/api/cloud/engines/turns/${opened.body.turnId}/settle`, { reached: false, key: secret }, authorization);
-  assert.equal(refunded.body.ok, true);
-  assert.equal(refunded.body.turns, 1);
-  assert.equal(JSON.stringify(refunded.body).includes(secret), false);
-  assert.equal(handlePay("POST", `/api/cloud/engines/turns/${opened.body.turnId}/settle`, { reached: true }, authorization).status, 409);
-  const again = handlePay("POST", "/api/cloud/engines/turns", {}, authorization);
-  const charged = handlePay("POST", `/api/cloud/engines/turns/${again.body.turnId}/settle`, { reached: true }, authorization);
-  assert.equal(charged.body.turns, 0);
-  const exhausted = handlePay("POST", "/api/cloud/engines/turns", { key: secret }, authorization);
-  assert.equal(exhausted.body.message, "额度已用完。");
-  assert.equal(exhausted.body.turns, 0);
+  assert.equal(handlePay("POST", "/api/cloud/engines/turns/not-a-turn/settle", { reached: true, key: secret }, authorization).status, 404);
   const other = signUp("own-engine-other@b.c");
   credit(other.body.user.id, 1);
-  const foreign = handlePay("POST", "/api/cloud/engines/turns", {}, `Bearer ${other.body.token}`);
-  assert.equal(handlePay("POST", `/api/cloud/engines/turns/${foreign.body.turnId}/settle`, { reached: false }, authorization).status, 404);
+  const foreign = handlePay("POST", "/api/cloud/engines/turns", { key: secret, message: "你好" }, `Bearer ${other.body.token}`);
+  assert.equal(foreign.status, 403);
+  assert.equal(foreign.body.allowed, false);
+  assert.equal(handlePay("GET", "/api/board", {}, `Bearer ${other.body.token}`).body.turns, 1);
   const file = join(mkdtempSync(join(tmpdir(), "pay-own-engine-")), "state.json");
   savePayState(file);
   const disk = readFileSync(file, "utf8");
   assert.equal(disk.includes(secret), false);
   assert.equal(disk.includes("engine.example.test"), false);
   assert.equal(disk.includes("你好"), false);
+  assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
 });

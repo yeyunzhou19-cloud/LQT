@@ -1,6 +1,5 @@
-/** A paid account's own compatible endpoint, kept on this device.
- * The account service is asked only whether connect is allowed and whether a turn may be held.
- * The key is written to the local store passed in, and is never put on an account-service request. */
+/** A compatible endpoint kept on this device. A commercial account is not allowed to connect one.
+ * The account service is asked only whether connect is allowed. The key is never put on that request. */
 
 const STORAGE_KEY = "lingqitu.ownEngine";
 const PROTOCOLS = new Set(["openai", "anthropic", "gemini", "openai_responses"]);
@@ -239,7 +238,7 @@ export async function connectOwnEngine({ fetchImpl, payOrigin, token, engine, st
   let payload = null;
   try { payload = await postAccount(fetchImpl, origin, session, "/api/cloud/engines", {}); } catch { payload = null; }
   if (!payload) return { ok: false, message: "网络错误，稍后重试" };
-  if (payload.allowed !== true) return { ok: false, message: scrub(payload.message, record.key) || "购买后才能接入自己的引擎。" };
+  if (payload.allowed !== true) return { ok: false, message: scrub(payload.message, record.key) || "灵启途使用公司提供的模型，不能接入自己的引擎。" };
   try { store.setItem(STORAGE_KEY, JSON.stringify(record)); } catch { return { ok: false, message: "这台设备保存不了密钥。" }; }
   return { ok: true, engine: publicOwnEngine(record) };
 }

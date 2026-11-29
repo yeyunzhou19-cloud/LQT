@@ -1,3 +1,6 @@
+/** Portal workspace catalog: Anthropic, OpenAI, and OpenRouter, plus LINGQITU_HOSTED_MODEL_TOKEN.
+ * This is not the commercial company catalog. Commercial 1.0 does not offer it as a model source. */
+
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";

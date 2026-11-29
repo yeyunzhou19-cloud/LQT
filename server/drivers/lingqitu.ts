@@ -29,6 +29,7 @@ const UNAVAILABLE = "云端对话暂不可用";
 const configSchema = z.object({ endpoints: z.enum(["live", "local"]).default("live") });
 type LingqituConfig = z.output<typeof configSchema>;
 
+/** `us` stays as a non-default backup address. Model calls use `pay` only. */
 const ORIGINS = {
   live: { pay: LINGQITU_SITE_ORIGIN, us: LINGQITU_US_ORIGIN },
   local: { pay: LINGQITU_LOCAL_PAY_ORIGIN, us: LINGQITU_LOCAL_US_ORIGIN },

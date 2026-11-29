@@ -55,8 +55,9 @@ export function hostedChatBlocked(): boolean {
   return chatSendBlocked();
 }
 
+/** Commercial 1.0 does not offer a user's own engine, whether or not the account is paid. */
 export function ownEnginesOpen(): boolean {
-  return current !== null && accountPaid(current);
+  return false;
 }
 
 export function useOwnEnginesOpen(): boolean {

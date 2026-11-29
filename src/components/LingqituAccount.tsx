@@ -34,9 +34,7 @@ import {
 import { rememberAccountDesktopId, readAccountDesktopId } from "@/lib/account-screen";
 import { chatAccountUnpaid, hostedChatBlocked, notePaymentGate, paymentGateAnswered, paymentGateSnapshot, resetPaymentGate, subscribePaymentGate } from "@/lib/chat-payment-gate";
 import { localExecutionSessionAction } from "@/lib/local-execution-session";
-import { readOwnEngine, runOwnEngineTurn } from "@/lib/own-engine";
 import { LINGQITU_PAID, LINGQITU_QUOTA_CHANGED } from "./LingqituQuotaNotice";
-import { OWN_ENGINE_CHANGED } from "./OwnEngineConnect";
 
 const TOKEN = /^[a-f0-9]{64}$/i;
 export const LINGQITU_TERMS_URL = `${LINGQITU_SITE_ORIGIN}/terms/`;
@@ -600,21 +598,6 @@ export function LingqituModelNote() {
   const [conversationId, setConversationId] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [useOwn, setUseOwn] = useState(false);
-  const [ownName, setOwnName] = useState("");
-
-  useEffect(() => {
-    const refreshOwn = () => {
-      const loopback = lingqituPayOrigin().startsWith("http://127.0.0.1") || lingqituPayOrigin().startsWith("http://localhost");
-      let engine: ReturnType<typeof readOwnEngine> = null;
-      try { engine = readOwnEngine(localStorage, loopback); } catch { engine = null; }
-      setOwnName(engine ? (engine.name || engine.model) : "");
-      if (!engine) setUseOwn(false);
-    };
-    refreshOwn();
-    window.addEventListener(OWN_ENGINE_CHANGED, refreshOwn);
-    return () => window.removeEventListener(OWN_ENGINE_CHANGED, refreshOwn);
-  }, []);
 
   useEffect(() => {
     if (!readLingqituSession()) return;
@@ -641,40 +624,21 @@ export function LingqituModelNote() {
     setDraft("");
     const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
     setTurns(messages);
-    const loopback = lingqituPayOrigin().startsWith("http://127.0.0.1") || lingqituPayOrigin().startsWith("http://localhost");
-    let own: ReturnType<typeof readOwnEngine> = null;
-    if (useOwn) {
-      try { own = readOwnEngine(localStorage, loopback); } catch { own = null; }
-      if (!own) {
-        setNote("请重新接入你的接口。");
-        setBusy(false);
-        return;
-      }
-    }
-    const spoken = own
-      ? await runOwnEngineTurn({ fetchImpl: fetch, payOrigin: lingqituPayOrigin(), token, engine: own, messages, allowLoopback: loopback })
-      : await completeLingqituChat(messages, conversationId);
+    const spoken = await completeLingqituChat(messages, conversationId);
     if (spoken.ok) {
-      if (!own && "conversationId" in spoken && spoken.conversationId) setConversationId(spoken.conversationId);
+      if (spoken.conversationId) setConversationId(spoken.conversationId);
       setTurns((current) => [...current, { role: "assistant", content: spoken.text }]);
     }
     else setNote(spoken.message || t("lingqitu.gate.network"));
-    if (own) window.dispatchEvent(new Event(LINGQITU_QUOTA_CHANGED));
     setBusy(false);
   };
 
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-app text-ink">
       <header className="border-b border-hairline px-6 py-4">
-        <h1 className="text-[18px] font-semibold">{useOwn && ownName ? ownName : t("lingqitu.model.title")}</h1>
-        <p className="mt-1 text-[13px] text-ink-secondary">{useOwn ? "这一轮走你接入的接口，同样扣一次额度。" : t("lingqitu.model.body")}</p>
-        {!useOwn && <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.archive")}</p>}
-        {ownName && (
-          <label className="mt-3 flex items-center gap-2 text-[13px] text-ink">
-            <input type="checkbox" checked={useOwn} onChange={(event) => setUseOwn(event.target.checked)} />
-            使用我接入的接口：{ownName}
-          </label>
-        )}
+        <h1 className="text-[18px] font-semibold">{t("lingqitu.model.title")}</h1>
+        <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.body")}</p>
+        <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.archive")}</p>
       </header>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
         {turns.map((turn, index) => (

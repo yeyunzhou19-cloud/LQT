@@ -49,13 +49,6 @@ const engine = (protocol, baseUrl = "https://engine.example.test/v1") => ({
   key: KEY,
 });
 
-function upstreamBody(protocol) {
-  if (protocol === "anthropic") return { content: [{ type: "text", text: "从你的接口回来" }] };
-  if (protocol === "gemini") return { candidates: [{ content: { parts: [{ text: "从你的接口回来" }] } }] };
-  if (protocol === "openai_responses") return { output_text: "从你的接口回来" };
-  return { choices: [{ message: { content: "从你的接口回来" } }] };
-}
-
 test("addresses stay https, without credentials, and loopback only when a test asks for it", () => {
   assert.equal(ownEngineBaseUrl("https://engine.example.test/v1"), "https://engine.example.test/v1");
   assert.equal(ownEngineBaseUrl("https://user:secret@engine.example.test/v1"), "");
@@ -95,7 +88,7 @@ test("an unpaid account cannot connect or start an own-engine turn, and the key 
   const { calls, fetchImpl } = accountFetch(() => { throw new Error("upstream"); });
   const refused = await connectOwnEngine({ fetchImpl, payOrigin: PAY, token, engine: engine("openai"), store });
   assert.equal(refused.ok, false);
-  assert.equal(refused.message, "购买后才能接入自己的引擎。");
+  assert.equal(refused.message, "灵启途使用公司提供的模型，不能接入自己的引擎。");
   assert.equal(store.getItem("lingqitu.ownEngine"), null);
   const turn = await runOwnEngineTurn({
     fetchImpl, payOrigin: PAY, token, engine: engine("openai"), messages: [{ role: "user", content: "你好" }],
@@ -106,61 +99,42 @@ test("an unpaid account cannot connect or start an own-engine turn, and the key 
   assert.equal(calls.every((call) => !call.body.includes(KEY) && !call.href.includes(KEY)), true);
 });
 
-test("a paid account connects a compatible interface and a turn holds, then charges or refunds", async () => {
+test("a paid account cannot connect a compatible interface or spend quota on one", async () => {
   const created = signUp("own-web-paid@b.c");
   const token = created.body.token;
   const authorization = `Bearer ${token}`;
   credit(created.body.user.id, 5);
   const store = memoryStore();
-  const protocols = [
-    ["openai", "https://engine.example.test/v1", "https://engine.example.test/v1/chat/completions"],
-    ["anthropic", "https://engine.example.test/v1", "https://engine.example.test/v1/messages"],
-    ["gemini", "https://engine.example.test/v1beta", "https://engine.example.test/v1beta/models/my-model:generateContent"],
-    ["openai_responses", "https://engine.example.test/v1", "https://engine.example.test/v1/responses"],
-  ];
-  for (const [protocol, baseUrl, expected] of protocols) {
-    const seen = [];
-    const { calls, fetchImpl } = accountFetch(async (href, init) => {
-      seen.push(href);
-      assert.equal(href, expected);
-      assert.equal(init.headers.authorization, `Bearer ${KEY}`);
-      assert.equal(JSON.stringify(init.body).includes("op-5-5"), false);
-      return new Response(JSON.stringify(upstreamBody(protocol)), { status: 200, headers: { "content-type": "application/json" } });
+  const protocols = ["openai", "anthropic", "gemini", "openai_responses"];
+  for (const protocol of protocols) {
+    const { calls, fetchImpl } = accountFetch(async () => {
+      throw new Error("upstream");
     });
     const connected = await connectOwnEngine({
-      fetchImpl, payOrigin: PAY, token, engine: engine(protocol, baseUrl), store,
+      fetchImpl, payOrigin: PAY, token, engine: engine(protocol), store,
     });
-    assert.equal(connected.ok, true, protocol);
-    assert.equal(connected.engine.name, "我的接口");
-    assert.equal(JSON.stringify(connected).includes(KEY), false);
-    assert.equal(seen.length, 0, protocol);
-    const before = handlePay("GET", "/api/board", {}, authorization).body.turns;
+    assert.equal(connected.ok, false, protocol);
+    assert.equal(connected.message, "灵启途使用公司提供的模型，不能接入自己的引擎。");
+    assert.equal(store.getItem("lingqitu.ownEngine"), null);
+    assert.equal(readOwnEngine(store), null);
     const spoken = await runOwnEngineTurn({
-      fetchImpl, payOrigin: PAY, token, engine: readOwnEngine(store), messages: [{ role: "user", content: "你好" }],
+      fetchImpl, payOrigin: PAY, token, engine: engine(protocol), messages: [{ role: "user", content: "你好" }],
     });
-    assert.deepEqual(spoken, { ok: true, text: "从你的接口回来", name: "我的接口" });
-    assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, before - 1);
-    assert.equal(calls.some((call) => call.href.endsWith("/api/chat")), false);
-    assert.equal(calls.filter((call) => call.href.startsWith(PAY)).every((call) => !call.body.includes(KEY)), true);
-    const disk = join(mkdtempSync(join(tmpdir(), "own-web-")), "state.json");
-    savePayState(disk);
-    assert.equal(readFileSync(disk, "utf8").includes(KEY), false);
+    assert.equal(spoken.ok, false, protocol);
+    assert.equal(calls.some((call) => call.href.includes("engine.example.test")), false);
+    assert.equal(calls.some((call) => call.href.includes("/api/chat") || call.href.includes("us.vgyryo.com") || call.href.includes("api.openai.com")), false);
+    assert.equal(calls.filter((call) => call.href.startsWith(PAY)).every((call) => !call.body.includes(KEY) && !call.body.includes("你好")), true);
   }
-  const turns = handlePay("GET", "/api/board", {}, authorization).body.turns;
-  const missed = [];
-  const failing = accountFetch(async (href) => {
-    missed.push(href);
-    throw new Error("offline");
-  });
-  const refunded = await runOwnEngineTurn({
-    fetchImpl: failing.fetchImpl, payOrigin: PAY, token, engine: engine("openai"), messages: [{ role: "user", content: "再来" }],
-  });
-  assert.equal(refunded.ok, false);
-  assert.equal(missed.length, 1);
-  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, turns);
+  assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 5);
+  const disk = join(mkdtempSync(join(tmpdir(), "own-web-")), "state.json");
+  savePayState(disk);
+  const saved = readFileSync(disk, "utf8");
+  assert.equal(saved.includes(KEY), false);
+  assert.equal(saved.includes("engine.example.test"), false);
+  assert.equal(saved.includes("你好"), false);
 });
 
-test("an exhausted paid account does not call the user's upstream", async () => {
+test("a paid account with quota still does not call the user's upstream", async () => {
   const created = signUp("own-web-empty@b.c");
   const token = created.body.token;
   credit(created.body.user.id, 1);
@@ -170,12 +144,9 @@ test("an exhausted paid account does not call the user's upstream", async () => 
   const first = await runOwnEngineTurn({
     fetchImpl, payOrigin: PAY, token, engine: engine("openai"), messages: [{ role: "user", content: "你好" }],
   });
-  assert.equal(first.ok, true);
-  const before = calls.length;
-  const second = await runOwnEngineTurn({
-    fetchImpl, payOrigin: PAY, token, engine: engine("openai"), messages: [{ role: "user", content: "还有" }],
-  });
-  assert.equal(second.ok, false);
-  assert.equal(second.message, "额度已用完。");
-  assert.equal(calls.slice(before).some((call) => call.href.includes("engine.example.test")), false);
+  assert.equal(first.ok, false);
+  assert.equal(first.message, "灵启途使用公司提供的模型，不能接入自己的引擎。");
+  assert.equal(calls.some((call) => call.href.includes("engine.example.test")), false);
+  assert.equal(calls.every((call) => !call.body.includes(KEY)), true);
+  assert.equal(handlePay("GET", "/api/board", {}, `Bearer ${token}`).body.turns, 1);
 });
