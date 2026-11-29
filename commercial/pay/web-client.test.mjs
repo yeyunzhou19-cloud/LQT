@@ -23,6 +23,8 @@ test("the pay process serves only the web client files and CORS only for loopbac
   assert.match(page.body.toString("utf8"), /id="goals"/);
   assert.match(page.body.toString("utf8"), /确认创建/);
   assert.match(page.body.toString("utf8"), /from "\.\/goals\.js"/);
+  assert.match(page.body.toString("utf8"), /from "\.\/dispatch\.js"/);
+  assert.match(readWebClient("/app/dispatch.js").body.toString("utf8"), /taskStatusLabel/);
   assert.match(readWebClient("/app/catalog.js").body.toString("utf8"), /OP-5\.5/);
   assert.deepEqual(browserCatalog, COMPANY_CATALOG);
   assert.deepEqual(COMPANY_CATALOG.map((row) => [row.id, companyCatalogLabel(row.id), browserLabel(row.id)]), [
@@ -95,6 +97,9 @@ test("a local browser can open the client on the pay process and a foreign origi
     assert.equal(goalsScript.status, 200);
     assert.match(goalsScript.headers.get("content-type"), /^text\/javascript/);
     assert.match(await goalsScript.text(), /\/api\/core-agent/);
+    const dispatchScript = await fetch(`${base}/app/dispatch.js`);
+    assert.equal(dispatchScript.status, 200);
+    assert.match(await dispatchScript.text(), /taskStatusLabel/);
 
     const leaked = await fetch(`${base}/commercial/pay/server.mjs`);
     assert.equal(leaked.status, 404);

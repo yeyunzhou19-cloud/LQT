@@ -19,8 +19,10 @@ import {
   presentTree,
   statusBody,
   taskCreateBody,
+  taskStatusLabel,
   tasksFromRows,
 } from "../../site/public/app/goals.js";
+import { taskStatusLabel as desktopTaskStatusLabel } from "../../site/public/app/dispatch.js";
 
 const PAY = "http://127.0.0.1:8787";
 const MAIL = { mail: true };
@@ -137,6 +139,11 @@ test("a goal draft keeps the person's fields and leaves out model replies", () =
   assert.match(page, /#goals"\)\.hidden = false/);
   assert.equal(page.includes('#goals").hidden = !talking'), false);
   assert.equal(/Agent 数量|个智能体|个 Agent/.test(page + source), false);
+  assert.equal(source.includes("尚未派发"), false);
+  assert.equal(source.includes("这些任务还没有派发"), false);
+  assert.equal(taskStatusLabel("ready"), "待派发");
+  assert.equal(desktopTaskStatusLabel("ready"), taskStatusLabel("ready"));
+  assert.equal(taskStatusLabel("running"), "执行中");
 
   assert.equal(statusBody("edit"), null);
   assert.equal(statusBody("finish"), null);
@@ -224,8 +231,9 @@ test("the goal view shows the task structure and not an agent count", () => {
   });
   const text = visibleText(list);
   assert.match(view.progress, /目标 1 个进行中/);
-  assert.match(view.progress, /任务 2 个进行中/);
-  assert.match(view.progress, /这些任务还没有派发/);
+  assert.match(view.progress, /任务 2 个待派发/);
+  assert.equal(view.progress.includes("尚未派发"), false);
+  assert.equal(view.progress.includes("这些任务还没有派发"), false);
   assert.equal(view.progress.includes("不要展示助理数量"), false);
   assert.match(text, /整理周报/);
   assert.match(text, /每件事都能对上/);
@@ -233,7 +241,9 @@ test("the goal view shows the task structure and not an agent count", () => {
   assert.match(text, /已暂停/);
   assert.match(text, /收集材料/);
   assert.match(text, /写成稿/);
-  assert.match(text, /尚未派发/);
+  assert.match(text, /待派发/);
+  assert.equal(text.includes("尚未派发"), false);
+  assert.equal(text.includes("进行中\n尚未派发"), false);
   assert.match(text, /已记下创建时的对话/);
   assert.equal(text.includes("bot-smuggled"), false);
   assert.equal(text.includes("run-smuggled"), false);
@@ -258,7 +268,8 @@ test("the goal view shows the task structure and not an agent count", () => {
   });
   assert.equal(drafted.ok, true);
   assert.equal(buttons(summary).length, 0);
-  assert.match(visibleText(summary), /尚未派发/);
+  assert.match(visibleText(summary), /待派发/);
+  assert.equal(visibleText(summary).includes("尚未派发"), false);
   assert.equal(visibleText(summary).includes("会记下当前这组对话"), false);
 });
 
@@ -338,6 +349,7 @@ test("a signed-in page can create, reread, and change a goal, and a signed-out p
   const child = created.goal.tasks.find((row) => row.title === "写成稿");
   assert.equal(child.parentTaskId, parent.id);
   for (const task of created.goal.tasks) {
+    assert.equal(task.status, "ready");
     assert.equal(task.assigneeRef, "");
     assert.equal(task.runtimeAssignmentId, "");
   }

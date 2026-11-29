@@ -122,6 +122,7 @@ test("a goal keeps its structure, and a model reply cannot complete it", () => {
   assert.equal(child.parentTaskId, parent.id);
   assert.equal(parent.parentTaskId, "");
   for (const task of goal.tasks) {
+    assert.equal(task.status, "ready");
     assert.equal(task.assigneeRef, "");
     assert.equal(task.runtimeAssignmentId, "");
   }
@@ -207,12 +208,29 @@ test("a batch that does not fit is not stored, and deletion removes only that ac
   forgetCoreAgent(tables, "user-a");
   assert.equal(routeCoreAgent("GET", "/api/core-agent", {}, user, tables, 53).body.coreAgent, null);
   assert.equal(routeCoreAgent("GET", "/api/core-agent", {}, { id: "user-b" }, tables, 54).body.coreAgent.goals[0].title, "别人的目标");
-  const dirty = new Map([["t1", { id: "t1", title: "留下", assigneeRef: "bot-1", runtimeAssignmentId: "run-1", botId: "bot-1" }]]);
+  const dirty = new Map([["t1", { id: "t1", title: "留下", status: "active", assigneeRef: "bot-1", runtimeAssignmentId: "run-1", botId: "bot-1" }]]);
   clearTaskExecutors(dirty);
   assert.equal(dirty.get("t1").assigneeRef, "");
   assert.equal(dirty.get("t1").runtimeAssignmentId, "");
   assert.equal(dirty.get("t1").botId, undefined);
+  assert.equal(dirty.get("t1").status, "ready");
   assert.equal(dirty.get("t1").title, "留下");
+});
+
+test("a stored active task with an empty runtime assignment is ready", () => {
+  const tables = blankTables();
+  const user = { id: "user-a" };
+  const made = routeCoreAgent("POST", "/api/core-agent/goals", goalInput(), user, tables, 1);
+  for (const task of tables.coreTasks.values()) {
+    task.status = "active";
+    task.runtimeAssignmentId = "";
+  }
+  const view = routeCoreAgent("GET", `/api/core-agent/goals/${made.body.goal.id}`, {}, user, tables, 2);
+  for (const task of view.body.goal.tasks) {
+    assert.equal(task.status, "ready");
+    assert.equal(task.runtimeAssignmentId, "");
+  }
+  for (const task of tables.coreTasks.values()) assert.equal(task.status, "ready");
 });
 
 test("a signed-in account keeps its goals across a reload, and another account cannot read them", async () => {
@@ -287,6 +305,7 @@ test("a signed-in account keeps its goals across a reload, and another account c
   assert.equal(parent.brief, "列出这周要核对的事项");
   assert.equal(child.doneWhen, "周报覆盖清单上的每一件");
   for (const task of goal.tasks) {
+    assert.equal(task.status, "ready");
     assert.equal(task.assigneeRef, "");
     assert.equal(task.runtimeAssignmentId, "");
   }
@@ -345,7 +364,7 @@ test("a signed-in account keeps its goals across a reload, and another account c
   assert.equal(taskDone.body.task.status, "completed");
   assert.equal(taskDone.body.task.assigneeRef, "");
   assert.equal(taskDone.body.task.runtimeAssignmentId, "");
-  assert.equal(taskDone.body.goal.tasks.find((row) => row.id === parent.id).status, "active");
+  assert.equal(taskDone.body.goal.tasks.find((row) => row.id === parent.id).status, "ready");
   const milestonePaused = handlePay("POST", `/api/core-agent/milestones/${goal.milestones[0].id}`, { action: "pause" }, authorization, clock + 8);
   assert.equal(milestonePaused.body.milestone.status, "paused");
   assert.equal(milestonePaused.body.goal.milestones.find((row) => row.title === "定稿").status, "active");
@@ -354,7 +373,7 @@ test("a signed-in account keeps its goals across a reload, and another account c
   assert.equal(handlePay("POST", `/api/core-agent/goals/${goal.id}`, { action: "resume" }, authorization, clock + 10).body.goal.status, "active");
   const completed = handlePay("POST", `/api/core-agent/goals/${goal.id}`, { action: "complete" }, authorization, clock + 11);
   assert.equal(completed.body.goal.status, "completed");
-  assert.equal(completed.body.goal.tasks.find((row) => row.id === parent.id).status, "active");
+  assert.equal(completed.body.goal.tasks.find((row) => row.id === parent.id).status, "ready");
   assert.equal(completed.body.goal.tasks.find((row) => row.id === child.id).status, "completed");
   assert.equal(handlePay("POST", `/api/core-agent/tasks/${parent.id}`, { action: "complete" }, authorization, clock + 12).status, 409);
   assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
@@ -381,7 +400,7 @@ test("a signed-in account keeps its goals across a reload, and another account c
   assert.equal(kept.sourceConversationId, convo);
   assert.equal(kept.dueAt, "2026-12-31");
   assert.deepEqual(kept.milestones.map((row) => [row.title, row.status]), [["初稿", "paused"], ["定稿", "active"]]);
-  assert.equal(kept.tasks.find((row) => row.id === parent.id).status, "active");
+  assert.equal(kept.tasks.find((row) => row.id === parent.id).status, "ready");
   assert.equal(kept.tasks.find((row) => row.id === child.id).status, "completed");
   assert.equal(kept.tasks.find((row) => row.id === child.id).parentTaskId, parent.id);
   for (const task of kept.tasks) {

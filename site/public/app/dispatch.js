@@ -1,0 +1,10 @@
+/** Desktop entry for the same goal, task, and dispatch calls the web page uses. */
+
+export {
+  approveTask,
+  cancelTask,
+  coreBearer as accountBearer,
+  dispatchTask,
+  loadExecution,
+  taskStatusLabel,
+} from "./goals.js";
