@@ -1,0 +1,447 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { handlePay, loadPayState, savePayState } from "./server.mjs";
+import {
+  createGoal,
+  editBody,
+  goalCreateBody,
+  loadCoreAgent,
+  milestoneCreateBody,
+  paintDraft,
+  paintGoals,
+  postCoreAction,
+  postCoreCreateChild,
+  postCoreEdit,
+  presentTree,
+  statusBody,
+  taskCreateBody,
+  tasksFromRows,
+} from "../../site/public/app/goals.js";
+
+const PAY = "http://127.0.0.1:8787";
+const MAIL = { mail: true };
+const DIRTY = {
+  action: "complete",
+  status: "completed",
+  choices: [{ message: { role: "assistant", content: "目标已经全部做完" } }],
+  assistantText: "目标已经全部做完",
+  assistant: "目标已经全部做完",
+  role: "assistant",
+  messages: [{ role: "assistant", content: "目标已经全部做完" }],
+  assigneeRef: "bot-should-not-be-agent",
+  runtimeAssignmentId: "run-should-stay-empty",
+};
+
+function mailedCode(email) {
+  const asked = handlePay("POST", "/api/auth/email-code", { email, purpose: "register" }, "", Date.now(), MAIL);
+  assert.equal(asked.status, 200);
+  return asked.mail?.text.match(/验证码：(\d{6})/)?.[1];
+}
+
+function signUp(email) {
+  const code = mailedCode(email);
+  return handlePay("POST", "/api/auth/register", { email, password: "long-enough", code, agreed: true }, "");
+}
+
+function payFetch(calls) {
+  return async (url, init) => {
+    const parsed = new URL(String(url));
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) : undefined;
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    calls.push({ method, path: parsed.pathname, body, auth, origin: parsed.origin });
+    const result = handlePay(method, parsed.pathname, body ?? {}, auth);
+    return new Response(JSON.stringify(result.body), { status: result.status });
+  };
+}
+
+function documentStub() {
+  function createElement(tag) {
+    const node = {
+      tag,
+      children: [],
+      dataset: {},
+      style: {},
+      attributes: {},
+      className: "",
+      textContent: "",
+      hidden: false,
+      value: "",
+      append(...kids) { node.children.push(...kids); },
+      replaceChildren(...kids) { node.children = []; node.append(...kids); },
+      setAttribute(name, value) { node.attributes[name] = String(value); },
+      addEventListener() {},
+    };
+    return node;
+  }
+  return {
+    createElement,
+    createTextNode(text) {
+      return { textContent: String(text), children: [], dataset: {}, style: {}, attributes: {} };
+    },
+  };
+}
+
+function walk(node, visit) {
+  visit(node);
+  for (const child of node.children || []) walk(child, visit);
+}
+
+function visibleText(node) {
+  const parts = [];
+  walk(node, (item) => {
+    if (item.textContent) parts.push(item.textContent);
+    for (const value of Object.values(item.dataset || {})) parts.push(String(value));
+    for (const value of Object.values(item.attributes || {})) parts.push(String(value));
+  });
+  return parts.join("\n");
+}
+
+function buttons(node) {
+  const found = [];
+  walk(node, (item) => {
+    if (item.dataset?.action) found.push(`${item.dataset.kind || ""}:${item.dataset.action}`);
+  });
+  return found;
+}
+
+test("a goal draft keeps the person's fields and leaves out model replies", () => {
+  const source = readFileSync(new URL("../../site/public/app/goals.js", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../../site/public/app/index.html", import.meta.url), "utf8");
+  assert.equal(source.includes("routeLk666Chat"), false);
+  assert.equal(source.includes("enqueue"), false);
+  assert.equal(source.includes("MEMORY.md"), false);
+  assert.equal(source.includes("innerHTML"), false);
+  assert.equal(page.includes("innerHTML"), false);
+  assert.equal(page.includes("routeLk666Chat"), false);
+  const summary = page.match(/function showGoalSummary\(\) \{[\s\S]*?\n      \}/);
+  const confirm = page.match(/async function confirmGoal\(\) \{[\s\S]*?\n      \}/);
+  assert.match(summary[0], /goalCreateBody\(/);
+  assert.equal(summary[0].includes("createGoal"), false);
+  assert.match(confirm[0], /createGoal\(/);
+  const goals = page.indexOf('id="goals"');
+  const guidance = page.indexOf('id="purchase-guidance"');
+  const gate = page.indexOf('id="gate"');
+  const desk = page.indexOf('id="desk"');
+  const chat = page.indexOf('id="chat"');
+  assert.equal(page.match(/id="goals"/g).length, 1);
+  assert.ok(goals < guidance && guidance < gate && gate < desk && desk < chat);
+  assert.match(page, /id="goals" hidden/);
+  assert.match(page, /id="desk" hidden/);
+  assert.match(page, /id="chat" hidden/);
+  assert.match(page, /#chat"\)\.hidden = !talking/);
+  assert.match(page, /#goals"\)\.hidden = false/);
+  assert.equal(page.includes('#goals").hidden = !talking'), false);
+  assert.equal(/Agent 数量|个智能体|个 Agent/.test(page + source), false);
+
+  assert.equal(statusBody("edit"), null);
+  assert.equal(statusBody("finish"), null);
+  assert.deepEqual(statusBody("complete"), { action: "complete" });
+  const rows = tasksFromRows([
+    { key: "a", title: "收集", brief: "列出", doneWhen: "有来源", parentKey: "" },
+    { key: "b", title: "  ", brief: "", doneWhen: "", parentKey: "" },
+    { key: "c", title: "写成", brief: "写", doneWhen: "覆盖", parentKey: "a" },
+  ]);
+  assert.equal(rows.tasks.length, 2);
+  assert.equal(rows.tasks[1].parentIndex, 0);
+  assert.equal(tasksFromRows([{ key: "c", title: "写成", brief: "写", doneWhen: "覆盖", parentKey: "missing" }]).message, "父任务不对。");
+  assert.equal(goalCreateBody({ title: "  ", description: "描述", successCriteria: "标准" }).message, "先写目标标题。");
+  assert.equal(goalCreateBody({ title: "标题", description: "描述", successCriteria: "标准", dueAt: "2026-02-31" }).message, "截止日期不对。");
+  assert.equal(goalCreateBody({ title: "测".repeat(81), description: "描述", successCriteria: "标准" }).message, "写得太长了。");
+
+  const built = goalCreateBody({
+    title: " 整理周报 ",
+    description: "把这周做过的事收成一篇",
+    successCriteria: "每件事都能对上",
+    priority: "high",
+    dueAt: "2026-12-31",
+    milestones: [{ title: "初稿" }, { title: "  " }, { title: "定稿" }],
+    tasks: rows.tasks,
+    conversationId: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+    ...DIRTY,
+  });
+  assert.equal(built.ok, true);
+  assert.deepEqual(built.body, {
+    title: "整理周报",
+    description: "把这周做过的事收成一篇",
+    successCriteria: "每件事都能对上",
+    priority: "high",
+    dueAt: "2026-12-31",
+    milestones: [{ title: "初稿", order: 0 }, { title: "定稿", order: 1 }],
+    tasks: [
+      { title: "收集", brief: "列出", doneWhen: "有来源" },
+      { title: "写成", brief: "写", doneWhen: "覆盖", parentIndex: 0 },
+    ],
+    conversationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  });
+  const edited = editBody("goal", {
+    title: "核对后的周报",
+    description: "描述还在",
+    successCriteria: "标准还在",
+    priority: "normal",
+    dueAt: "",
+    ...DIRTY,
+  });
+  assert.deepEqual(edited.body, {
+    action: "edit",
+    title: "核对后的周报",
+    description: "描述还在",
+    successCriteria: "标准还在",
+    priority: "normal",
+    dueAt: "",
+  });
+  assert.equal(JSON.stringify(milestoneCreateBody({ title: "初稿", assigneeRef: "bot-1" }).body).includes("bot-1"), false);
+  assert.equal(taskCreateBody({ title: "任务", brief: "说明", doneWhen: "完成了", parentTaskId: "not-a-task" }).message, "父任务不对。");
+  assert.equal(JSON.stringify(taskCreateBody({ title: "任务", brief: "说明", doneWhen: "做完", runtimeAssignmentId: "run-1" }).body).includes("run-1"), false);
+});
+
+test("the goal view shows the task structure and not an agent count", () => {
+  const document = documentStub();
+  const list = document.createElement("div");
+  const parent = "11111111-1111-4111-8111-111111111111";
+  const child = "22222222-2222-4222-8222-222222222222";
+  const view = paintGoals(document, list, {
+    displayName: "不要展示助理数量",
+    goals: [{
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "整理周报",
+      description: "把这周做过的事收成一篇",
+      successCriteria: "每件事都能对上",
+      status: "active",
+      priority: "high",
+      dueAt: "2026-12-31",
+      sourceConversationId: parent,
+      milestones: [{ id: "44444444-4444-4444-8444-444444444444", title: "初稿", status: "paused", order: 0 }],
+      tasks: [
+        { id: parent, title: "收集材料", brief: "列出事项", doneWhen: "有来源", status: "active", parentTaskId: "", assigneeRef: "bot-smuggled", runtimeAssignmentId: "run-smuggled" },
+        { id: child, title: "写成稿", brief: "按清单写", doneWhen: "覆盖清单", status: "active", parentTaskId: parent, assigneeRef: "bot-smuggled", runtimeAssignmentId: "run-smuggled" },
+      ],
+    }],
+  });
+  const text = visibleText(list);
+  assert.match(view.progress, /目标 1 个进行中/);
+  assert.match(view.progress, /任务 2 个进行中/);
+  assert.match(view.progress, /这些任务还没有派发/);
+  assert.equal(view.progress.includes("不要展示助理数量"), false);
+  assert.match(text, /整理周报/);
+  assert.match(text, /每件事都能对上/);
+  assert.match(text, /初稿/);
+  assert.match(text, /已暂停/);
+  assert.match(text, /收集材料/);
+  assert.match(text, /写成稿/);
+  assert.match(text, /尚未派发/);
+  assert.match(text, /已记下创建时的对话/);
+  assert.equal(text.includes("bot-smuggled"), false);
+  assert.equal(text.includes("run-smuggled"), false);
+  assert.equal(text.includes("不要展示助理数量"), false);
+  assert.equal(/个助理|Agent/.test(text + view.progress), false);
+  assert.ok(buttons(list).includes("goal:pause"));
+  assert.ok(buttons(list).includes("goal:complete"));
+  assert.ok(buttons(list).includes("task:archive"));
+  assert.ok(buttons(list).includes("milestone:resume"));
+  let childMargin = "";
+  walk(list, (item) => {
+    if (item.dataset?.item === child) childMargin = item.style.marginLeft;
+  });
+  assert.equal(childMargin, "16px");
+
+  const summary = document.createElement("div");
+  const drafted = paintDraft(document, summary, {
+    title: "整理周报",
+    description: "把这周做过的事收成一篇",
+    successCriteria: "每件事都能对上",
+    tasks: [{ title: "收集材料", brief: "列出事项", doneWhen: "有来源" }],
+  });
+  assert.equal(drafted.ok, true);
+  assert.equal(buttons(summary).length, 0);
+  assert.match(visibleText(summary), /尚未派发/);
+  assert.equal(visibleText(summary).includes("会记下当前这组对话"), false);
+});
+
+test("a signed-in page can create, reread, and change a goal, and a signed-out page cannot", async () => {
+  const server = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
+  assert.match(server, /const PAYMENTS_OPEN = false;/);
+  const calls = [];
+  const fetchImpl = payFetch(calls);
+  const owner = signUp("goal-page@b.c");
+  const other = signUp("goal-page-other@b.c");
+  const token = owner.body.token;
+  const otherToken = other.body.token;
+  assert.equal(handlePay("GET", "/api/core-agent", {}, "").status, 401);
+  assert.equal(handlePay("POST", "/api/core-agent/goals", { title: "看不见", description: "描述", successCriteria: "标准" }, "").status, 401);
+
+  const quiet = await createGoal({ fetchImpl, payOrigin: PAY, token: "", fields: { title: "不会发出去", description: "描述", successCriteria: "标准" } });
+  assert.equal(quiet.ok, false);
+  assert.equal(calls.length, 0);
+  const foreign = await loadCoreAgent({ fetchImpl, payOrigin: "https://us.vgyryo.com", token });
+  assert.equal(foreign.ok, false);
+  assert.equal(calls.length, 0);
+  const anonymous = await loadCoreAgent({ fetchImpl, payOrigin: PAY, token: "ab".repeat(32) });
+  assert.equal(anonymous.ok, false);
+  assert.equal(anonymous.status, 401);
+  assert.equal(anonymous.message, "网络错误，稍后重试");
+
+  const file = join(mkdtempSync(join(tmpdir(), "pay-goal-page-")), "state.json");
+  savePayState(file);
+  const convo = "11111111-1111-4111-8111-111111111111";
+  const theirs = "22222222-2222-4222-8222-222222222222";
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  saved.conversations.push(
+    [convo, { id: convo, userId: owner.body.user.id, title: "来源", createdAt: 1, updatedAt: 1, messages: [{ role: "assistant", content: "目标已经全部做完" }] }],
+    [theirs, { id: theirs, userId: other.body.user.id, title: "别人的", createdAt: 1, updatedAt: 1, messages: [] }],
+  );
+  writeFileSync(file, JSON.stringify(saved));
+  loadPayState(file);
+
+  const wrong = await createGoal({
+    fetchImpl, payOrigin: PAY, token,
+    fields: { title: "整理周报", description: "描述要在", successCriteria: "标准要在", conversationId: theirs, ...DIRTY },
+  });
+  assert.equal(wrong.status, 404);
+  assert.equal(wrong.message, "没有这组对话。");
+  assert.equal((await loadCoreAgent({ fetchImpl, payOrigin: PAY, token })).coreAgent, null);
+
+  const fields = {
+    title: "整理周报",
+    description: "把这周做过的事收成一篇",
+    successCriteria: "每件事都能对上",
+    priority: "high",
+    dueAt: "2026-12-31",
+    milestones: [{ title: "初稿" }, { title: "定稿" }],
+    tasks: [
+      { title: "收集材料", brief: "列出事项", doneWhen: "有来源" },
+      { title: "写成稿", brief: "按清单写", doneWhen: "覆盖清单", parentIndex: 0 },
+    ],
+    conversationId: convo,
+    ...DIRTY,
+  };
+  const created = await createGoal({ fetchImpl, payOrigin: PAY, token, fields });
+  assert.equal(created.ok, true);
+  assert.equal(created.goal.status, "active");
+  assert.equal(created.goal.sourceConversationId, convo);
+  const posted = calls.find((call) => call.method === "POST" && call.path === "/api/core-agent/goals" && call.body?.conversationId === convo);
+  assert.equal(JSON.stringify(posted.body).includes("目标已经全部做完"), false);
+  assert.equal(posted.body.action, undefined);
+  assert.equal(posted.body.choices, undefined);
+  assert.equal(posted.body.assistantText, undefined);
+  assert.equal(posted.body.role, undefined);
+  assert.equal(posted.body.messages, undefined);
+  assert.equal(posted.body.assigneeRef, undefined);
+  assert.equal(posted.body.runtimeAssignmentId, undefined);
+  assert.equal(posted.body.tasks[1].parentIndex, 0);
+  assert.equal(posted.origin, PAY);
+  const parent = created.goal.tasks.find((row) => row.title === "收集材料");
+  const child = created.goal.tasks.find((row) => row.title === "写成稿");
+  assert.equal(child.parentTaskId, parent.id);
+  for (const task of created.goal.tasks) {
+    assert.equal(task.assigneeRef, "");
+    assert.equal(task.runtimeAssignmentId, "");
+  }
+
+  const loaded = await loadCoreAgent({ fetchImpl, payOrigin: PAY, token });
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.coreAgent.goals.length, 1);
+  assert.equal(loaded.coreAgent.goals[0].title, "整理周报");
+  assert.equal(presentTree(loaded.coreAgent).goals[0].tasks[1].depth, 1);
+  const hidden = await loadCoreAgent({ fetchImpl, payOrigin: PAY, token: otherToken });
+  assert.equal(hidden.coreAgent, null);
+  assert.equal(JSON.stringify(hidden).includes("整理周报"), false);
+
+  const renamed = await postCoreEdit({
+    fetchImpl, payOrigin: PAY, token, kind: "goal", id: created.goal.id,
+    fields: { title: "核对后的周报", description: fields.description, successCriteria: fields.successCriteria, priority: "high", dueAt: "2026-12-31", ...DIRTY },
+  });
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.goal.title, "核对后的周报");
+  assert.equal(renamed.goal.status, "active");
+  const editCall = calls.find((call) => call.path === `/api/core-agent/goals/${created.goal.id}` && call.body?.action === "edit");
+  assert.equal(editCall.body.status, undefined);
+  assert.equal(editCall.body.choices, undefined);
+  assert.deepEqual(editCall.body, {
+    action: "edit", title: "核对后的周报", description: fields.description, successCriteria: fields.successCriteria, priority: "high", dueAt: "2026-12-31",
+  });
+
+  const paused = await postCoreAction({ ...DIRTY, fetchImpl, payOrigin: PAY, token, kind: "goal", id: created.goal.id, action: "pause" });
+  assert.equal(paused.goal.status, "paused");
+  const pauseCall = calls.find((call) => call.path === `/api/core-agent/goals/${created.goal.id}` && call.body?.action === "pause");
+  assert.deepEqual(pauseCall.body, { action: "pause" });
+  const pausedAgain = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "goal", id: created.goal.id, action: "pause" });
+  assert.equal(pausedAgain.ok, false);
+  assert.equal(pausedAgain.status, 409);
+  assert.equal(pausedAgain.message, "这一步现在不能做。");
+  assert.equal((await loadCoreAgent({ fetchImpl, payOrigin: PAY, token })).coreAgent.goals[0].status, "paused");
+  assert.equal((await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "milestone", id: created.goal.milestones[0].id, action: "resume" })).status, 409);
+
+  const resumed = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "goal", id: created.goal.id, action: "resume" });
+  assert.equal(resumed.goal.status, "active");
+  const milestonePaused = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "milestone", id: created.goal.milestones[0].id, action: "pause" });
+  assert.equal(milestonePaused.milestone.status, "paused");
+  const taskDone = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "task", id: child.id, action: "complete" });
+  assert.equal(taskDone.task.status, "completed");
+  assert.equal(taskDone.task.assigneeRef, "");
+  assert.equal(taskDone.task.runtimeAssignmentId, "");
+  const added = await postCoreCreateChild({
+    fetchImpl, payOrigin: PAY, token, goalId: created.goal.id, kind: "task",
+    fields: { title: "再核对", brief: "对着清单看一遍", doneWhen: "没有漏项", parentTaskId: parent.id, ...DIRTY },
+  });
+  assert.equal(added.ok, true);
+  assert.equal(added.task.parentTaskId, parent.id);
+  assert.equal(added.task.assigneeRef, "");
+  const childCall = calls.find((call) => call.path === `/api/core-agent/goals/${created.goal.id}/tasks`);
+  assert.equal(childCall.body.action, undefined);
+  assert.equal(childCall.body.choices, undefined);
+  assert.deepEqual(childCall.body, { title: "再核对", brief: "对着清单看一遍", doneWhen: "没有漏项", parentTaskId: parent.id });
+
+  const completed = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "goal", id: created.goal.id, action: "complete" });
+  assert.equal(completed.goal.status, "completed");
+  const blockedTask = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "task", id: parent.id, action: "complete" });
+  assert.equal(blockedTask.status, 409);
+  assert.equal(blockedTask.message, "这一步现在不能做。");
+  const blockedAdd = await postCoreCreateChild({
+    fetchImpl, payOrigin: PAY, token, goalId: created.goal.id, kind: "milestone", fields: { title: "补一个" },
+  });
+  assert.equal(blockedAdd.status, 409);
+  assert.equal(blockedAdd.message, "这一步现在不能做。");
+  const archived = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "goal", id: created.goal.id, action: "archive" });
+  assert.equal(archived.goal.status, "archived");
+  const afterArchive = await postCoreAction({ fetchImpl, payOrigin: PAY, token, kind: "goal", id: created.goal.id, action: "complete" });
+  assert.equal(afterArchive.status, 409);
+  assert.equal(afterArchive.message, "这一步现在不能做。");
+
+  const theirsGoal = await createGoal({
+    fetchImpl, payOrigin: PAY, token: otherToken,
+    fields: { title: "另一件自己的事", description: "这是另一个账号的目标", successCriteria: "只有这个账号看得到" },
+  });
+  assert.equal(theirsGoal.ok, true);
+  const ownerAgain = await loadCoreAgent({ fetchImpl, payOrigin: PAY, token });
+  assert.equal(ownerAgain.coreAgent.goals.map((row) => row.title).join(), "核对后的周报");
+  assert.equal(JSON.stringify(ownerAgain).includes("另一件自己的事"), false);
+  const otherAgain = await loadCoreAgent({ fetchImpl, payOrigin: PAY, token: otherToken });
+  assert.equal(otherAgain.coreAgent.goals.map((row) => row.title).join(), "另一件自己的事");
+  assert.equal(JSON.stringify(otherAgain).includes("核对后的周报"), false);
+
+  savePayState(file);
+  loadPayState(join(file, "..", "missing.json"));
+  assert.equal((await loadCoreAgent({ fetchImpl, payOrigin: PAY, token })).status, 401);
+  loadPayState(file);
+  const reloaded = await loadCoreAgent({ fetchImpl, payOrigin: PAY, token });
+  const kept = reloaded.coreAgent.goals[0];
+  assert.equal(kept.title, "核对后的周报");
+  assert.equal(kept.status, "archived");
+  assert.equal(kept.description, fields.description);
+  assert.equal(kept.successCriteria, fields.successCriteria);
+  assert.equal(kept.sourceConversationId, convo);
+  assert.equal(kept.milestones.find((row) => row.title === "初稿").status, "paused");
+  assert.equal(kept.tasks.find((row) => row.id === child.id).status, "completed");
+  assert.equal(kept.tasks.find((row) => row.id === child.id).parentTaskId, parent.id);
+  for (const task of kept.tasks) {
+    assert.equal(task.assigneeRef, "");
+    assert.equal(task.runtimeAssignmentId, "");
+  }
+  assert.equal(calls.every((call) => call.origin === PAY && call.path.startsWith("/api/core-agent")), true);
+  assert.equal(calls.some((call) => call.path === "/api/chat"), false);
+});

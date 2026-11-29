@@ -1,0 +1,773 @@
+/** Goal view on the Shenzhen pay origin.
+ * A signed-in page creates, confirms, edits, and changes status through /api/core-agent.
+ * A status request is only the action the person chose.
+ * Tasks stay undispatched: this client never sends an assignee or a runtime id. */
+
+import { payOriginOf, publicNote, sessionToken } from "./pay.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PRIORITIES = new Set(["low", "normal", "high"]);
+const STATUS_ACTIONS = new Set(["pause", "resume", "complete", "archive"]);
+const STATUS_LABELS = { active: "进行中", paused: "已暂停", completed: "已完成", archived: "已归档" };
+const PRIORITY_LABELS = { low: "低", normal: "普通", high: "高" };
+const TITLE_MAX = 80;
+const TEXT_MAX = 4000;
+const MAX_MILESTONES = 20;
+const MAX_TASKS = 40;
+const EMPTY_PROGRESS = "还没有目标。写下标题、描述和成功标准就可以开始。";
+
+function uuidOf(value) {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : "";
+}
+
+function blank(value) {
+  return typeof value !== "string" || !value.trim();
+}
+
+function fail(message) {
+  return { ok: false, message };
+}
+
+function readText(value, max, emptyMessage) {
+  if (typeof value !== "string") return fail(emptyMessage);
+  const trimmed = value.trim();
+  if (!trimmed) return fail(emptyMessage);
+  if ([...trimmed].length > max) return fail("写得太长了。");
+  return { ok: true, value: trimmed };
+}
+
+function readPriority(value, fallback) {
+  if ((value === undefined || value === "") && fallback) return { ok: true, value: fallback };
+  if (PRIORITIES.has(value)) return { ok: true, value };
+  return fail("优先级不对。");
+}
+
+function readDue(value, clearing) {
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
+    return clearing ? { ok: true, value: "" } : { ok: true, value: undefined };
+  }
+  if (typeof value !== "string") return fail("截止日期不对。");
+  const text = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return fail("截止日期不对。");
+  const [year, month, day] = text.split("-").map((part) => Number(part));
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return fail("截止日期不对。");
+  }
+  return { ok: true, value: text };
+}
+
+function readOrder(value) {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10_000) return { ok: true, value };
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const number = Number(value.trim());
+    if (number <= 10_000) return { ok: true, value: number };
+  }
+  return fail("顺序不对。");
+}
+
+function modelShaped(body) {
+  if (!body || typeof body !== "object") return false;
+  if (Array.isArray(body.choices)) return true;
+  if (typeof body.assistantText === "string" || typeof body.assistant === "string") return true;
+  if (body.role === "assistant") return true;
+  return Array.isArray(body.messages) && body.messages.some((row) => row && typeof row === "object" && row.role === "assistant");
+}
+
+/** Rows the person added, including ones they later removed. `parentKey` points at an earlier row. */
+export function tasksFromRows(rows) {
+  if (!Array.isArray(rows)) return fail("任务格式不对。");
+  const kept = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return fail("任务格式不对。");
+    if (blank(row.title) && blank(row.brief) && blank(row.doneWhen)) continue;
+    kept.push(row);
+  }
+  if (kept.length > MAX_TASKS) return fail("任务太多了。");
+  const indexOf = new Map(kept.map((row, index) => [String(row.key), index]));
+  const tasks = [];
+  for (const row of kept) {
+    const task = { title: row.title, brief: row.brief, doneWhen: row.doneWhen };
+    const parentKey = row.parentKey == null ? "" : String(row.parentKey);
+    if (parentKey) {
+      const parentIndex = indexOf.get(parentKey);
+      const self = indexOf.get(String(row.key));
+      if (parentIndex === undefined || self === undefined || parentIndex >= self) return fail("父任务不对。");
+      task.parentIndex = parentIndex;
+    }
+    tasks.push(task);
+  }
+  return { ok: true, tasks };
+}
+
+/** The create body. Status, model replies, assignees, and runtime ids are left out. */
+export function goalCreateBody(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return fail("先写目标标题。");
+  const title = readText(input.title, TITLE_MAX, "先写目标标题。");
+  if (!title.ok) return title;
+  const description = readText(input.description, TEXT_MAX, "先写目标描述。");
+  if (!description.ok) return description;
+  const successCriteria = readText(input.successCriteria, TEXT_MAX, "先写成功标准。");
+  if (!successCriteria.ok) return successCriteria;
+  const priority = readPriority(input.priority, "normal");
+  if (!priority.ok) return priority;
+  const due = readDue(input.dueAt, false);
+  if (!due.ok) return due;
+  if (input.milestones != null && !Array.isArray(input.milestones)) return fail("里程碑格式不对。");
+  if (input.tasks != null && !Array.isArray(input.tasks)) return fail("任务格式不对。");
+  const milestones = [];
+  for (const item of input.milestones || []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return fail("里程碑格式不对。");
+    if (blank(item.title)) continue;
+    const milestoneTitle = readText(item.title, TITLE_MAX, "先写里程碑标题。");
+    if (!milestoneTitle.ok) return milestoneTitle;
+    milestones.push({ title: milestoneTitle.value, order: milestones.length });
+  }
+  if (milestones.length > MAX_MILESTONES) return fail("里程碑太多了。");
+  const rawTasks = input.tasks || [];
+  if (rawTasks.length > MAX_TASKS) return fail("任务太多了。");
+  const tasks = [];
+  for (let index = 0; index < rawTasks.length; index += 1) {
+    const item = rawTasks[index];
+    if (!item || typeof item !== "object" || Array.isArray(item)) return fail("任务格式不对。");
+    const taskTitle = readText(item.title, TITLE_MAX, "先写任务标题。");
+    if (!taskTitle.ok) return taskTitle;
+    const brief = readText(item.brief, TEXT_MAX, "先写任务说明。");
+    if (!brief.ok) return brief;
+    const doneWhen = readText(item.doneWhen, TEXT_MAX, "先写完成条件。");
+    if (!doneWhen.ok) return doneWhen;
+    const task = { title: taskTitle.value, brief: brief.value, doneWhen: doneWhen.value };
+    if (Object.hasOwn(item, "parentIndex") && item.parentIndex !== undefined && item.parentIndex !== null && item.parentIndex !== "") {
+      if (!Number.isInteger(item.parentIndex) || item.parentIndex < 0 || item.parentIndex >= index) return fail("父任务不对。");
+      task.parentIndex = item.parentIndex;
+    }
+    tasks.push(task);
+  }
+  const body = {
+    title: title.value,
+    description: description.value,
+    successCriteria: successCriteria.value,
+    priority: priority.value,
+  };
+  if (due.value) body.dueAt = due.value;
+  if (milestones.length) body.milestones = milestones;
+  if (tasks.length) body.tasks = tasks;
+  const conversationId = uuidOf(input.conversationId);
+  if (conversationId) body.conversationId = conversationId;
+  return { ok: true, body };
+}
+
+export function milestoneCreateBody(fields) {
+  const source = fields && typeof fields === "object" ? fields : {};
+  const title = readText(source.title, TITLE_MAX, "先写里程碑标题。");
+  if (!title.ok) return title;
+  const body = { title: title.value };
+  if (Object.hasOwn(source, "order") && source.order !== "" && source.order != null) {
+    const order = readOrder(source.order);
+    if (!order.ok) return order;
+    body.order = order.value;
+  }
+  return { ok: true, body };
+}
+
+export function taskCreateBody(fields) {
+  const source = fields && typeof fields === "object" ? fields : {};
+  const title = readText(source.title, TITLE_MAX, "先写任务标题。");
+  if (!title.ok) return title;
+  const brief = readText(source.brief, TEXT_MAX, "先写任务说明。");
+  if (!brief.ok) return brief;
+  const doneWhen = readText(source.doneWhen, TEXT_MAX, "先写完成条件。");
+  if (!doneWhen.ok) return doneWhen;
+  const body = { title: title.value, brief: brief.value, doneWhen: doneWhen.value };
+  if (source.parentTaskId != null && source.parentTaskId !== "") {
+    const parent = uuidOf(source.parentTaskId);
+    if (!parent) return fail("父任务不对。");
+    body.parentTaskId = parent;
+  }
+  return { ok: true, body };
+}
+
+export function editBody(kind, fields) {
+  const source = fields && typeof fields === "object" ? fields : {};
+  if (kind === "goal") {
+    const title = readText(source.title, TITLE_MAX, "先写目标标题。");
+    if (!title.ok) return title;
+    const description = readText(source.description, TEXT_MAX, "先写目标描述。");
+    if (!description.ok) return description;
+    const successCriteria = readText(source.successCriteria, TEXT_MAX, "先写成功标准。");
+    if (!successCriteria.ok) return successCriteria;
+    const priority = readPriority(source.priority, "");
+    if (!priority.ok) return priority;
+    const due = readDue(source.dueAt, true);
+    if (!due.ok) return due;
+    return {
+      ok: true,
+      body: {
+        action: "edit",
+        title: title.value,
+        description: description.value,
+        successCriteria: successCriteria.value,
+        priority: priority.value,
+        dueAt: due.value,
+      },
+    };
+  }
+  if (kind === "milestone") {
+    const title = readText(source.title, TITLE_MAX, "先写里程碑标题。");
+    if (!title.ok) return title;
+    const order = readOrder(source.order);
+    if (!order.ok) return order;
+    return { ok: true, body: { action: "edit", title: title.value, order: order.value } };
+  }
+  if (kind === "task") {
+    const title = readText(source.title, TITLE_MAX, "先写任务标题。");
+    if (!title.ok) return title;
+    const brief = readText(source.brief, TEXT_MAX, "先写任务说明。");
+    if (!brief.ok) return brief;
+    const doneWhen = readText(source.doneWhen, TEXT_MAX, "先写完成条件。");
+    if (!doneWhen.ok) return doneWhen;
+    let parentTaskId = "";
+    if (source.parentTaskId != null && source.parentTaskId !== "") {
+      parentTaskId = uuidOf(source.parentTaskId);
+      if (!parentTaskId) return fail("父任务不对。");
+    }
+    return {
+      ok: true,
+      body: { action: "edit", title: title.value, brief: brief.value, doneWhen: doneWhen.value, parentTaskId },
+    };
+  }
+  return fail("没有这项操作。");
+}
+
+/** Pause, resume, complete, or archive. Anything else is not a status request. */
+export function statusBody(action) {
+  if (!STATUS_ACTIONS.has(action)) return null;
+  return { action };
+}
+
+function statusLabel(status) {
+  return STATUS_LABELS[status] || "进行中";
+}
+
+function priorityLabel(priority) {
+  return PRIORITY_LABELS[priority] || "普通";
+}
+
+function countStatuses(rows) {
+  const counts = { active: 0, paused: 0, completed: 0, archived: 0 };
+  for (const row of rows) {
+    if (row && Object.hasOwn(counts, row.status)) counts[row.status] += 1;
+  }
+  return counts;
+}
+
+function statusPhrase(noun, counts) {
+  const parts = [];
+  if (counts.active) parts.push(`${counts.active} 个进行中`);
+  if (counts.paused) parts.push(`${counts.paused} 个已暂停`);
+  if (counts.completed) parts.push(`${counts.completed} 个已完成`);
+  if (counts.archived) parts.push(`${counts.archived} 个已归档`);
+  return parts.length ? `${noun} ${parts.join("，")}` : `没有${noun}`;
+}
+
+function workProgress(goals) {
+  if (!goals.length) return EMPTY_PROGRESS;
+  const tasks = goals.flatMap((goal) => (Array.isArray(goal.tasks) ? goal.tasks : []));
+  const goalsLine = statusPhrase("目标", countStatuses(goals));
+  if (!tasks.length) return `${goalsLine}。还没有任务。`;
+  return `${goalsLine}。${statusPhrase("任务", countStatuses(tasks))}。这些任务还没有派发。`;
+}
+
+function presentMilestone(row) {
+  return {
+    id: typeof row.id === "string" ? row.id : "",
+    title: typeof row.title === "string" ? row.title : "",
+    order: Number.isInteger(row.order) ? row.order : 0,
+    status: row.status || "active",
+    statusLabel: statusLabel(row.status || "active"),
+  };
+}
+
+function presentTask(row, depth) {
+  return {
+    id: typeof row.id === "string" ? row.id : "",
+    title: typeof row.title === "string" ? row.title : "",
+    brief: typeof row.brief === "string" ? row.brief : "",
+    doneWhen: typeof row.doneWhen === "string" ? row.doneWhen : "",
+    status: row.status || "active",
+    statusLabel: statusLabel(row.status || "active"),
+    depth,
+    pending: "尚未派发",
+    parentTaskId: typeof row.parentTaskId === "string" ? row.parentTaskId : "",
+  };
+}
+
+function arrangeTasks(tasks) {
+  const list = Array.isArray(tasks) ? tasks.filter((task) => task && typeof task === "object") : [];
+  const children = new Map();
+  for (const task of list) {
+    const parent = typeof task.parentTaskId === "string" ? task.parentTaskId : "";
+    const rows = children.get(parent) || [];
+    rows.push(task);
+    children.set(parent, rows);
+  }
+  const ordered = [];
+  const seen = new Set();
+  const walk = (parentId, depth) => {
+    for (const task of children.get(parentId) || []) {
+      if (!task.id || seen.has(task.id)) continue;
+      seen.add(task.id);
+      ordered.push(presentTask(task, depth));
+      walk(task.id, depth + 1);
+    }
+  };
+  walk("", 0);
+  for (const task of list) {
+    if (!task.id || seen.has(task.id)) continue;
+    seen.add(task.id);
+    ordered.push(presentTask(task, 0));
+    walk(task.id, 1);
+  }
+  return ordered;
+}
+
+function arrangeDraft(tasks) {
+  const children = new Map();
+  tasks.forEach((task, index) => {
+    const parent = Number.isInteger(task.parentIndex) ? task.parentIndex : -1;
+    const rows = children.get(parent) || [];
+    rows.push(index);
+    children.set(parent, rows);
+  });
+  const ordered = [];
+  const seen = new Set();
+  const walk = (parent, depth) => {
+    for (const index of children.get(parent) || []) {
+      if (seen.has(index)) continue;
+      seen.add(index);
+      const task = tasks[index];
+      ordered.push(presentTask({ ...task, id: "", parentTaskId: "" }, depth));
+      walk(index, depth + 1);
+    }
+  };
+  walk(-1, 0);
+  return ordered;
+}
+
+function presentGoal(goal) {
+  const milestones = Array.isArray(goal.milestones) ? [...goal.milestones] : [];
+  milestones.sort((left, right) => (left.order ?? 0) - (right.order ?? 0) || String(left.id || "").localeCompare(String(right.id || "")));
+  return {
+    id: typeof goal.id === "string" ? goal.id : "",
+    draft: false,
+    title: typeof goal.title === "string" ? goal.title : "",
+    description: typeof goal.description === "string" ? goal.description : "",
+    successCriteria: typeof goal.successCriteria === "string" ? goal.successCriteria : "",
+    status: goal.status || "active",
+    statusLabel: statusLabel(goal.status || "active"),
+    priority: PRIORITIES.has(goal.priority) ? goal.priority : "normal",
+    priorityLabel: priorityLabel(goal.priority),
+    dueAt: typeof goal.dueAt === "string" ? goal.dueAt : "",
+    fromConversation: Boolean(goal.sourceConversationId),
+    milestones: milestones.map(presentMilestone),
+    tasks: arrangeTasks(goal.tasks),
+  };
+}
+
+export function presentTree(coreAgent) {
+  const goals = coreAgent && Array.isArray(coreAgent.goals) ? coreAgent.goals : [];
+  return {
+    displayName: coreAgent && typeof coreAgent.displayName === "string" ? coreAgent.displayName : "",
+    progress: workProgress(goals),
+    goals: goals.map(presentGoal),
+  };
+}
+
+export function presentDraft(fields) {
+  const built = goalCreateBody(fields);
+  if (!built.ok) return built;
+  const body = built.body;
+  return {
+    ok: true,
+    goal: {
+      id: "",
+      draft: true,
+      title: body.title,
+      description: body.description,
+      successCriteria: body.successCriteria,
+      status: "active",
+      statusLabel: "进行中",
+      priority: body.priority,
+      priorityLabel: priorityLabel(body.priority),
+      dueAt: body.dueAt || "",
+      fromConversation: Boolean(body.conversationId),
+      milestones: (body.milestones || []).map((row) => presentMilestone({ ...row, status: "active" })),
+      tasks: arrangeDraft(body.tasks || []),
+    },
+  };
+}
+
+export function findOwned(coreAgent, kind, id) {
+  const key = uuidOf(id);
+  if (!key) return null;
+  for (const goal of presentTree(coreAgent).goals) {
+    if (kind === "goal" && goal.id === key) return { goal, item: goal };
+    if (kind === "milestone") {
+      const item = goal.milestones.find((row) => row.id === key);
+      if (item) return { goal, item };
+    }
+    if (kind === "task") {
+      const item = goal.tasks.find((row) => row.id === key);
+      if (item) return { goal, item };
+    }
+  }
+  return null;
+}
+
+function element(document, tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function labeled(document, text, field) {
+  const label = document.createElement("label");
+  const name = element(document, "span", "", text);
+  label.append(name, field);
+  return label;
+}
+
+function textBlock(document, name, text) {
+  const block = element(document, "p", "block");
+  const title = element(document, "b", "", name);
+  block.append(title, document.createTextNode(` ${text}`));
+  return block;
+}
+
+function actionButton(document, kind, id, action, label) {
+  const button = element(document, "button", "ghost", label);
+  button.type = "button";
+  button.dataset.kind = kind;
+  button.dataset.id = id;
+  button.dataset.action = action;
+  return button;
+}
+
+function actionRow(document, kind, id) {
+  const row = element(document, "div", "row");
+  for (const [action, label] of [["edit", "编辑"], ["pause", "暂停"], ["resume", "恢复"], ["complete", "完成"], ["archive", "归档"]]) {
+    row.append(actionButton(document, kind, id, action, label));
+  }
+  return row;
+}
+
+function noteFor(document, id) {
+  const note = element(document, "p", "note", "");
+  note.dataset.note = id;
+  note.setAttribute("role", "status");
+  return note;
+}
+
+function field(document, tag, name, value, max) {
+  const control = document.createElement(tag);
+  control.name = name;
+  if (max) control.maxLength = max;
+  control.value = value == null ? "" : String(value);
+  return control;
+}
+
+function prioritySelect(document, value) {
+  const select = document.createElement("select");
+  select.name = "priority";
+  for (const [id, label] of [["low", "低"], ["normal", "普通"], ["high", "高"]]) {
+    const option = element(document, "option", "", label);
+    option.value = id;
+    select.append(option);
+  }
+  select.value = PRIORITIES.has(value) ? value : "normal";
+  return select;
+}
+
+function parentSelect(document, tasks, selfId, current) {
+  const select = document.createElement("select");
+  select.name = "parentTaskId";
+  const none = element(document, "option", "", "无");
+  none.value = "";
+  select.append(none);
+  for (const task of tasks) {
+    if (!task.id || task.id === selfId) continue;
+    const option = element(document, "option", "", task.title);
+    option.value = task.id;
+    select.append(option);
+  }
+  select.value = uuidOf(current) || "";
+  return select;
+}
+
+function saveButton(document, label) {
+  const button = element(document, "button", "btn", label);
+  button.type = "submit";
+  return button;
+}
+
+function cancelButton(document) {
+  const button = element(document, "button", "ghost", "取消");
+  button.type = "button";
+  button.dataset.action = "cancel";
+  return button;
+}
+
+function buttonRow(document, ...buttons) {
+  const row = element(document, "div", "row");
+  row.append(...buttons);
+  return row;
+}
+
+export function buildEditForm(document, kind, item, goal) {
+  const form = element(document, "form", "draft-row");
+  form.dataset.edit = kind;
+  form.dataset.id = item.id;
+  if (kind === "goal") {
+    const due = item.dueAt ? String(item.dueAt).slice(0, 10) : "";
+    const date = field(document, "input", "dueAt", due);
+    date.type = "date";
+    form.append(
+      labeled(document, "标题", field(document, "input", "title", item.title, TITLE_MAX)),
+      labeled(document, "描述", field(document, "textarea", "description", item.description, TEXT_MAX)),
+      labeled(document, "成功标准", field(document, "textarea", "successCriteria", item.successCriteria, TEXT_MAX)),
+      labeled(document, "优先级", prioritySelect(document, item.priority)),
+      labeled(document, "截止日期（可选）", date),
+    );
+  } else if (kind === "milestone") {
+    const order = field(document, "input", "order", item.order);
+    order.type = "number";
+    order.min = "0";
+    order.max = "10000";
+    form.append(
+      labeled(document, "里程碑标题", field(document, "input", "title", item.title, TITLE_MAX)),
+      labeled(document, "顺序", order),
+    );
+  } else {
+    form.append(
+      labeled(document, "任务标题", field(document, "input", "title", item.title, TITLE_MAX)),
+      labeled(document, "说明", field(document, "textarea", "brief", item.brief, TEXT_MAX)),
+      labeled(document, "完成条件", field(document, "textarea", "doneWhen", item.doneWhen, TEXT_MAX)),
+      labeled(document, "父任务", parentSelect(document, goal?.tasks || [], item.id, item.parentTaskId)),
+    );
+  }
+  form.append(buttonRow(document, saveButton(document, "保存"), cancelButton(document)));
+  return form;
+}
+
+function addForms(document, goal) {
+  const milestone = element(document, "details", "extra");
+  const milestoneSummary = element(document, "summary", "", "添加里程碑");
+  const milestoneForm = document.createElement("form");
+  milestoneForm.dataset.add = "milestone";
+  milestoneForm.dataset.id = goal.id;
+  milestoneForm.append(
+    labeled(document, "里程碑标题", field(document, "input", "title", "", TITLE_MAX)),
+    buttonRow(document, saveButton(document, "添加")),
+  );
+  milestone.append(milestoneSummary, milestoneForm);
+
+  const task = element(document, "details", "extra");
+  const taskSummary = element(document, "summary", "", "添加任务");
+  const taskForm = document.createElement("form");
+  taskForm.dataset.add = "task";
+  taskForm.dataset.id = goal.id;
+  taskForm.append(
+    labeled(document, "任务标题", field(document, "input", "title", "", TITLE_MAX)),
+    labeled(document, "说明", field(document, "textarea", "brief", "", TEXT_MAX)),
+    labeled(document, "完成条件", field(document, "textarea", "doneWhen", "", TEXT_MAX)),
+    labeled(document, "父任务", parentSelect(document, goal.tasks, "", "")),
+    buttonRow(document, saveButton(document, "添加")),
+  );
+  task.append(taskSummary, taskForm);
+  return [milestone, task];
+}
+
+function renderMilestone(document, milestone) {
+  const box = element(document, "div", "piece");
+  if (milestone.id) {
+    box.dataset.item = milestone.id;
+    box.dataset.kind = "milestone";
+  }
+  const title = element(document, "h3", "", milestone.title);
+  const meta = element(document, "p", "meta", `顺序 ${milestone.order} · ${milestone.statusLabel}`);
+  box.append(title, meta);
+  if (milestone.id) box.append(actionRow(document, "milestone", milestone.id), noteFor(document, milestone.id));
+  return box;
+}
+
+function renderTask(document, task) {
+  const box = element(document, "div", "piece");
+  if (task.depth) box.style.marginLeft = `${task.depth * 16}px`;
+  if (task.id) {
+    box.dataset.item = task.id;
+    box.dataset.kind = "task";
+  }
+  box.append(
+    element(document, "h3", "", task.title),
+    element(document, "p", "meta", `${task.statusLabel} · ${task.pending}`),
+    textBlock(document, "说明", task.brief),
+    textBlock(document, "完成条件", task.doneWhen),
+  );
+  if (task.id) box.append(actionRow(document, "task", task.id), noteFor(document, task.id));
+  return box;
+}
+
+function renderCollection(document, title, rows, renderRow, emptyText, showEmpty) {
+  if (!rows.length && !showEmpty) return [];
+  const nodes = [element(document, "h4", "", title)];
+  if (!rows.length) nodes.push(element(document, "p", "quiet", emptyText));
+  else for (const row of rows) nodes.push(renderRow(row));
+  return nodes;
+}
+
+function renderGoal(document, goal) {
+  const card = element(document, "article", "goal");
+  if (goal.id) {
+    card.dataset.item = goal.id;
+    card.dataset.kind = "goal";
+  }
+  const meta = [goal.statusLabel, goal.priorityLabel];
+  if (goal.dueAt) meta.push(`截止 ${String(goal.dueAt).slice(0, 10)}`);
+  card.append(
+    element(document, "h3", "", goal.title),
+    element(document, "p", "meta", meta.join(" · ")),
+    textBlock(document, "描述", goal.description),
+    textBlock(document, "成功标准", goal.successCriteria),
+  );
+  if (goal.fromConversation) {
+    card.append(element(document, "p", "quiet", goal.draft ? "会记下当前这组对话。" : "已记下创建时的对话。"));
+  }
+  if (goal.id) card.append(actionRow(document, "goal", goal.id));
+  card.append(
+    ...renderCollection(document, "里程碑", goal.milestones, (row) => renderMilestone(document, row), "还没有里程碑。", Boolean(goal.id)),
+    ...renderCollection(document, "任务", goal.tasks, (row) => renderTask(document, row), "还没有任务。", Boolean(goal.id)),
+  );
+  if (goal.id) card.append(noteFor(document, goal.id), ...addForms(document, goal));
+  return card;
+}
+
+export function paintGoals(document, list, coreAgent) {
+  const view = presentTree(coreAgent);
+  list.replaceChildren(...view.goals.map((goal) => renderGoal(document, goal)));
+  return view;
+}
+
+export function paintDraft(document, container, fields) {
+  const presented = presentDraft(fields);
+  if (!presented.ok) {
+    container.replaceChildren();
+    return presented;
+  }
+  container.replaceChildren(renderGoal(document, presented.goal));
+  return presented;
+}
+
+function stayedOn(origin, response) {
+  if (!response || !response.url) return true;
+  try {
+    return new URL(response.url).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchJson(fetchImpl, url, init, origin) {
+  let response;
+  try {
+    response = await fetchImpl(url, init);
+  } catch {
+    return null;
+  }
+  if (!stayedOn(origin, response)) return null;
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  return { status: response.status, ok: response.ok, body };
+}
+
+function interpret(sent) {
+  const payload = sent?.body;
+  if (!sent || !payload || payload.ok !== true) {
+    return { ok: false, message: publicNote(payload?.message), status: sent?.status ?? 0 };
+  }
+  return {
+    ok: true,
+    status: sent.status,
+    coreAgent: payload.coreAgent ?? null,
+    goal: payload.goal ?? null,
+    milestone: payload.milestone ?? null,
+    task: payload.task ?? null,
+  };
+}
+
+async function callCore(fetchImpl, payOrigin, token, method, path, body) {
+  const origin = payOriginOf(payOrigin);
+  const session = sessionToken(token);
+  if (!origin || !session || typeof fetchImpl !== "function" || typeof path !== "string" || !path.startsWith("/api/core-agent")) {
+    return { ok: false, message: "网络错误，稍后重试", status: 0 };
+  }
+  if (body !== undefined && modelShaped(body)) return { ok: false, message: "模型回复不能把目标标成完成。", status: 0 };
+  const headers = { accept: "application/json", authorization: `Bearer ${session}` };
+  const init = { method, headers };
+  if (body !== undefined) {
+    headers["content-type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  return interpret(await fetchJson(fetchImpl, `${origin}${path}`, init, origin));
+}
+
+export function loadCoreAgent({ fetchImpl, payOrigin, token }) {
+  return callCore(fetchImpl, payOrigin, token, "GET", "/api/core-agent");
+}
+
+export function createGoal({ fetchImpl, payOrigin, token, fields }) {
+  const built = goalCreateBody(fields);
+  if (!built.ok) return Promise.resolve({ ...built, status: 0 });
+  return callCore(fetchImpl, payOrigin, token, "POST", "/api/core-agent/goals", built.body);
+}
+
+function itemPath(kind, id) {
+  const key = uuidOf(id);
+  if (!key) return "";
+  if (kind === "goal") return `/api/core-agent/goals/${key}`;
+  if (kind === "milestone") return `/api/core-agent/milestones/${key}`;
+  if (kind === "task") return `/api/core-agent/tasks/${key}`;
+  return "";
+}
+
+export function postCoreAction({ fetchImpl, payOrigin, token, kind, id, action }) {
+  const body = statusBody(action);
+  const path = itemPath(kind, id);
+  if (!body || !path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
+  return callCore(fetchImpl, payOrigin, token, "POST", path, body);
+}
+
+export function postCoreEdit({ fetchImpl, payOrigin, token, kind, id, fields }) {
+  const built = editBody(kind, fields);
+  const path = itemPath(kind, id);
+  if (!built.ok) return Promise.resolve({ ...built, status: 0 });
+  if (!path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
+  return callCore(fetchImpl, payOrigin, token, "POST", path, built.body);
+}
+
+export function postCoreCreateChild({ fetchImpl, payOrigin, token, goalId, kind, fields }) {
+  const built = kind === "milestone" ? milestoneCreateBody(fields) : kind === "task" ? taskCreateBody(fields) : fail("没有这项操作。");
+  const key = uuidOf(goalId);
+  const path = key && kind === "milestone"
+    ? `/api/core-agent/goals/${key}/milestones`
+    : key && kind === "task"
+      ? `/api/core-agent/goals/${key}/tasks`
+      : "";
+  if (!built.ok) return Promise.resolve({ ...built, status: 0 });
+  if (!path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
+  return callCore(fetchImpl, payOrigin, token, "POST", path, built.body);
+}

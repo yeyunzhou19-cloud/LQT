@@ -83,6 +83,16 @@
       .plan span { color: var(--muted); font-size: 14px; }
       .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
       .section { margin-top: 16px; }
+      #goals:not([hidden]) + #purchase-guidance { margin-top: 16px; }
+      .goal { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-soft); }
+      .goal h3 { margin: 0; font-size: 17px; font-weight: 700; }
+      .goal h4 { margin: 16px 0 0; font-size: 14px; font-weight: 700; }
+      .meta { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+      .block { margin: 8px 0 0; font-size: 15px; white-space: pre-wrap; }
+      .piece { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--bg); }
+      .draft-row { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+      details.extra { margin-top: 12px; }
+      details.extra summary { cursor: pointer; color: var(--indigo-700); font-size: 14px; font-weight: 600; }
       .chat { display: flex; flex-direction: column; min-height: 320px; padding: 0; overflow: hidden; }
       .log { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 20px; }
       .hello { margin: auto; color: var(--muted); font-size: 15px; text-align: center; }
@@ -120,6 +130,42 @@
     </header>
 
     <main class="column">
+      <section class="card" id="goals" hidden aria-labelledby="goals-title">
+        <h2 id="goals-title">目标</h2>
+        <p class="quiet" id="goals-progress">还没有目标。写下标题、描述和成功标准就可以开始。</p>
+        <div id="goal-list"></div>
+        <form id="goal-form" novalidate>
+          <h3 class="stage-title">新建目标</h3>
+          <p class="quiet">写下标题、描述和成功标准。里程碑和任务可以一起写上。任务先记在这里，还不会派发出去。</p>
+          <label>标题<input name="title" maxlength="80" required autocomplete="off" /></label>
+          <label>描述<textarea name="description" maxlength="4000" required></textarea></label>
+          <label>成功标准<textarea name="successCriteria" maxlength="4000" required></textarea></label>
+          <label>优先级
+            <select name="priority">
+              <option value="normal">普通</option>
+              <option value="high">高</option>
+              <option value="low">低</option>
+            </select>
+          </label>
+          <label>截止日期（可选）<input name="dueAt" type="date" /></label>
+          <div id="milestone-rows"></div>
+          <button class="ghost" id="add-milestone" type="button">添加里程碑</button>
+          <div id="task-rows"></div>
+          <button class="ghost" id="add-task" type="button">添加任务</button>
+          <label class="agree" id="goal-source" hidden><input name="rememberConversation" type="checkbox" checked /><span>记下当前这组对话</span></label>
+          <button class="btn wide" type="submit">查看摘要</button>
+          <p class="note" id="goal-note" role="status"></p>
+        </form>
+        <div id="goal-confirm" hidden>
+          <h3 class="stage-title">确认这个目标</h3>
+          <div id="goal-summary"></div>
+          <div class="row">
+            <button class="btn" id="goal-confirm-submit" type="button">确认创建</button>
+            <button class="ghost" id="goal-confirm-back" type="button">返回修改</button>
+          </div>
+        </div>
+      </section>
+
       <section class="card" id="purchase-guidance" aria-labelledby="purchase-title">
         <h1 id="purchase-title">购买后才能开始对话</h1>
         <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能接入自己的引擎，也不能提交视频。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
@@ -164,7 +210,7 @@
       </section>
 
       <section id="desk" hidden>
-        <section class="card" id="packages" aria-labelledby="balance-title">
+        <section class="card section" id="packages" aria-labelledby="balance-title">
           <div class="balance">
             <div>
               <h2 id="balance-title">额度</h2>
@@ -249,6 +295,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf, ownEngineAllowed } from "./pay.js"
       import { clearOwnEngine, connectOwnEngine, publicOwnEngine, readOwnEngine, runOwnEngineTurn } from "./own-engine.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
+      import { buildEditForm, createGoal, findOwned, goalCreateBody, loadCoreAgent, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -268,6 +315,10 @@
       let payTimer = 0
       let resendTimer = 0
       let stage = localStorage.getItem(EMAIL_KEY) ? "login" : "register"
+      let goalTree = null
+      let pendingFields = null
+      let goalBusy = false
+      let taskKey = 1
 
       const gate = document.querySelector("#gate")
       const desk = document.querySelector("#desk")
@@ -327,11 +378,53 @@
       logout.addEventListener("click", () => {
         void signOut()
       })
+      document.querySelector("#goal-form").addEventListener("submit", (event) => {
+        event.preventDefault()
+        showGoalSummary()
+      })
+      document.querySelector("#add-milestone").addEventListener("click", () => addMilestoneRow())
+      document.querySelector("#add-task").addEventListener("click", () => addTaskRow())
+      document.querySelector("#goal-confirm-back").addEventListener("click", () => {
+        pendingFields = null
+        document.querySelector("#goal-confirm").hidden = true
+        document.querySelector("#goal-form").hidden = false
+      })
+      document.querySelector("#goal-confirm-submit").addEventListener("click", () => {
+        void confirmGoal()
+      })
+      document.querySelector("#goal-list").addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-action]")
+        if (!button || !document.querySelector("#goal-list").contains(button)) return
+        const action = button.dataset.action
+        if (action === "cancel") {
+          button.form?.remove()
+          return
+        }
+        if (action === "edit") {
+          document.querySelector("#goal-list form[data-edit]")?.remove()
+          const found = findOwned(goalTree, button.dataset.kind, button.dataset.id)
+          const card = button.closest("[data-item]")
+          if (!found || !card) return
+          card.append(buildEditForm(document, button.dataset.kind, found.item, found.goal))
+          return
+        }
+        if (!token) return sayGoal("请先登录。", true)
+        void runCore(button.dataset.id, () => postCoreAction({
+          fetchImpl: fetch, payOrigin: ends.pay, token, kind: button.dataset.kind, id: button.dataset.id, action,
+        }))
+      })
+      document.querySelector("#goal-list").addEventListener("submit", (event) => {
+        const form = event.target
+        if (!(form instanceof HTMLFormElement) || !document.querySelector("#goal-list").contains(form)) return
+        event.preventDefault()
+        void submitGoalForm(form)
+      })
 
       void loadPackages()
       applySurface()
       window.addEventListener("resize", applySurface)
       applyGate()
+      syncGoalSource()
       if (token) void enter()
 
       function applySurface() {
@@ -425,8 +518,14 @@
         userId = ""
         board = null
         clearChat()
+        resetGoalForm()
+        goalTree = null
+        document.querySelector("#goal-list").replaceChildren()
+        document.querySelector("#goals-progress").textContent = "还没有目标。写下标题、描述和成功标准就可以开始。"
+        sayGoal("", false)
         hideComputerFrame()
         window.clearInterval(payTimer)
+        document.querySelector("#goals").hidden = true
         gate.hidden = false
         desk.hidden = true
         logout.hidden = true
@@ -435,6 +534,7 @@
       }
 
       async function enter() {
+        document.querySelector("#goals").hidden = false
         gate.hidden = true
         desk.hidden = false
         logout.hidden = false
@@ -443,6 +543,8 @@
         await refreshPay()
         await refreshQuota()
         await loadArchive()
+        syncGoalSource()
+        await refreshGoals()
         applyGate()
       }
 
@@ -655,6 +757,7 @@
         hello.id = "hello"
         hello.textContent = "跟灵启途说一件事就好。"
         log.append(hello)
+        syncGoalSource()
       }
 
       async function loadArchive() {
@@ -765,6 +868,7 @@
         if (result.conversationId) conversationId = result.conversationId
         node.textContent = result.text
         history.push({ role: "assistant", content: result.text })
+        syncGoalSource()
         await refreshQuota()
       }
 
@@ -782,6 +886,246 @@
         turn.append(name, bubble)
         log.append(turn)
         return bubble
+      }
+
+      function sayGoal(text, failed) {
+        const note = document.querySelector("#goal-note")
+        note.textContent = text
+        note.classList.toggle("error", Boolean(failed))
+      }
+
+      function sayItem(id, text, failed) {
+        const note = id ? document.querySelector("#goal-list [data-note=\"" + CSS.escape(id) + "\"]") : null
+        if (!note) return sayGoal(text, failed)
+        note.textContent = text
+        note.classList.toggle("error", Boolean(failed))
+      }
+
+      function fieldLabel(text, control) {
+        const label = document.createElement("label")
+        const name = document.createElement("span")
+        name.textContent = text
+        label.append(name, control)
+        return label
+      }
+
+      function syncGoalSource() {
+        const row = document.querySelector("#goal-source")
+        const box = row.querySelector("input")
+        const show = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)
+        if (show && row.hidden) box.checked = true
+        row.hidden = !show
+        if (!show) box.checked = false
+      }
+
+      function resetGoalForm() {
+        const form = document.querySelector("#goal-form")
+        form.reset()
+        document.querySelector("#milestone-rows").replaceChildren()
+        document.querySelector("#task-rows").replaceChildren()
+        document.querySelector("#goal-confirm").hidden = true
+        document.querySelector("#goal-summary").replaceChildren()
+        form.hidden = false
+        pendingFields = null
+        syncGoalSource()
+      }
+
+      function addMilestoneRow() {
+        const rows = document.querySelector("#milestone-rows")
+        if (rows.children.length >= 20) return sayGoal("里程碑太多了。", true)
+        const row = document.createElement("div")
+        row.className = "draft-row"
+        row.dataset.milestone = "1"
+        const input = document.createElement("input")
+        input.maxLength = 80
+        input.autocomplete = "off"
+        const remove = document.createElement("button")
+        remove.type = "button"
+        remove.className = "ghost"
+        remove.textContent = "移除"
+        remove.addEventListener("click", () => row.remove())
+        row.append(fieldLabel("里程碑标题", input), remove)
+        rows.append(row)
+      }
+
+      function refreshTaskParents() {
+        const rows = [...document.querySelectorAll("#task-rows [data-task]")]
+        rows.forEach((row, index) => {
+          const select = row.querySelector("select")
+          const current = select.value
+          select.replaceChildren()
+          const none = document.createElement("option")
+          none.value = ""
+          none.textContent = "无"
+          select.append(none)
+          for (let earlier = 0; earlier < index; earlier += 1) {
+            const title = rows[earlier].querySelector("[data-task-title]").value.trim()
+            if (!title) continue
+            const option = document.createElement("option")
+            option.value = rows[earlier].dataset.key
+            option.textContent = title
+            select.append(option)
+          }
+          select.value = [...select.options].some((option) => option.value === current) ? current : ""
+        })
+      }
+
+      function addTaskRow() {
+        const rows = document.querySelector("#task-rows")
+        if (rows.children.length >= 40) return sayGoal("任务太多了。", true)
+        const row = document.createElement("div")
+        row.className = "draft-row"
+        row.dataset.task = "1"
+        row.dataset.key = String(taskKey)
+        taskKey += 1
+        const title = document.createElement("input")
+        title.dataset.taskTitle = "1"
+        title.maxLength = 80
+        title.autocomplete = "off"
+        const brief = document.createElement("textarea")
+        brief.dataset.taskBrief = "1"
+        brief.maxLength = 4000
+        const done = document.createElement("textarea")
+        done.dataset.taskDone = "1"
+        done.maxLength = 4000
+        const parent = document.createElement("select")
+        const remove = document.createElement("button")
+        remove.type = "button"
+        remove.className = "ghost"
+        remove.textContent = "移除"
+        remove.addEventListener("click", () => {
+          row.remove()
+          refreshTaskParents()
+        })
+        for (const input of [title, brief]) input.addEventListener("input", refreshTaskParents)
+        row.append(fieldLabel("任务标题", title), fieldLabel("说明", brief), fieldLabel("完成条件", done), fieldLabel("父任务", parent), remove)
+        rows.append(row)
+        refreshTaskParents()
+      }
+
+      function readGoalFields() {
+        const form = document.querySelector("#goal-form")
+        const milestones = [...form.querySelectorAll("[data-milestone]")].map((row) => ({ title: row.querySelector("input").value }))
+        const rows = [...form.querySelectorAll("[data-task]")].map((row) => ({
+          key: row.dataset.key,
+          title: row.querySelector("[data-task-title]").value,
+          brief: row.querySelector("[data-task-brief]").value,
+          doneWhen: row.querySelector("[data-task-done]").value,
+          parentKey: row.querySelector("select").value,
+        }))
+        const tasks = tasksFromRows(rows)
+        if (!tasks.ok) return tasks
+        const source = document.querySelector("#goal-source")
+        const remember = !source.hidden && source.querySelector("input").checked
+        return {
+          ok: true,
+          fields: {
+            title: form.elements.title.value,
+            description: form.elements.description.value,
+            successCriteria: form.elements.successCriteria.value,
+            priority: form.elements.priority.value,
+            dueAt: form.elements.dueAt.value,
+            milestones,
+            tasks: tasks.tasks,
+            conversationId: remember ? conversationId : "",
+          },
+        }
+      }
+
+      function showGoalSummary() {
+        if (!token) return sayGoal("请先登录。", true)
+        const read = readGoalFields()
+        if (!read.ok) return sayGoal(read.message, true)
+        const built = goalCreateBody(read.fields)
+        if (!built.ok) return sayGoal(built.message, true)
+        pendingFields = read.fields
+        const painted = paintDraft(document, document.querySelector("#goal-summary"), pendingFields)
+        if (!painted.ok) return sayGoal(painted.message, true)
+        document.querySelector("#goal-form").hidden = true
+        document.querySelector("#goal-confirm").hidden = false
+        sayGoal("", false)
+      }
+
+      async function confirmGoal() {
+        if (!token) return sayGoal("请先登录。", true)
+        if (!pendingFields) return
+        if (goalBusy) return
+        goalBusy = true
+        try {
+          const result = await createGoal({ fetchImpl: fetch, payOrigin: ends.pay, token, fields: pendingFields })
+          if (!result.ok) return sayGoal(result.message, true)
+          resetGoalForm()
+          if (await refreshGoals()) sayGoal("已记下这个目标。", false)
+        } finally {
+          goalBusy = false
+        }
+      }
+
+      async function refreshGoals() {
+        if (!token) return false
+        const result = await loadCoreAgent({ fetchImpl: fetch, payOrigin: ends.pay, token })
+        if (!result.ok) {
+          if (result.status === 401) {
+            goalTree = null
+            document.querySelector("#goal-list").replaceChildren()
+          }
+          sayGoal(result.message, true)
+          return false
+        }
+        goalTree = result.coreAgent
+        const view = paintGoals(document, document.querySelector("#goal-list"), result.coreAgent)
+        document.querySelector("#goals-progress").textContent = view.progress
+        const note = document.querySelector("#goal-note")
+        if (note.classList.contains("error")) sayGoal("", false)
+        return true
+      }
+
+      function valueOf(form, name) {
+        const field = form.elements.namedItem(name)
+        return field && "value" in field ? field.value : ""
+      }
+
+      async function runCore(noteId, request) {
+        if (!token) return sayGoal("请先登录。", true)
+        if (goalBusy) return
+        goalBusy = true
+        try {
+          const result = await request()
+          if (!result.ok) {
+            sayItem(noteId, result.message, true)
+            return
+          }
+          if (await refreshGoals()) sayGoal("已更新。", false)
+        } finally {
+          goalBusy = false
+        }
+      }
+
+      async function submitGoalForm(form) {
+        if (!token) return sayGoal("请先登录。", true)
+        if (form.dataset.edit) {
+          const kind = form.dataset.edit
+          const id = form.dataset.id
+          const fields = kind === "goal"
+            ? { title: valueOf(form, "title"), description: valueOf(form, "description"), successCriteria: valueOf(form, "successCriteria"), priority: valueOf(form, "priority"), dueAt: valueOf(form, "dueAt") }
+            : kind === "milestone"
+              ? { title: valueOf(form, "title"), order: valueOf(form, "order") }
+              : { title: valueOf(form, "title"), brief: valueOf(form, "brief"), doneWhen: valueOf(form, "doneWhen"), parentTaskId: valueOf(form, "parentTaskId") }
+          await runCore(id, () => postCoreEdit({ fetchImpl: fetch, payOrigin: ends.pay, token, kind, id, fields }))
+          return
+        }
+        if (form.dataset.add === "milestone") {
+          await runCore(form.dataset.id, () => postCoreCreateChild({
+            fetchImpl: fetch, payOrigin: ends.pay, token, goalId: form.dataset.id, kind: "milestone", fields: { title: valueOf(form, "title") },
+          }))
+          return
+        }
+        if (form.dataset.add === "task") {
+          await runCore(form.dataset.id, () => postCoreCreateChild({
+            fetchImpl: fetch, payOrigin: ends.pay, token, goalId: form.dataset.id, kind: "task",
+            fields: { title: valueOf(form, "title"), brief: valueOf(form, "brief"), doneWhen: valueOf(form, "doneWhen"), parentTaskId: valueOf(form, "parentTaskId") },
+          }))
+        }
       }
 
       async function postJson(url, body, bearer) {
