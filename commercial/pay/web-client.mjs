@@ -14,6 +14,7 @@ const FILES = {
   "/app/catalog.js": ["catalog.js", "text/javascript; charset=utf-8"],
   "/app/goals.js": ["goals.js", "text/javascript; charset=utf-8"],
   "/app/dispatch.js": ["dispatch.js", "text/javascript; charset=utf-8"],
+  "/app/memory.js": ["memory.js", "text/javascript; charset=utf-8"],
 };
 
 function load(name) {

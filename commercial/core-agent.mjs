@@ -6,6 +6,9 @@
  * Client-supplied assignee and runtime ids are dropped. A dispatch row is the only
  * source of a runtime assignment id. */
 
+import { forgetMemories, routeMemory } from "./memory.mjs";
+import { isRetained, retainOwned } from "./retention.mjs";
+
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_ACTIONS = new Set(["edit", "pause", "resume", "complete", "archive"]);
 const PRIORITIES = new Set(["low", "normal", "high"]);
@@ -90,14 +93,14 @@ function requiredText(value, max, emptyMessage) {
 function ownedRow(table, id, userId) {
   const key = uuid(id);
   const row = key ? table.get(key) : null;
-  if (!row || row.ownerUserId !== userId) return null;
+  if (!row || isRetained(row) || row.ownerUserId !== userId) return null;
   return row;
 }
 
 function agentFor(tables, userId) {
   let found = null;
   for (const row of tables.coreAgents.values()) {
-    if (!row || row.ownerUserId !== userId) continue;
+    if (!row || isRetained(row) || row.ownerUserId !== userId) continue;
     if (!found || String(row.createdAt) < String(found.createdAt)) found = row;
   }
   return found;
@@ -109,7 +112,7 @@ function byCreated(a, b) {
 
 function countWhere(table, pred) {
   let count = 0;
-  for (const row of table.values()) if (pred(row)) count += 1;
+  for (const row of table.values()) if (row && !isRetained(row) && pred(row)) count += 1;
   return count;
 }
 
@@ -278,7 +281,7 @@ function issuedDispatch(tables, task) {
   if (!table || typeof table.values !== "function") return null;
   let found = null;
   for (const row of table.values()) {
-    if (!row || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId) continue;
+    if (!row || isRetained(row) || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId) continue;
     if (row.issuedBy !== "runtime" || !uuid(row.runtimeAssignmentId)) continue;
     if (row.location !== "cloud" && row.location !== "local") continue;
     if (!found || String(row.createdAt) > String(found.createdAt)) found = row;
@@ -316,11 +319,11 @@ function taskView(tables, row) {
 
 function goalView(tables, goal) {
   const milestones = [...tables.milestones.values()]
-    .filter((row) => row && row.goalId === goal.id && row.ownerUserId === goal.ownerUserId)
+    .filter((row) => row && !isRetained(row) && row.goalId === goal.id && row.ownerUserId === goal.ownerUserId)
     .sort((a, b) => a.order - b.order || byCreated(a, b))
     .map(milestoneView);
   const tasks = [...tables.coreTasks.values()]
-    .filter((row) => row && row.goalId === goal.id && row.ownerUserId === goal.ownerUserId)
+    .filter((row) => row && !isRetained(row) && row.goalId === goal.id && row.ownerUserId === goal.ownerUserId)
     .sort(byCreated)
     .map((row) => taskView(tables, row));
   return {
@@ -344,7 +347,7 @@ function tree(tables, userId) {
   const agent = agentFor(tables, userId);
   if (!agent) return null;
   const goals = [...tables.goals.values()]
-    .filter((row) => row && row.ownerUserId === userId && row.coreAgentId === agent.id)
+    .filter((row) => row && !isRetained(row) && row.ownerUserId === userId && row.coreAgentId === agent.id)
     .sort(byCreated)
     .map((goal) => goalView(tables, goal));
   return { ...agentView(agent), goals };
@@ -716,6 +719,8 @@ export function routeCoreAgent(method, path, body, user, tables, now = Date.now(
   clearTaskExecutors(tables?.coreTasks);
   const input = recordOf(body);
   if (method === "POST" && modelReply(input)) return fail(400, MODEL_REFUSAL);
+  const memory = routeMemory(method, path, input, user, tables, now);
+  if (memory) return memory;
   if (method === "GET" && path === "/api/core-agent") return { status: 200, body: { ok: true, coreAgent: tree(tables, user.id) } };
   if (method === "POST" && path === "/api/core-agent") return postAgent(tables, user.id, input, now);
   if (method === "GET" && path === "/api/core-agent/goals") {
@@ -745,17 +750,13 @@ export function routeCoreAgent(method, path, body, user, tables, now = Date.now(
 export function clearTaskExecutors(table) {
   if (!table || typeof table.values !== "function") return;
   for (const task of table.values()) {
-    if (!task || typeof task !== "object") continue;
+    if (!task || typeof task !== "object" || isRetained(task)) continue;
     blankExecutor(task);
   }
 }
 
-export function forgetCoreAgent(tables, userId) {
+export function forgetCoreAgent(tables, userId, deletedAt = Date.now()) {
   if (!tables || !userId) return;
-  for (const table of [tables.coreAgents, tables.goals, tables.milestones, tables.coreTasks]) {
-    if (!table) continue;
-    for (const [key, row] of table) {
-      if (row?.ownerUserId === userId) table.delete(key);
-    }
-  }
+  retainOwned(tables, userId, deletedAt, ["coreAgents", "goals", "milestones", "coreTasks"]);
+  forgetMemories(tables, userId);
 }

@@ -87,6 +87,20 @@ it("web and a paired desktop share one core agent and one real runtime task", as
   expect(dispatched.body.mail).toBeUndefined();
   expect(JSON.stringify(dispatched.body).includes("op-5-5")).toBe(false);
   expect(readAccountFile(root, owner.body.user.id, `tasks/${task.id}.txt`).toString("utf8")).toBe("列出事项");
+  const remembered = await handlePayRequest("GET", "/api/core-agent/memories", {}, auth, clock);
+  expect(remembered.status).toBe(200);
+  const taskMemory = remembered.body.memories.find((row) => row.sourceRef === `task:${task.id}`);
+  expect(taskMemory.scope).toBe("project");
+  expect(taskMemory.scopeRef).toBe(goal.id);
+  expect(taskMemory.sourceType).toBe("verified");
+  expect(taskMemory.confidence).toBe("verified");
+  expect(taskMemory.ownerUserId).toBe(owner.body.user.id);
+  expect(taskMemory.coreAgentId).toBe(agentId);
+  expect(taskMemory.content.includes("任务已经完成")).toBe(false);
+  const goalMemory = remembered.body.memories.find((row) => row.sourceRef === `goal:${goal.id}`);
+  expect(goalMemory.scope).toBe("project");
+  expect(goalMemory.scopeRef).toBe(goal.id);
+  expect(remembered.body.memories.some((row) => row.scope === "user" && row.sourceType === "verified")).toBe(false);
 
   const live = coreDispatch.readAssignment(
     join(root, owner.body.user.id, "runtime.db"),
@@ -106,11 +120,34 @@ it("web and a paired desktop share one core agent and one real runtime task", as
 
   const hidden = await handlePayRequest("GET", `/api/core-agent/tasks/${task.id}/execution`, {}, otherAuth, clock);
   expect(hidden.status).toBe(404);
+  const stated = await handlePayRequest("POST", "/api/core-agent/memories", {
+    type: "preference", content: "每周一交周报", sourceType: "user", scope: "user",
+  }, auth, clock);
+  expect(stated.status).toBe(200);
+  const hiddenMemory = await handlePayRequest("POST", "/api/core-agent/memories", {
+    type: "fact", content: "这条不要用", sourceType: "inference", scope: "user",
+  }, auth, clock);
+  expect((await handlePayRequest("POST", `/api/core-agent/memories/${hiddenMemory.body.memory.id}`, { action: "disable" }, auth, clock)).body.memory.status).toBe("disabled");
+  const otherGoal = handlePay("POST", "/api/core-agent/goals", {
+    title: "另一个项目", description: "分开的项目", successCriteria: "不混进这个目标",
+  }, auth, clock);
+  expect((await handlePayRequest("POST", "/api/core-agent/memories", {
+    type: "fact", content: "这个项目只属于另一个目标", sourceType: "user", scope: "project", scopeRef: otherGoal.body.goal.id,
+  }, auth, clock)).status).toBe(200);
+  const desktopMemories = await handlePayRequest("GET", "/api/core-agent/memories", {}, desktop, clock);
+  expect(desktopMemories.body.memories.some((row) => row.id === stated.body.memory.id && row.content === "每周一交周报")).toBe(true);
+
   const refused = await handlePayRequest("POST", "/api/account/delete", { confirm: true }, desktop, clock);
   expect(refused.status).toBe(401);
+  const stillThere = await handlePayRequest("GET", "/api/core-agent/memories", {}, desktop, clock);
+  expect(stillThere.body.memories.some((row) => row.id === stated.body.memory.id)).toBe(true);
 
   const chatTask = addTask(auth, goal.id, "问问");
-  setHostedCall(async () => ({ text: "任务已经完成", evidence: { okToolCalls: 1, summary: "read" } }));
+  let seenMemories = null;
+  setHostedCall(async (input) => {
+    seenMemories = input.memories;
+    return { text: "任务已经完成", evidence: { okToolCalls: 1, summary: "read" } };
+  });
   const chat = await handlePayRequest("POST", `/api/core-agent/tasks/${chatTask.body.task.id}/dispatch`, {
     capabilityId: "company-hosted-chat",
     action: "converse",
@@ -123,6 +160,12 @@ it("web and a paired desktop share one core agent and one real runtime task", as
   expect(chat.body.execution.runtimeAssignmentId).toMatch(UUID);
   expect(JSON.stringify(chat.body).includes("任务已经完成")).toBe(false);
   expect(JSON.stringify(chat.body).includes("op-5-5")).toBe(false);
+  expect(seenMemories.some((row) => row.content === "每周一交周报" && row.scope === "user")).toBe(true);
+  expect(seenMemories.some((row) => row.sourceRef === `task:${task.id}` && row.scope === "project" && row.scopeRef === goal.id)).toBe(true);
+  expect(seenMemories.some((row) => row.content === "这条不要用" || row.content === "这个项目只属于另一个目标")).toBe(false);
+  const afterChat = await handlePayRequest("GET", "/api/core-agent/memories", {}, auth, clock);
+  expect(JSON.stringify(afterChat.body).includes("任务已经完成")).toBe(false);
+  expect(afterChat.body.memories.some((row) => row.sourceRef === `task:${chatTask.body.task.id}`)).toBe(false);
   const same = await handlePayRequest("GET", "/api/core-agent", {}, auth, clock);
   expect(same.body.coreAgent.id).toBe(agentId);
   expect(JSON.stringify(same.body).includes("op-5-5")).toBe(false);

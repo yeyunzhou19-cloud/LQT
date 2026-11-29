@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearTaskExecutors, forgetCoreAgent, routeCoreAgent } from "./core-agent.mjs";
 import { newKeyPair } from "./pass.mjs";
-import { completeAccountDelete, handlePay, loadPayState, savePayState } from "./pay/server.mjs";
+import { completeAccountDelete, handlePay, loadPayState, purgePayRetention, savePayState } from "./pay/server.mjs";
+import { purgeRetained } from "./retention.mjs";
 
 const shenzhen = newKeyPair();
 const us = newKeyPair();
@@ -205,8 +206,27 @@ test("a batch that does not fit is not stored, and deletion removes only that ac
     title: "别人的目标", description: "别人的描述", successCriteria: "别人的结果",
   }, { id: "user-b" }, tables, 52);
   assert.equal(other.status, 200);
-  forgetCoreAgent(tables, "user-a");
+  const mine = routeCoreAgent("GET", "/api/core-agent", {}, user, tables, 51).body.coreAgent;
+  const task = routeCoreAgent("POST", `/api/core-agent/goals/${mine.goals[0].id}/tasks`, {
+    title: "留下的任务", brief: "说明要在", doneWhen: "结果要在",
+  }, user, tables, 51);
+  assert.equal(task.status, 200);
+  const deletedAt = 1_000;
+  forgetCoreAgent(tables, "user-a", deletedAt);
   assert.equal(routeCoreAgent("GET", "/api/core-agent", {}, user, tables, 53).body.coreAgent, null);
+  const keptGoals = [...tables.goals.values()].filter((row) => row.ownerUserId === "user-a");
+  const keptTasks = [...tables.coreTasks.values()].filter((row) => row.ownerUserId === "user-a");
+  assert.equal(keptGoals.length, 40);
+  assert.equal(keptTasks.length, 1);
+  assert.equal(keptTasks[0].title, "留下的任务");
+  assert.equal(Date.parse(keptGoals[0].retainUntil) - deletedAt, 7 * 24 * 60 * 60 * 1000);
+  assert.equal([...tables.coreBackups.values()].some((row) => row.ownerUserId === "user-a" && row.kind === "account-history"), true);
+  purgeRetained(tables, deletedAt + 7 * 24 * 60 * 60 * 1000 - 1);
+  assert.equal([...tables.goals.values()].filter((row) => row.ownerUserId === "user-a").length, 40);
+  purgeRetained(tables, deletedAt + 7 * 24 * 60 * 60 * 1000);
+  assert.equal([...tables.goals.values()].filter((row) => row.ownerUserId === "user-a").length, 0);
+  assert.equal([...tables.coreTasks.values()].filter((row) => row.ownerUserId === "user-a").length, 0);
+  assert.equal([...tables.coreBackups.values()].some((row) => row.ownerUserId === "user-a"), false);
   assert.equal(routeCoreAgent("GET", "/api/core-agent", {}, { id: "user-b" }, tables, 54).body.coreAgent.goals[0].title, "别人的目标");
   const dirty = new Map([["t1", { id: "t1", title: "留下", status: "active", assigneeRef: "bot-1", runtimeAssignmentId: "run-1", botId: "bot-1" }]]);
   clearTaskExecutors(dirty);
@@ -447,9 +467,24 @@ test("a signed-in account keeps its goals across a reload, and another account c
   assert.equal(deleted.body.ok, true);
   savePayState(file);
   const afterDelete = readFileSync(file, "utf8");
-  assert.equal(afterDelete.includes("核对后的周报"), false);
+  assert.equal(afterDelete.includes("核对后的周报"), true);
   assert.equal(afterDelete.includes("另一件自己的事"), true);
+  const stored = JSON.parse(afterDelete);
+  const retainedGoal = stored.goals.find(([, row]) => row.title === "核对后的周报");
+  assert.equal(Date.parse(retainedGoal[1].retainUntil) - Date.parse(retainedGoal[1].deletedAt), 7 * 24 * 60 * 60 * 1000);
+  const backup = stored.coreBackups.find(([, row]) => row.ownerUserId === created.body.user.id);
+  assert.equal(backup[1].kind, "account-history");
+  assert.equal(JSON.stringify(backup[1]).includes(created.body.token), false);
   assert.equal(handlePay("GET", "/api/auth/me", {}, authorization).status, 401);
+  assert.equal(handlePay("GET", "/api/core-agent", {}, authorization).status, 401);
   assert.equal(handlePay("GET", "/api/core-agent", {}, otherAuth).body.coreAgent.goals[0].title, "另一件自己的事");
+  purgePayRetention(Date.parse(retainedGoal[1].retainUntil) - 1);
+  savePayState(file);
+  assert.equal(readFileSync(file, "utf8").includes("核对后的周报"), true);
+  purgePayRetention(Date.parse(retainedGoal[1].retainUntil));
+  savePayState(file);
+  const purged = readFileSync(file, "utf8");
+  assert.equal(purged.includes("核对后的周报"), false);
+  assert.equal(purged.includes("另一件自己的事"), true);
   assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
 });

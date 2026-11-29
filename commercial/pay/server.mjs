@@ -85,7 +85,10 @@
  * Status changes when that account sends edit, pause, resume, complete, or archive.
  * A model reply does not complete a goal. A client cannot set a task's runtime assignment.
  * A dispatch route records one only after the runtime store returns it.
- * These goal routes do not grant quota and do not call the model router. */
+ * These goal routes do not grant quota and do not call the model router.
+ * User-level memories are rows on that same core agent. A verified task result is stored
+ * in the goal's scope. After account deletion, audit, task history, and the backup stay
+ * for seven days. */
 
 import { createHash, createPublicKey, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -102,6 +105,7 @@ import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
 import { routeOrchestration } from "../orchestration.mjs";
+import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
 import { domesticComputerAction, domesticHarnessCall } from "../lk666-desktop.mjs";
@@ -167,7 +171,9 @@ const coreGrants = new Map();
 const coreAudit = new Map();
 const coreInventories = new Map();
 const coreHolds = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds };
+const coreMemories = new Map();
+const coreBackups = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreMemories, coreBackups };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -251,6 +257,7 @@ async function runRoutineConversation(user, prompt, now, env, fetchImpl) {
  * A due conversation routine with quota is sent through the domestic chat route.
  * Unpaid and spent accounts are left due, uncharged, and uncalled. */
 export async function tickAccountComputers(now = Date.now(), idle = idleWindow(), opts = {}) {
+  purgeRetained(TABLES, now);
   if (computerTickOpen) return [];
   computerTickOpen = true;
   try {
@@ -291,6 +298,10 @@ export function loadPayState(file) {
 
 export function savePayState(file) {
   writeState(file, paySnapshot());
+}
+
+export function purgePayRetention(now = Date.now()) {
+  purgeRetained(TABLES, now);
 }
 
 export function payKeys(env = process.env) {
@@ -1171,6 +1182,7 @@ export async function handleDomesticVideo(method, path, body, authorization, now
  * `paymentsOpen` defaults to the closed constant. `alipay` is page-pay key material; without it an order has no pay URL.
  * `awakeMsPerUnit` prices awake time; unset, it settles at zero. */
 export function handlePay(method, path, body, authorization, now = Date.now(), { testPhoneCodes = false, mail = false, alipayPublicKey: notifyKey = null, awakeMsPerUnit = null, idleMs = idleWindow(), paymentsOpen = PAYMENTS_OPEN, alipay = null } = {}) {
+  purgeRetained(TABLES, now);
   domestic.sweep(now, computerBusy, idleMs);
   if (method === "GET" && (path === "/computer" || path === "/computer/")) return { status: 200, type: "html", body: domesticComputerPage() };
   if (method === "POST" && path === "/api/cloud/computer/frame") {

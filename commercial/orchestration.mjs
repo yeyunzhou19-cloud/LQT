@@ -9,6 +9,8 @@ import { accountPath, accountRuntimeDir, readAccountFile, removeAccountFile, wri
 import { actionRisk, createGrant, evaluatePolicy, matchingGrant, publicGrant, retainAccountAudit, revokeGrant, writeAudit } from "./authorization.mjs";
 import { buildRegistry, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
+import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
+import { retainOwned } from "./retention.mjs";
 
 const NETWORK = "网络错误，稍后重试";
 const NOT_NOW = "这一步现在不能做。";
@@ -86,7 +88,7 @@ function ensureMaps(tables) {
 function agentFor(tables, userId) {
   let found = null;
   for (const row of tables.coreAgents?.values?.() ?? []) {
-    if (!row || row.ownerUserId !== userId) continue;
+    if (!row || row.retainUntil || row.ownerUserId !== userId) continue;
     if (!found || String(row.createdAt) < String(found.createdAt)) found = row;
   }
   return found;
@@ -158,7 +160,7 @@ function audit(tables, account, fields, now) {
 
 function goalOf(tables, task) {
   const goal = tables.goals?.get(task.goalId);
-  if (!goal || goal.ownerUserId !== task.ownerUserId) return null;
+  if (!goal || goal.retainUntil || goal.ownerUserId !== task.ownerUserId) return null;
   return goal;
 }
 
@@ -169,14 +171,14 @@ function mutableGoal(goal) {
 function taskOf(tables, userId, taskId) {
   const id = UUID.test(taskId) ? taskId.toLowerCase() : "";
   const task = id ? tables.coreTasks?.get(id) : null;
-  if (!task || task.ownerUserId !== userId) return null;
+  if (!task || task.retainUntil || task.ownerUserId !== userId) return null;
   return task;
 }
 
 function latestDispatch(tables, task) {
   let found = null;
   for (const row of tables.coreDispatches.values()) {
-    if (!row || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId || row.issuedBy !== "runtime") continue;
+    if (!row || row.retainUntil || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId || row.issuedBy !== "runtime") continue;
     if (!found || String(row.createdAt) > String(found.createdAt)) found = row;
   }
   return found;
@@ -204,7 +206,7 @@ function applyOutcome(task, view) {
   return verified;
 }
 
-async function executeAction(userId, action, relative, task, signal) {
+async function executeAction(tables, userId, action, relative, task, signal) {
   if (action === "read") {
     writeAccountFile(runtimeRoot(), userId, relative, task.brief);
     const bytes = readAccountFile(runtimeRoot(), userId, relative);
@@ -218,7 +220,8 @@ async function executeAction(userId, action, relative, task, signal) {
   }
   if (action === "converse") {
     if (!hostedCall) return null;
-    const reply = await hostedCall({ brief: task.brief, doneWhen: task.doneWhen, signal });
+    const memories = memoryContext(tables, userId, task.goalId);
+    const reply = await hostedCall({ brief: task.brief, doneWhen: task.doneWhen, memories, signal });
     const text = reply && typeof reply.text === "string" ? reply.text.slice(0, 2000) : "";
     return { text, evidence: undefined };
   }
@@ -242,7 +245,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       level,
       location: capability.environment,
       execute: async (signal) => {
-        const produced = await executeAction(account.user.id, action, scope, task, signal);
+        const produced = await executeAction(tables, account.user.id, action, scope, task, signal);
         if (!produced) throw new Error("no execution");
         return produced;
       },
@@ -274,6 +277,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
     correlationId,
   };
   tables.coreDispatches.set(dispatch.id, dispatch);
+  if (verified && task.status === "completed") rememberVerifiedResult(tables, task, view.evidence, now);
   const decision = task.status === "completed" ? "completed" : task.status === "failed" ? "failed" : task.status === "running" ? "running" : "verifying";
   const row = audit(tables, account, {
     targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision, correlationId,
@@ -518,10 +522,11 @@ export async function routeOrchestration(method, path, body, account, tables, no
 export function forgetOrchestration(tables, userId, deletedAt = Date.now()) {
   if (!tables || !userId) return;
   retainAccountAudit(tables, userId, deletedAt);
-  for (const name of ["coreDispatches", "coreGrants", "coreHolds"]) {
+  retainOwned(tables, userId, deletedAt, ["coreDispatches"]);
+  for (const name of ["coreGrants", "coreHolds"]) {
     const table = tables[name];
     if (!table) continue;
-    for (const [key, row] of table) if (row?.ownerUserId === userId || row?.taskId && tables.coreTasks?.get(row.taskId)?.ownerUserId === userId) table.delete(key);
+    for (const [key, row] of [...table.entries()]) if (row?.ownerUserId === userId) table.delete(key);
   }
   tables.coreInventories?.delete(userId);
 }

@@ -24,6 +24,11 @@ test("the pay process serves only the web client files and CORS only for loopbac
   assert.match(page.body.toString("utf8"), /确认创建/);
   assert.match(page.body.toString("utf8"), /from "\.\/goals\.js"/);
   assert.match(page.body.toString("utf8"), /from "\.\/dispatch\.js"/);
+  assert.match(page.body.toString("utf8"), /id="memories"/);
+  assert.match(page.body.toString("utf8"), /from "\.\/memory\.js"/);
+  assert.equal(readWebClient("/app/memory.js").type, "text/javascript; charset=utf-8");
+  assert.equal(readWebClient("/app/memory.js").body.toString("utf8").includes("innerHTML"), false);
+  assert.equal(page.body.toString("utf8").includes("innerHTML"), false);
   assert.match(readWebClient("/app/dispatch.js").body.toString("utf8"), /taskStatusLabel/);
   assert.match(readWebClient("/app/catalog.js").body.toString("utf8"), /OP-5\.5/);
   assert.deepEqual(browserCatalog, COMPANY_CATALOG);
