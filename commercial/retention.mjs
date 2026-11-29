@@ -104,7 +104,7 @@ export function purgeRetained(tables, now = Date.now()) {
   for (const name of PURGE_TABLES) {
     const table = tables[name];
     if (!table || typeof table.entries !== "function") continue;
-    for (const [key, row] of [...table.entries()]) {
+    for (const [key, row] of table.entries()) {
       if (!isRetained(row)) continue;
       const at = Date.parse(row.retainUntil);
       if (Number.isFinite(at) && at <= instant) table.delete(key);

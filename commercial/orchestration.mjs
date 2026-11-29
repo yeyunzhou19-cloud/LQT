@@ -526,7 +526,7 @@ export function forgetOrchestration(tables, userId, deletedAt = Date.now()) {
   for (const name of ["coreGrants", "coreHolds"]) {
     const table = tables[name];
     if (!table) continue;
-    for (const [key, row] of [...table.entries()]) if (row?.ownerUserId === userId) table.delete(key);
+    for (const [key, row] of table.entries()) if (row?.ownerUserId === userId) table.delete(key);
   }
   tables.coreInventories?.delete(userId);
 }

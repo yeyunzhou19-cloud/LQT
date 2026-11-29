@@ -283,7 +283,7 @@ export function rememberVerifiedResult(tables, task, evidence, now = Date.now())
 export function forgetMemories(tables, userId) {
   const table = tables?.coreMemories;
   if (!table) return;
-  for (const [key, row] of [...table.entries()]) if (row?.ownerUserId === userId) table.delete(key);
+  for (const [key, row] of table.entries()) if (row?.ownerUserId === userId) table.delete(key);
 }
 
 function createMemory(tables, userId, input, now) {
