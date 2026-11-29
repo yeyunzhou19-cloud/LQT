@@ -24,11 +24,18 @@ import {
   requestSource,
   requiredScope,
   resolveLoopbackTrust,
+  auditSlackWorkerRejection,
+  loadSlackWorkerCredential,
   resolveRequestAuth,
+  SLACK_WORKER_HEADER,
+  SLACK_WORKER_REJECTED,
   sanitizeSource,
+  takeSlackWorkerToken,
   serializeSessionCookie,
   sessionCookieName,
 } from "./request-auth.ts";
+import { SLACK_WORKER_TOKEN_ENV } from "./cloud-secrets.ts";
+import { HELD_SECRET_MASK, scrubHeldSecrets } from "./redact.ts";
 import { SESSION_TTL_MS, SessionRegistry } from "./sessions.ts";
 
 function request(headers: Record<string, string>, method = "GET"): IncomingMessage {
@@ -655,11 +662,16 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
   let sessions: SessionRegistry;
   const cookieName = "lingqitu_session_8799_env";
   const local = { host: "127.0.0.1:8799" };
-  const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string } = {}) =>
+  const check = (method: string, path: string, options: {
+    trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string; workerToken?: string;
+    audit?: (event: { method: string; path: string; outcome: "rejected" }) => void;
+  } = {}) =>
     resolveRequestAuth(request({ ...local, ...options.headers }, method), {
       sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"),
       ...(options.trust ? { loopbackTrust: options.trust } : {}),
       ...(options.desktopToken !== undefined ? { loopbackMutationToken: options.desktopToken } : {}),
+      ...(options.workerToken !== undefined ? { slackWorkerToken: options.workerToken } : {}),
+      ...(options.audit ? { onSlackWorkerRejected: options.audit } : {}),
     });
 
   beforeEach(() => {
@@ -668,25 +680,31 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  // Every call the deployed cloud Slack worker makes (openmaus-cloud server/slack-worker.ts, every released version): none may break.
+  // Health, identity and capability routes stay open to session-less service loopback. The capability bearer is checked in the handler.
   const SERVICE_CALLS: Array<[string, string]> = [
     ["GET", "/api/health"],
-    ["GET", "/api/bots?messages=0"],
-    ["GET", "/api/threads/thread-1/messages?limit=0"],
-    ["GET", "/api/threads/thread-1/messages?limit=200&before=m-1"],
-    ["GET", "/api/attachments/0b3c9f2e-1a2b-4c5d-8e9f-0a1b2c3d4e5f.png"],
-    ["POST", "/api/bots/bot-1/tasks"],
-    ["POST", "/api/bots/bot-1/messages/guarded"],
-    ["GET", "/api/bots/bot-1/requests/job_0123456789abcdef?threadId=thread-1"],
-    ["POST", "/api/bots/bot-1/requests/job_0123456789abcdef/interrupt"],
-    ["DELETE", "/api/bots/bot-1/queue/queue-1"],
-    ["POST", "/api/threads/thread-1/respond"],
     ["GET", "/api/auth/session"],
+    ["GET", "/api/edition"],
+    ["GET", "/api/brand"],
     ["POST", "/api/internal/coordinate-bots"],
     ["GET", "/api/internal/agents"],
     ["POST", "/api/internal/hook"],
     ["POST", "/api/testing/internal-capability"],
   ];
+  // Every call the deployed cloud Slack worker makes (openmaus-cloud server/slack-worker.ts). On a shared server these need its credential.
+  const WORKER_CALLS: Array<[string, string]> = [
+    ["GET", "/api/bots?messages=0"],
+    ["GET", "/api/threads/thread-1/messages?limit=0"],
+    ["GET", "/api/threads/thread-1/messages?limit=200&before=m-1"],
+    ["GET", "/api/attachments/0b3c9f2e-1a2b-4c5d-8e9f-0a1b2c3d4e5f.png"],
+    ["POST", "/api/bots/bot-1/tasks"],
+    ["POST", "/api/bots/bot-2/messages/guarded"],
+    ["GET", "/api/bots/bot-1/requests/job_0123456789abcdef?threadId=thread-1"],
+    ["POST", "/api/bots/bot-2/requests/job_0123456789abcdef/interrupt"],
+    ["DELETE", "/api/bots/bot-1/queue/queue-1"],
+    ["POST", "/api/threads/thread-2/respond"],
+  ];
+  const WORKER = `lingqitu_slack_${"a".repeat(43)}`;
   const ADMIN_CALLS: Array<[string, string]> = [
     ["PUT", "/api/config"], ["PATCH", "/api/config"], ["GET", "/api/config"],
     ["POST", "/api/webhooks"], ["GET", "/api/webhooks"],
@@ -701,7 +719,7 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
 
   it("keeps the owner exactly as before when no trust is given or trust is owner", () => {
     for (const trust of [undefined, "owner"] as const) {
-      for (const [method, path] of [...SERVICE_CALLS, ...ADMIN_CALLS]) {
+      for (const [method, path] of [...SERVICE_CALLS, ...WORKER_CALLS, ...ADMIN_CALLS]) {
         expect(check(method, path, { trust }).auth, `${method} ${path}`).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
       }
     }
@@ -711,6 +729,12 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     for (const [method, path] of SERVICE_CALLS) {
       expect(check(method, path, { trust: "service" }).auth, `${method} ${path}`).toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
     }
+    for (const [method, path] of WORKER_CALLS) {
+      const denied = check(method, path, { trust: "service" });
+      expect(denied.auth, `${method} ${path}`).toBeNull();
+      expect(denied.status, `${method} ${path}`).toBe(401);
+      expect(denied.error).toBe(SLACK_WORKER_REJECTED);
+    }
     for (const [method, path] of ADMIN_CALLS) {
       const denied = check(method, path, { trust: "service" });
       expect(denied.auth, `${method} ${path}`).toBeNull();
@@ -719,10 +743,69 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     }
   });
 
+  it("admits the Slack worker credential only on the worker's routes", () => {
+    const header = { [SLACK_WORKER_HEADER]: WORKER };
+    for (const [method, path] of WORKER_CALLS) {
+      expect(check(method, path, { trust: "service", workerToken: WORKER, headers: header }).auth, `${method} ${path}`)
+        .toEqual({ kind: "loopback", scopes: ["client"], trust: "service", worker: true });
+    }
+    for (const [method, path] of ADMIN_CALLS) {
+      const denied = check(method, path, { trust: "service", workerToken: WORKER, headers: header });
+      expect(denied.auth, `${method} ${path}`).toBeNull();
+      expect(denied.status).toBe(403);
+    }
+    // The credential is not required on the routes a shell may still use, and it does not widen them.
+    expect(check("GET", "/api/health", { trust: "service", workerToken: WORKER, headers: header }).auth)
+      .toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+  });
+
+  it("rejects a missing, empty, wrong or rotated worker credential without echoing it", () => {
+    const wrong = `lingqitu_slack_${"b".repeat(43)}`;
+    const rotated = `lingqitu_slack_${"c".repeat(43)}`;
+    const short = "lingqitu_slack_short";
+    const events: Array<{ method: string; path: string; outcome: "rejected" }> = [];
+    const body = "secret message body that must not be logged";
+    const presented = [undefined, "", wrong, rotated, short, `${WORKER} `, ` ${WORKER}`, WORKER.slice(0, -1), `${WORKER}x`];
+    for (const value of presented) {
+      const denied = check("POST", "/api/bots/bot-1/messages/guarded", {
+        trust: "service", workerToken: WORKER,
+        headers: value === undefined ? {} : { [SLACK_WORKER_HEADER]: value },
+        audit: (event) => events.push(event),
+      });
+      expect(denied.auth).toBeNull();
+      expect(denied.status).toBe(401);
+      expect(denied.error).toBe(SLACK_WORKER_REJECTED);
+      expect(denied.error).not.toContain(WORKER);
+      expect(denied.error).not.toContain(body);
+    }
+    expect(events).toHaveLength(presented.length);
+    expect(events.every((event) => event.outcome === "rejected" && event.method === "POST" && event.path === "/api/bots/bot-1/messages/guarded")).toBe(true);
+    const dumped = JSON.stringify(events);
+    expect(dumped).not.toContain(WORKER);
+    expect(dumped).not.toContain(wrong);
+    expect(dumped).not.toContain(body);
+    expect(dumped).not.toContain("text");
+    // A credential that matched an earlier secret does not survive rotation.
+    expect(check("POST", "/api/bots/bot-2/tasks", { trust: "service", workerToken: rotated, headers: { [SLACK_WORKER_HEADER]: WORKER } }).status).toBe(401);
+    expect(check("DELETE", "/api/bots/bot-2/queue/queue-9", { trust: "service", workerToken: WORKER, headers: { [SLACK_WORKER_HEADER]: WORKER } }).auth)
+      .toEqual({ kind: "loopback", scopes: ["client"], trust: "service", worker: true });
+    // No configured credential: the routes stay closed. A shell cannot act on another bot's thread.
+    for (const [method, path] of [
+      ["POST", "/api/bots/bot-a/messages/guarded"],
+      ["POST", "/api/bots/bot-b/tasks"],
+      ["POST", "/api/bots/bot-b/requests/job_0123456789abcdef/interrupt"],
+      ["POST", "/api/threads/thread-b/respond"],
+    ] as const) {
+      expect(check(method, path, { trust: "service", workerToken: "", headers: { [SLACK_WORKER_HEADER]: WORKER } }).status, `${method} ${path}`).toBe(401);
+    }
+  });
+
   it("still admits a real session with its own scopes on a service-trust server", () => {
     const admin = sessions.issue({ label: "Laptop", scopes: ["admin", "client"] });
     const member = sessions.issue({ label: "Phone", scopes: ["client"] });
     expect(check("PUT", "/api/config", { trust: "service", headers: { authorization: `Bearer ${admin.token}` } }).auth?.kind).toBe("session");
+    expect(check("POST", "/api/bots/bot-1/messages/guarded", { trust: "service", headers: { authorization: `Bearer ${admin.token}` } }).auth?.kind).toBe("session");
+    expect(check("POST", "/api/bots/bot-1/tasks", { trust: "service", headers: { authorization: `Bearer ${admin.token}` } }).auth?.kind).toBe("session");
     expect(check("POST", "/api/bots/bot-1/messages", { trust: "service", headers: { authorization: `Bearer ${member.token}` } }).auth?.kind).toBe("session");
     expect(check("PUT", "/api/config", { trust: "service", headers: { authorization: `Bearer ${member.token}` } }).status).toBe(403);
     // PATCH too: a member cannot flip owner switches such as "Open sites on this server" (browserEngine.egress).
@@ -731,8 +814,9 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
   });
 
   it("ignores service trust while the desktop capability is in force", () => {
-    expect(check("PUT", "/api/config", { trust: "service", desktopToken: "owner-token", headers: { "x-lingqitu-desktop-owner": "owner-token" } }).auth)
-      .toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+    const desktop = { trust: "service" as const, desktopToken: "owner-token", headers: { "x-lingqitu-desktop-owner": "owner-token" } };
+    expect(check("PUT", "/api/config", desktop).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+    expect(check("POST", "/api/bots/bot-1/messages/guarded", desktop).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
   });
 
   it("defaults to service on a hosted workspace, owner elsewhere, and lets the operator choose", () => {
@@ -771,6 +855,7 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
         sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"), loopbackTrust: "service", cliOwnerToken: token ?? undefined,
       });
     expect(as("POST", "/api/auth/pairing", secret).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+    expect(as("POST", "/api/bots/bot-1/messages/guarded", secret).status).toBe(401);
     expect(as("GET", "/api/auth/pairing", secret).auth?.kind).toBe("loopback");
     for (const [method, path] of [["PUT", "/api/config"], ["GET", "/api/auth/sessions"], ["DELETE", "/api/auth/pairing"], ["POST", "/api/bots"]] as const) {
       expect(as(method, path, secret).auth, `${method} ${path}`).toBeNull();
@@ -779,6 +864,64 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     expect(as("POST", "/api/auth/pairing", "d".repeat(43)).auth).toBeNull();
     expect(as("POST", "/api/auth/pairing", "", null).auth).toBeNull();
     expect(as("POST", "/api/auth/pairing", secret, null).auth).toBeNull();
+    const worker = `lingqitu_slack_${"d".repeat(43)}`;
+    const withWorker = (method: string, path: string) =>
+      resolveRequestAuth(request({ ...local, [SLACK_WORKER_HEADER]: worker }, method), {
+        sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"), loopbackTrust: "service", slackWorkerToken: worker, cliOwnerToken: secret,
+      });
+    expect(withWorker("POST", "/api/auth/pairing").auth).toBeNull();
+    expect(withWorker("POST", "/api/bots/bot-1/tasks").auth).toEqual({ kind: "loopback", scopes: ["client"], trust: "service", worker: true });
+  });
+});
+
+describe("the Slack worker credential", () => {
+  const token = `lingqitu_slack_${"e".repeat(43)}`;
+  const other = `lingqitu_slack_${"f".repeat(43)}`;
+
+  it("reads the pipe before the environment, then forgets the environment", () => {
+    const env: NodeJS.ProcessEnv = { [SLACK_WORKER_TOKEN_ENV]: other, KEEP: "yes" };
+    const taken = takeSlackWorkerToken(env, { [SLACK_WORKER_TOKEN_ENV]: `  ${token}  ` });
+    expect(taken.token).toBe(token);
+    expect(env).toEqual({ KEEP: "yes" });
+    expect(taken.warning).toMatch(/process environment/);
+    expect(JSON.stringify(taken.warning)).not.toContain(token);
+    expect(JSON.stringify(taken.warning)).not.toContain(other);
+  });
+
+  it("ignores a credential that is too short or the wrong shape, and does not repeat it", () => {
+    for (const bad of ["short", "lingqitu_slack_short", "x".repeat(43), `lingqitu_slack_${"a".repeat(42)}`, `lingqitu_slack_${"a".repeat(129)}`, "lingqitu_slack_aaa\nbbb"]) {
+      const env: NodeJS.ProcessEnv = { [SLACK_WORKER_TOKEN_ENV]: bad };
+      const taken = takeSlackWorkerToken(env);
+      expect(taken.token, bad).toBeUndefined();
+      expect(env).not.toHaveProperty(SLACK_WORKER_TOKEN_ENV);
+      expect(JSON.stringify(taken)).not.toContain(bad.trim());
+    }
+    expect(takeSlackWorkerToken({}).token).toBeUndefined();
+    expect(takeSlackWorkerToken({ [SLACK_WORKER_TOKEN_ENV]: "   " }).token).toBeUndefined();
+  });
+
+  it("keeps the credential out of a child's secrets and out of later logs", () => {
+    const token = `lingqitu_slack_${"e".repeat(43)}`;
+    const leaked = `not-a-token-${"q".repeat(20)}`;
+    const env: NodeJS.ProcessEnv = { [SLACK_WORKER_TOKEN_ENV]: leaked, KEEP: "yes" };
+    const warnings: unknown[][] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
+    const loaded = loadSlackWorkerCredential(env, { LINGQITU_CLOUD_BOOTSTRAP_SECRET: "boot", [SLACK_WORKER_TOKEN_ENV]: `  ${token}  ` });
+    try {
+      expect(loaded.token).toBe(token);
+      expect(env).toEqual({ KEEP: "yes" });
+      expect(loaded.secrets).toEqual({ LINGQITU_CLOUD_BOOTSTRAP_SECRET: "boot" });
+      expect(scrubHeldSecrets(`header ${token} ${leaked}`)).toBe(`header ${HELD_SECRET_MASK} ${leaked}`);
+      expect(JSON.stringify(warnings)).not.toContain(token);
+      expect(JSON.stringify(warnings)).not.toContain(leaked);
+      auditSlackWorkerRejection({ method: "POST\r\nGET", path: "/api/bots/b/messages/guarded", outcome: "rejected" });
+      expect(warnings.at(-1)).toEqual(["security: rejected POSTGET /api/bots/b/messages/guarded (slack worker credential)"]);
+    } finally {
+      loaded.release();
+      console.warn = warn;
+    }
+    expect(scrubHeldSecrets(token)).toBe(token);
   });
 });
 

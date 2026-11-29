@@ -2,8 +2,11 @@
 import { closeSync, readFileSync } from "node:fs";
 
 /** Never in a child's environment (/proc/<pid>/environ stays readable by the same user): the launcher hands them to the
- * server over an inherited pipe named by CLOUD_SECRETS_FD_ENV. */
-export const CLOUD_HOME_SECRET_KEYS = ["LINGQITU_CLOUD_BOOTSTRAP_SECRET", "LINGQITU_CLOUD_BOAT_TOKEN", "LINGQITU_CLOUD_VOICE_TOKEN", "LINGQITU_CLOUD_DECIDER_TOKEN", "LINGQITU_CLOUD_AI_TOKEN", "LINGQITU_CLOUD_CONNECTED_APPS_GRANT", "LINGQITU_CLOUD_X_TOKEN"] as const;
+ * server over an inherited pipe named by CLOUD_SECRETS_FD_ENV. `SLACK_WORKER_TOKEN_ENV` is the Slack worker's workload
+ * credential and rides that same pipe. */
+export const SLACK_WORKER_TOKEN_ENV = "LINGQITU_SLACK_WORKER_TOKEN";
+
+export const CLOUD_HOME_SECRET_KEYS = ["LINGQITU_CLOUD_BOOTSTRAP_SECRET", "LINGQITU_CLOUD_BOAT_TOKEN", "LINGQITU_CLOUD_VOICE_TOKEN", "LINGQITU_CLOUD_DECIDER_TOKEN", "LINGQITU_CLOUD_AI_TOKEN", "LINGQITU_CLOUD_CONNECTED_APPS_GRANT", "LINGQITU_CLOUD_X_TOKEN", SLACK_WORKER_TOKEN_ENV] as const;
 export const CLOUD_SECRETS_FD_ENV = "LINGQITU_CLOUD_SECRETS_FD";
 
 export function cloudHomeSecrets(env: NodeJS.ProcessEnv): Record<string, string> {

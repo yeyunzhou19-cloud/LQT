@@ -5,6 +5,8 @@ import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
+import { SLACK_WORKER_TOKEN_ENV } from "./cloud-secrets.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "./redact.ts";
 import type { Scope, SessionRecord, SessionRegistry } from "./sessions.ts";
 import { denyReason as companionDenial, isCompanionNotice } from "../companion/src/routes.ts";
 
@@ -17,6 +19,8 @@ export type RequestAuth =
     kind: "loopback"; scopes: readonly Scope[]; trust?: "service";
     /** Set only on the verified companion-token path: the sidecar's id for the phone that authenticated. */
     companionDevice?: string;
+    /** Set only when the Slack worker credential admitted this request. Still `trust: "service"`: not an owner. */
+    worker?: true;
   }
   | { kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[] };
 
@@ -29,18 +33,29 @@ export interface RequestAuthResult {
 const LOOPBACK_SCOPES: readonly Scope[] = ["admin", "client"];
 const SERVICE_SCOPES: readonly Scope[] = ["client"];
 
-/** What a `service`-trust loopback caller may reach: health and identity, the cloud Slack worker's routes (it
- * shares the workspace's network namespace), and the turn-scoped capability routes, whose bearer the handler checks.
- *
- * Open risk: a bot's shell is a loopback caller too, so it can do everything the Slack worker does: post into any
- * bot's thread through the guarded route, including an existing Full-access thread, open new Full-access threads
- * while the operator's shared Full access is on, stop a request and decline a card. Planned fix: a relay token only
- * the Slack worker holds, so these routes stop answering session-less loopback. */
+/** What a session-less `service` caller may reach with no further credential: health and identity, and the bots'
+ * capability routes, whose bearer the handler checks. The Slack worker's routes are not in this list. */
 export const SERVICE_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["GET"], path: /^\/api\/health$/ },
   { methods: ["GET"], path: /^\/api\/auth\/session$/ },
   { methods: ["GET"], path: /^\/api\/edition$/ },
   { methods: ["GET"], path: /^\/api\/brand$/ },
+  { methods: ["GET", "POST", "PUT", "PATCH", "DELETE"], path: /^\/api\/internal\// }, // capability bearer checked in the handler
+  { methods: ["POST"], path: /^\/api\/testing\/internal-capability$/ }, // exists only with its private key
+];
+
+/** Header the Slack worker sends. Compared with `timingSafeEqual`; never written to a log. */
+export const SLACK_WORKER_HEADER = "x-lingqitu-slack-worker";
+
+/** `lingqitu_slack_` plus at least 256 bits of base64url. A shorter value is not a credential. */
+const SLACK_WORKER_TOKEN = /^lingqitu_slack_[A-Za-z0-9_-]{43,128}$/;
+
+export const SLACK_WORKER_REJECTED = "unauthorized: the Slack worker credential is missing or not valid";
+
+/** What only the Slack worker may do on a shared server, and only while it presents its credential. A bot shell is a
+ * loopback caller too, so these routes do not answer session-less loopback. The credential does not make the caller
+ * an owner: card approval stays with a signed-in person (the handler allows a service to decline only). */
+export const SLACK_WORKER_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["GET"], path: /^\/api\/bots$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/messages$/ },
   { methods: ["GET"], path: /^\/api\/attachments\/[\w.-]+$/ },
@@ -50,13 +65,64 @@ export const SERVICE_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Re
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/requests\/[\w-]+\/interrupt$/ },
   { methods: ["DELETE"], path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+$/ },
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/respond$/ }, // decline only: see the handler
-  { methods: ["GET", "POST", "PUT", "PATCH", "DELETE"], path: /^\/api\/internal\// }, // capability bearer checked in the handler
-  { methods: ["POST"], path: /^\/api\/testing\/internal-capability$/ }, // exists only with its private key
 ];
+
+export interface SlackWorkerAuditEvent {
+  method: string;
+  path: string;
+  outcome: "rejected";
+}
+
+/** Read the worker credential once. Deletes it from `env` so a later child does not inherit it. Prefers the secrets
+ * pipe over the environment. The returned warning is safe to log: it never includes the credential. */
+export function takeSlackWorkerToken(env: NodeJS.ProcessEnv, pipe: Readonly<Record<string, string>> = {}): { token?: string; warning?: string } {
+  const fromEnv = env[SLACK_WORKER_TOKEN_ENV];
+  delete env[SLACK_WORKER_TOKEN_ENV];
+  const rawPipe = typeof pipe[SLACK_WORKER_TOKEN_ENV] === "string" ? pipe[SLACK_WORKER_TOKEN_ENV].trim() : "";
+  const rawEnv = typeof fromEnv === "string" ? fromEnv.trim() : "";
+  const raw = rawPipe || rawEnv;
+  if (!raw) return {};
+  if (!SLACK_WORKER_TOKEN.test(raw)) {
+    return { warning: `${SLACK_WORKER_TOKEN_ENV} was ignored: it must be lingqitu_slack_ followed by 43 to 128 base64url characters` };
+  }
+  return rawEnv
+    ? { token: raw, warning: `${SLACK_WORKER_TOKEN_ENV} was in the process environment. It has been removed so child processes do not inherit it. Pass it on the secrets pipe so it is not readable in /proc.` }
+    : { token: raw };
+}
+
+/** Takes the worker credential off the environment and off the secrets copy a child would inherit, and masks that exact
+ * value in later logs. `release` drops the mask; the server keeps it for the process. */
+export function loadSlackWorkerCredential(env: NodeJS.ProcessEnv, pipe: Readonly<Record<string, string>>): {
+  token?: string;
+  secrets: Record<string, string>;
+  release: () => void;
+} {
+  const taken = takeSlackWorkerToken(env, pipe);
+  const secret = taken.token;
+  const release = secret
+    ? addHeldSecretScrubber((text) => (text.includes(secret) ? text.split(secret).join(HELD_SECRET_MASK) : text))
+    : () => {};
+  if (taken.warning) console.warn(`local requests: ${taken.warning}`);
+  const secrets = { ...pipe };
+  delete secrets[SLACK_WORKER_TOKEN_ENV];
+  return { token: secret, secrets, release };
+}
+
+/** A rejected worker route. Method and path only: never a credential, a header, or a body. */
+export function auditSlackWorkerRejection(event: SlackWorkerAuditEvent): void {
+  const method = event.method.replace(/[^\w]/g, "").slice(0, 10);
+  const path = event.path.replace(/[^\w./-]/g, "").slice(0, 200);
+  console.warn(`security: rejected ${method} ${path} (slack worker credential)`);
+}
 
 export function serviceAllowed(method: string, path: string): boolean {
   const upper = method.toUpperCase();
   return SERVICE_ALLOW.some((rule) => rule.methods.includes(upper) && rule.path.test(path));
+}
+
+export function slackWorkerRoute(method: string, path: string): boolean {
+  const upper = method.toUpperCase();
+  return SLACK_WORKER_ALLOW.some((rule) => rule.methods.includes(upper) && rule.path.test(path));
 }
 
 /** Owner-trust loopback (the desktop app) or an admin-scoped session (a paired owner device, the owner's Cloud session);
@@ -535,6 +601,10 @@ export interface ResolveOptions {
   loopbackTrust?: LoopbackTrust;
   /** Under `service`: a per-launch secret from `lingqitu serve` over stdin (never env, which other children read); it opens only pairing codes. */
   cliOwnerToken?: string;
+  /** Under `service`: the Slack worker's credential. It opens only `SLACK_WORKER_ALLOW`. */
+  slackWorkerToken?: string;
+  /** Security audit for a rejected worker route. Receives no credential and no request body. */
+  onSlackWorkerRejected?(event: SlackWorkerAuditEvent): void;
   /** resolveLoopbackTrust's `localBrowsers`: a development server lets this machine's browsers use loopback trust. */
   trustLocalBrowser?: boolean;
   /** Why a session made for one task may not make this request (a Team Cloud's sign-in that moves one bot in), else null. */
@@ -650,7 +720,14 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
       ) {
         return { auth: { kind: "loopback", scopes: LOOPBACK_SCOPES }, status: 401, error: "" };
       }
-      // On a shared server "local" includes every bot's shell: default deny outside SERVICE_ALLOW.
+      // On a shared server "local" includes every bot's shell: the Slack worker's routes answer only its credential.
+      if (slackWorkerRoute(method, path)) {
+        if (secureTokenMatch(headerValue(req.headers[SLACK_WORKER_HEADER]), options.slackWorkerToken ?? "")) {
+          return { auth: { kind: "loopback", scopes: SERVICE_SCOPES, trust: "service", worker: true }, status: 401, error: "" };
+        }
+        options.onSlackWorkerRejected?.({ method: method.toUpperCase(), path, outcome: "rejected" });
+        return deny(401, SLACK_WORKER_REJECTED);
+      }
       if (!serviceAllowed(method, path)) {
         return deny(403, "forbidden: on this shared server a local request without a session may only use the service routes; sign in to change settings, people or access");
       }

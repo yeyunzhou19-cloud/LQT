@@ -24,6 +24,7 @@ export const BOX_ENV_PREFIXES: readonly string[] = [
 /** Never, whatever the allow-list says: the control plane's settings and secrets, and the server's own placement. */
 export const BOX_ENV_NEVER: ReadonlySet<string> = new Set([
   "LINGQITU_LICENSE_KEY", "LINGQITU_INSTALLATION_CREDENTIAL", "LINGQITU_LOOPBACK_TRUST", "LINGQITU_CLOUD_SECRETS_FD",
+  "LINGQITU_SLACK_WORKER_TOKEN",
   "LINGQITU_DATA_DIR", "LINGQITU_STATIC_DIR", "LINGQITU_DUCKDB_DIR", "LINGQITU_PORT", "LINGQITU_WEBHOOK_PORT",
 ]);
 export const BOX_ENV_NEVER_PREFIXES: readonly string[] = ["LINGQITU_CLOUD_"];

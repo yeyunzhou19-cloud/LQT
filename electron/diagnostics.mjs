@@ -41,6 +41,7 @@ export const CREDENTIAL_ENV_NAMES = [
   "LINGQITU_CLOUD_AI_TOKEN",
   "LINGQITU_CLOUD_X_TOKEN",
   "LINGQITU_CLOUD_CONNECTED_APPS_GRANT",
+  "LINGQITU_SLACK_WORKER_TOKEN",
   // Private even though they are not traditional API credentials.
   "LINGQITU_BROWSER_CONNECTION",
   "LINGQITU_USER_DATA",
@@ -59,6 +60,7 @@ const CREDENTIAL_TOKEN_FORMATS = [
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\bnpm_[A-Za-z0-9]{20,}/g,
+  /\blingqitu_slack_[A-Za-z0-9_-]{20,}/g,
 ];
 const KEY_VALUE_PAIR =
   /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s"',;)\]}]+)/gi;

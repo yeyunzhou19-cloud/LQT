@@ -2394,6 +2394,7 @@ describe("X research's included relay token", () => {
 
   it("keeps the plan's research token and the person's own treg key as workspace credentials that never reach an engine", () => {
     expect(WORKSPACE_CREDENTIAL_ENV).toContain("LINGQITU_CLOUD_X_TOKEN");
+    expect(WORKSPACE_CREDENTIAL_ENV).toContain("LINGQITU_SLACK_WORKER_TOKEN");
     expect(WORKSPACE_CREDENTIAL_ENV).toContain("LINGQITU_TREG_KEY");
   });
 });

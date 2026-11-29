@@ -21,6 +21,7 @@ const BOSS = "boss@example.test";
 const ADA = "ada@example.test";
 const BOB = "bob@example.test";
 const CAPABILITY_KEY = "card-answerers-fixture-capability";
+const WORKER = `lingqitu_slack_${"c".repeat(43)}`;
 
 let child: ChildProcess;
 let home: string;
@@ -28,12 +29,13 @@ let log = "";
 const tokens: Record<string, string> = {};
 const sessionIds: Record<string, string> = {};
 
-const api = async (method: string, path: string, body?: unknown, as?: string): Promise<{ status: number; body: any }> => {
+const api = async (method: string, path: string, body?: unknown, as?: string, worker = false): Promise<{ status: number; body: any }> => {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
       ...(body ? { "content-type": "application/json" } : {}),
       ...(as ? { authorization: `Bearer ${tokens[as]}` } : {}),
+      ...(worker ? { "x-lingqitu-slack-worker": WORKER } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -283,11 +285,15 @@ posixOnly("who may answer a card on a shared workspace", () => {
   it("lets a session-less local service decline but never approve under service trust", async () => {
     const bot = await makeBot("Serviced");
     await waitForExit(child, { signal: "SIGTERM" });
-    await start({ LINGQITU_LOOPBACK_TRUST: "service" });
+    await start({ LINGQITU_LOOPBACK_TRUST: "service", LINGQITU_SLACK_WORKER_TOKEN: WORKER });
     expect(log).toContain("local requests: service trust (LINGQITU_LOOPBACK_TRUST)");
+    expect(log).not.toContain(WORKER);
     const requestId = await cardFrom(bot, bot.threadId, ADA);
 
-    const approve = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId, behavior: "allow" });
+    const bare = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId, behavior: "deny" });
+    expect(bare.status).toBe(401);
+    expect(JSON.stringify(bare.body)).not.toContain(WORKER);
+    const approve = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId, behavior: "allow" }, undefined, true);
     expect(approve.status).toBe(403);
     expect(approve.body.error).toMatch(/can only decline/);
     expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId, behavior: "allow" })).status).toBe(403);
@@ -295,7 +301,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
     expect((await api("POST", `/api/threads/${bot.threadId}/undo`, { requestId })).status).toBe(403);
     expect((await openCard(bot.threadId))?.card.requestId).toBe(requestId);
 
-    const decline = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId, behavior: "deny" });
+    const decline = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId, behavior: "deny" }, undefined, true);
     expect(decline.status, JSON.stringify(decline.body)).toBe(200);
     expect((await decision(requestId, "user-denied"))?.actor).toEqual({ kind: "worker" });
     expect((await settledCard(bot.threadId, requestId))?.card.answeredBy).toEqual({ kind: "worker" });
@@ -303,17 +309,18 @@ posixOnly("who may answer a card on a shared workspace", () => {
     // A Slack-shaped request: the worker opens the thread and sends through
     // the guarded route, so no person can be named. Any member may approve it
     // in lingqitu, as before; nothing waits on an admin.
-    const task = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Slack · C1 · 1.0" });
+    const task = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Slack · C1 · 1.0" }, undefined, true);
     expect(task.status, JSON.stringify(task.body)).toBe(201);
     const threadId = task.body.task.threadId as string;
-    const page = await api("GET", `/api/threads/${threadId}/messages?limit=0`);
+    const page = await api("GET", `/api/threads/${threadId}/messages?limit=0`, undefined, undefined, true);
     const guarded = await api("POST", `/api/bots/${bot.id}/messages/guarded`, {
       threadId, text: "run it", sendId: "slackjob_card_answerers_1", expectedActiveLeafId: page.body.activeLeafId ?? null,
-    });
+    }, undefined, true);
     expect(guarded.status, JSON.stringify(guarded.body)).toBe(202);
     const slackCard = await openCard(threadId);
     expect(slackCard).not.toBeNull();
     const approved = await api("POST", `/api/threads/${threadId}/respond`, { requestId: slackCard.card.requestId, behavior: "allow" }, ADA);
     expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect(log).not.toContain(WORKER);
   }, 90_000);
 });

@@ -76,7 +76,7 @@ export const HIDEPID_CAPABILITIES = ["SYS_ADMIN", "SETPCAP"] as const;
 /** The home's secrets: kept out of its container's environment (docker inspect shows that) once its launcher reads the file. */
 export const HOME_SECRET_ENV = [
   "LINGQITU_CLOUD_BOOTSTRAP_SECRET", "LINGQITU_CLOUD_BOAT_TOKEN", "LINGQITU_CLOUD_VOICE_TOKEN", "LINGQITU_CLOUD_DECIDER_TOKEN", "LINGQITU_CLOUD_AI_TOKEN",
-  "LINGQITU_CLOUD_CONNECTED_APPS_GRANT", "LINGQITU_CLOUD_X_TOKEN", "LINGQITU_CLOUD_TUNNEL_TOKEN",
+  "LINGQITU_CLOUD_CONNECTED_APPS_GRANT", "LINGQITU_CLOUD_X_TOKEN", "LINGQITU_SLACK_WORKER_TOKEN", "LINGQITU_CLOUD_TUNNEL_TOKEN",
 ] as const;
 /** In the home: a read-only folder holding only `secrets.json`, root's alone. The launcher reads it at start. */
 export const HOME_SECRETS_TARGET = "/run/lingqitu";
