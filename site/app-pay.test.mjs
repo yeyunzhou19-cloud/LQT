@@ -80,7 +80,8 @@ test("every site page links help, feedback and the ICP filing, and nothing upstr
 });
 
 test("sign-up links the terms and privacy pages, which say where conversations are processed", () => {
-  assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>/);
+  assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>，知道对话记录默认保存在公司的国内服务器上，美国路径只作备用，不是默认。/);
+  assert.equal(app.includes("知道对话内容在美国的服务器上处理"), false);
   assert.match(privacy, /深圳的服务器不接收、也不保存你和灵启途对话的内容/);
   assert.match(privacy, /id="us"[\s\S]*美国/);
   assert.match(terms, /不会自动续费/);
