@@ -3,10 +3,12 @@
  * One account has one core agent, and its id is a new UUID that is not a model id.
  * Goal status moves only through a user action: edit, pause, resume, complete, archive.
  * A new task is ready, not running. A model reply cannot complete a goal or a task.
+ * Completing a goal or a task records an email notice on that account.
  * Client-supplied assignee and runtime ids are dropped. A dispatch row is the only
  * source of a runtime assignment id. */
 
 import { forgetMemories, routeMemory } from "./memory.mjs";
+import { listNotices, recordSubjectOutcome } from "./notice.mjs";
 import { isRetained, retainOwned } from "./retention.mjs";
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -698,7 +700,10 @@ function postTaskAction(tables, userId, taskId, input, now) {
   if (blocked) return blocked;
   row.assigneeRef = "";
   row.runtimeAssignmentId = "";
-  return { status: 200, body: { ok: true, task: taskView(tables, row), goal: goalView(tables, parent.goal) } };
+  const body = { ok: true, task: taskView(tables, row), goal: goalView(tables, parent.goal) };
+  const notice = recordSubjectOutcome(tables, userId, "task", row.id, row.status, now);
+  if (notice?.notify) body.notify = notice.notify;
+  return { status: 200, body };
 }
 
 function postGoalAction(tables, userId, goalId, input, now) {
@@ -709,7 +714,10 @@ function postGoalAction(tables, userId, goalId, input, now) {
   if (action.action === "edit") return editGoal(tables, opened.goal, input, now);
   const blocked = applyStatus(opened.goal, action.action, now);
   if (blocked) return blocked;
-  return { status: 200, body: { ok: true, goal: goalView(tables, opened.goal) } };
+  const body = { ok: true, goal: goalView(tables, opened.goal) };
+  const notice = recordSubjectOutcome(tables, userId, "goal", opened.goal.id, opened.goal.status, now);
+  if (notice?.notify) body.notify = notice.notify;
+  return { status: 200, body };
 }
 
 /** Null when `path` is not a core-agent route. A missing session is rejected and no goal is returned. */
@@ -721,6 +729,9 @@ export function routeCoreAgent(method, path, body, user, tables, now = Date.now(
   if (method === "POST" && modelReply(input)) return fail(400, MODEL_REFUSAL);
   const memory = routeMemory(method, path, input, user, tables, now);
   if (memory) return memory;
+  if (method === "GET" && path === "/api/core-agent/notices") {
+    return { status: 200, body: { ok: true, notices: listNotices(tables, user.id) } };
+  }
   if (method === "GET" && path === "/api/core-agent") return { status: 200, body: { ok: true, coreAgent: tree(tables, user.id) } };
   if (method === "POST" && path === "/api/core-agent") return postAgent(tables, user.id, input, now);
   if (method === "GET" && path === "/api/core-agent/goals") {

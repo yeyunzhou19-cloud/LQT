@@ -61,6 +61,8 @@
  * Settings for sign-up and password reset codes; without them the server runs but sends no email:
  * - LINGQITU_PAY_SMTP_URL: `smtps://user:password@host:465`, user and password URL-encoded.
  * - LINGQITU_PAY_MAIL_FROM: the sender address the mail server allows for that user.
+ * Goal and task notices use this same sender. A missing setting or a refused send leaves the notice
+ * undelivered and does not change the goal or the task.
  *
  * Alipay page pay. Leave unset while checkout is closed. Values stay in this environment, never in the repository:
  * - LINGQITU_ALIPAY_APP_ID
@@ -104,6 +106,7 @@ import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, ref
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
+import { deliverAccountNotices } from "../notice.mjs";
 import { routeOrchestration } from "../orchestration.mjs";
 import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
@@ -458,18 +461,34 @@ function accountFor(authorization) {
   return { user: desktopUser, surface: "desktop", desktopId: desktop.desktopId };
 }
 
-/** Session routes, plus core-agent routes for the same account's paired desktop. */
+/** Session routes, plus core-agent routes for the same account's paired desktop.
+ * A new outcome notice, or a read of the notice list, tries the account mailer.
+ * Delivery updates the same audit row. It does not change the goal or the task. */
 export async function handlePayRequest(method, path, body, authorization, now = Date.now(), options = {}) {
-  if (typeof path === "string" && path.startsWith("/api/core-agent")) {
-    const account = accountFor(authorization);
+  const core = typeof path === "string" && path.startsWith("/api/core-agent");
+  const account = core ? accountFor(authorization) : null;
+  const listing = core && method === "GET" && path === "/api/core-agent/notices";
+  if (listing && account?.user) await deliverAccountNotices(TABLES, account.user, options.mailer);
+  if (core) {
     const scheduled = await routeOrchestration(method, path, body, account, TABLES, now);
-    if (scheduled) return scheduled;
+    if (scheduled) {
+      if (scheduled.body?.notify && account?.user) await deliverAccountNotices(TABLES, account.user, options.mailer);
+      return scheduled;
+    }
     if (account?.surface === "desktop") {
-      const core = routeCoreAgent(method, path, body, account.user, TABLES, now);
-      if (core) return core;
+      const coreResult = routeCoreAgent(method, path, body, account.user, TABLES, now);
+      if (coreResult) {
+        if (coreResult.body?.notify && account.user) await deliverAccountNotices(TABLES, account.user, options.mailer);
+        return coreResult;
+      }
     }
   }
-  return handlePay(method, path, body, authorization, now, options);
+  const result = handlePay(method, path, body, authorization, now, options);
+  if (result?.body?.notify) {
+    const payer = account?.user ?? accountFor(authorization)?.user;
+    if (payer) await deliverAccountNotices(TABLES, payer, options.mailer);
+  }
+  return result;
 }
 
 /** The /terms/ and /privacy/ revision a new account agrees to; bump it whenever either page changes. */
@@ -1629,6 +1648,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     result ??= await handlePayRequest(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
       testPhoneCodes,
       mail: Boolean(mailer),
+      mailer,
       alipayPublicKey: alipayPublicKey(env.LINGQITU_ALIPAY_PUBLIC_KEY),
       alipay: payAlipay(env),
       awakeMsPerUnit: rate,
