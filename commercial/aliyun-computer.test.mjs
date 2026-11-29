@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
-import { commandOnInstance, computerConfigured, findComputer, instanceNameFor, openComputer, percentEncode, rpcSignature, sleepComputer } from "./aliyun-computer.mjs";
+import { commandOnInstance, computerConfigured, computerSettings, deleteComputer, findComputer, instanceNameFor, openComputer, percentEncode, rpcSignature, sleepComputer } from "./aliyun-computer.mjs";
 
 const SECRET = "test-secret";
 const ENV = {
@@ -42,6 +42,7 @@ test("one account gets one computer, a second account gets another, and no quota
       return;
     }
     calls.push(params.Action);
+    assert.equal(params.RegionId, "us-west-1");
     const name = params.InstanceName;
     if (params.Action === "DescribeInstances") {
       const row = name ? instances.get(name) : null;
@@ -95,6 +96,44 @@ test("one account gets one computer, a second account gets another, and no quota
   }
 });
 
+test("no region override uses cn-hangzhou, and missing Aliyun settings make no request", async () => {
+  assert.equal(computerSettings({}).region, "cn-hangzhou");
+  assert.equal(computerSettings({}).endpoint, "https://ecs.cn-hangzhou.aliyuncs.com");
+  assert.equal(computerConfigured({}), false);
+  let calls = 0;
+  const fetchImpl = () => { calls += 1; return Promise.reject(new Error("called")); };
+  const blocked = await deleteComputer("acct-a", { allowed: true, env: {}, fetch: fetchImpl });
+  assert.deepEqual(blocked, { ok: true, remote: false });
+  await assert.rejects(openComputer("acct-a", { allowed: true, env: {}, fetch: fetchImpl }), (error) => error.code === "unconfigured");
+  const denied = await deleteComputer("acct-a", { allowed: false, env: ENV, fetch: fetchImpl });
+  assert.deepEqual(denied, { ok: true, remote: false });
+  assert.equal(calls, 0);
+  const seen = [];
+  const env = { ...ENV };
+  delete env.LINGQITU_ALIYUN_REGION;
+  const deleted = await deleteComputer("acct-a", {
+    allowed: true,
+    env,
+    fetch: async (url, init) => {
+      const parsed = new URL(url);
+      const params = Object.fromEntries(parsed.searchParams);
+      seen.push({ host: parsed.host, action: params.Action, region: params.RegionId, method: init?.method });
+      if (params.Action === "DescribeInstances") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ Instances: { Instance: [{ InstanceId: "i-hz", InstanceName: params.InstanceName, Status: "Stopped" }] } }),
+        };
+      }
+      if (params.Action === "DeleteInstance") return { ok: true, status: 200, json: async () => ({}) };
+      return { ok: false, status: 500, json: async () => ({ Code: "Unknown" }) };
+    },
+  });
+  assert.deepEqual(deleted, { ok: true, remote: true });
+  assert.deepEqual(seen.map((row) => row.action), ["DescribeInstances", "DeleteInstance"]);
+  assert.equal(seen.every((row) => row.host === "ecs.cn-hangzhou.aliyuncs.com" && row.region === "cn-hangzhou"), true);
+});
+
 test("a command runs on that instance and is read again until it finishes", async () => {
   let polls = 0;
   const calls = [];
@@ -108,6 +147,7 @@ test("a command runs on that instance and is read again until it finishes", asyn
       return;
     }
     calls.push(params.Action);
+    assert.equal(params.RegionId, "us-west-1");
     if (params.Action === "RunCommand") {
       assert.equal(params["InstanceId.1"], "i-1");
       assert.equal(params.ContentEncoding, "Base64");

@@ -1,4 +1,5 @@
-/** Aliyun ECS in 美国（硅谷）(`us-west-1`), one instance per account.
+/** Aliyun ECS, one instance per account. With no region override this is `cn-hangzhou`
+ * (`https://ecs.cn-hangzhou.aliyuncs.com`).
  * RPC signing follows Aliyun's HMAC-SHA1 rule: sorted parameters, RFC 3986 encoding,
  * string-to-sign `METHOD&%2F&<encoded canonical query>`, key `secret&`.
  * This module never creates an image and never calls Aliyun unless `fetch` is given a reachable endpoint.
@@ -40,8 +41,8 @@ export function signedQuery(method, actionParams, { accessKeyId, accessKeySecret
 
 export function computerSettings(env = process.env) {
   return {
-    endpoint: String(env.LINGQITU_ALIYUN_ECS_ENDPOINT || "https://ecs.us-west-1.aliyuncs.com").replace(/\/+$/, ""),
-    region: env.LINGQITU_ALIYUN_REGION || "us-west-1",
+    endpoint: String(env.LINGQITU_ALIYUN_ECS_ENDPOINT || "https://ecs.cn-hangzhou.aliyuncs.com").replace(/\/+$/, ""),
+    region: env.LINGQITU_ALIYUN_REGION || "cn-hangzhou",
     accessKeyId: env.LINGQITU_ALIYUN_ACCESS_KEY_ID || "",
     accessKeySecret: env.LINGQITU_ALIYUN_ACCESS_KEY_SECRET || "",
     imageId: env.LINGQITU_ALIYUN_IMAGE_ID || "",

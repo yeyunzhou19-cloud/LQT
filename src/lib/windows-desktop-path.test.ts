@@ -123,8 +123,17 @@ it("lets a paid Windows desktop finish one company chat, open the domestic compu
     const page = handlePay("GET", "/computer", {}, "");
     expect(page.status).toBe(200);
     expect(page.body).toContain("lang=\"zh-CN\"");
-    expect(page.body).toContain("这是这个账号的云电脑。");
+    expect(page.body).toContain("打不开这台云电脑");
+    expect(page.body).not.toContain("这是这个账号的云电脑");
+    expect(handlePay("GET", "/computer/", {}, "").body).toBe(page.body);
+    const frameToken = frame?.slice(frame.indexOf("#") + 1) ?? "";
+    const framed = handlePay("POST", "/api/cloud/computer/frame", { token: frameToken }, "");
+    expect(framed.status).toBe(200);
+    expect(framed.body.text).toContain("这是这个账号的云电脑。");
+    expect(framed.body.text).toContain("醒着");
+    expect(framed.body.computer).toMatchObject({ state: "awake", os: "linux", apps: ["browser"] });
     expect(page.body.includes(CHAT_KEY)).toBe(false);
+    expect(framed.body.text.includes(CHAT_KEY)).toBe(false);
 
     const declined = await allowLocalExecutionTurnOn({
       session: token,
