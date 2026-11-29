@@ -119,6 +119,8 @@ test("a goal draft keeps the person's fields and leaves out model replies", () =
   assert.equal(source.includes("MEMORY.md"), false);
   assert.equal(source.includes("innerHTML"), false);
   assert.equal(page.includes("innerHTML"), false);
+  assert.match(page, /id="goals-mail"/);
+  assert.match(page, /将用邮件通知/);
   assert.equal(page.includes("routeLk666Chat"), false);
   const summary = page.match(/function showGoalSummary\(\) \{[\s\S]*?\n      \}/);
   const confirm = page.match(/async function confirmGoal\(\) \{[\s\S]*?\n      \}/);
