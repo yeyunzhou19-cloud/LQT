@@ -50,7 +50,9 @@
  *
  * Required settings, exactly one of the two state backends:
  * - LINGQITU_PAY_STATE: path of the state file. This is the backend production runs.
- * - LINGQITU_PAY_DATABASE_URL: a postgresql URL. The password stays in this environment, never in argv.
+ * - LINGQITU_PAY_DATABASE_URL: a postgresql URL. The password stays in this environment, never in argv,
+ *   and it is not copied into an error. Loopback is plaintext unless sslmode is set. Any other host
+ *   defaults to verify-full (TLS, certificate and host name checked). sslmode=disable is plaintext on purpose.
  *   Switch with `node commercial/state-migrate.mjs pay import`, then unset the file path.
  *   The old /opt/lingqitu-pay/data/accounts.json is not this file and is not read.
  * - LINGQITU_PASS_SIGNING_KEY: Shenzhen's Ed25519 private key (`node commercial/keys.mjs`) that signs passes.

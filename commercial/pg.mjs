@@ -1,10 +1,15 @@
 /** A small PostgreSQL client built on the wire protocol, so the commercial servers need no package installed
  * on the host. The connection string stays in the environment; it is never written into an error message.
- * Supports the simple query protocol and SCRAM-SHA-256, which PostgreSQL 17 uses by default. */
+ * Supports the simple query protocol and SCRAM-SHA-256, which PostgreSQL 17 uses by default.
+ * `query` runs one statement at a time on the socket, in call order. A statement error releases the socket
+ * for the next statement. A socket error or close rejects the statement in flight and every statement still queued.
+ * sslmode: omitted on loopback (`localhost`, `127.0.0.0/8`, `::1`, or an empty host) is `disable`. Omitted on
+ * any other host is `verify-full`. Explicit `disable` is plaintext. `require` encrypts and does not check the
+ * certificate. `verify-ca` checks the certificate chain and not the host name. `verify-full` checks both. */
 
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
-import { connect as netConnect } from "node:net";
-import { connect as tlsConnect } from "node:tls";
+import { connect as netConnect, isIP } from "node:net";
+import { checkServerIdentity, connect as tlsConnect } from "node:tls";
 
 const SSL_REQUEST = 80877103;
 
@@ -130,100 +135,231 @@ function scramClient(password, user) {
   };
 }
 
-function parseUrl(text) {
-  const url = new URL(text);
-  if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") throw new Error("database url is not postgresql");
-  const sslmode = url.searchParams.get("sslmode") ?? "disable";
+const SSL_MODES = new Set(["disable", "require", "verify-ca", "verify-full"]);
+
+function decodePart(value) {
+  try { return decodeURIComponent(value); } catch { throw new Error("database url is not postgresql"); }
+}
+
+function loopbackHost(host) {
+  const name = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (name === "localhost" || name === "::1") return true;
+  if (isIP(name) !== 4) return false;
+  return Number(name.split(".")[0]) === 127;
+}
+
+function sslChoice(host, raw) {
+  const given = String(raw ?? "").trim().toLowerCase();
+  const sslmode = given || (loopbackHost(host) ? "disable" : "verify-full");
+  if (!SSL_MODES.has(sslmode)) throw new Error("database sslmode is not supported");
   return {
-    host: url.hostname || "127.0.0.1",
-    port: Number(url.port || 5432),
-    user: decodeURIComponent(url.username),
-    password: decodeURIComponent(url.password),
-    database: decodeURIComponent(url.pathname.replace(/^\//, "")),
-    ssl: sslmode === "require" || sslmode === "verify-full" || sslmode === "verify-ca",
-    rejectUnauthorized: sslmode === "verify-full" || sslmode === "verify-ca",
+    sslmode,
+    ssl: sslmode !== "disable",
+    rejectUnauthorized: sslmode === "verify-ca" || sslmode === "verify-full",
+    checkHostname: sslmode === "verify-full",
   };
+}
+
+function leaked(message, secret) {
+  return message.includes("postgresql://") || message.includes("postgres://") || (secret.length > 0 && message.includes(secret));
+}
+
+function scrub(error, secret) {
+  if (!(error instanceof Error)) return Object.assign(new Error("database connection failed"), { fatal: true });
+  if (!leaked(error.message, secret)) return error;
+  const cleaned = new Error(error.sqlError ? "database error" : "database connection failed");
+  if (error.sqlError) cleaned.sqlError = true;
+  if (error.fatal) cleaned.fatal = true;
+  return cleaned;
+}
+
+function statementError(text) {
+  return Object.assign(new Error(text || "database error"), { sqlError: true });
+}
+
+/** Connection fields for a postgresql URL. The result includes the password; do not log it. */
+export function parseUrl(text) {
+  if (typeof text !== "string" || !text.trim()) throw new Error("database url is not postgresql");
+  let url;
+  try { url = new URL(text); } catch { throw new Error("database url is not postgresql"); }
+  if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") throw new Error("database url is not postgresql");
+  const host = url.hostname || "127.0.0.1";
+  return {
+    host,
+    port: Number(url.port || 5432),
+    user: decodePart(url.username),
+    password: decodePart(url.password),
+    database: decodePart(url.pathname.replace(/^\//, "")),
+    ...sslChoice(host, url.searchParams.get("sslmode")),
+  };
+}
+
+function writeBuffer(socket, body) {
+  return new Promise((resolve, reject) => {
+    if (socket.destroyed) {
+      reject(new Error("database connection closed"));
+      return;
+    }
+    socket.write(body, (error) => error ? reject(error) : resolve());
+  });
 }
 
 function openSocket(target) {
   return new Promise((resolve, reject) => {
     const socket = netConnect({ host: target.host, port: target.port });
-    const fail = (error) => { socket.destroy(); reject(error instanceof Error ? error : new Error("database connection failed")); };
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      reject(error instanceof Error ? error : new Error("database connection failed"));
+    };
+    const succeed = (ready) => {
+      if (settled) return;
+      settled = true;
+      resolve(ready);
+    };
     socket.once("error", fail);
-    socket.once("connect", async () => {
+    socket.once("connect", () => {
       socket.off("error", fail);
-      if (!target.ssl) return resolve(socket);
+      if (!target.ssl) return succeed(socket);
       const request = Buffer.alloc(8);
       request.writeInt32BE(8, 0);
       request.writeInt32BE(SSL_REQUEST, 4);
+      const onError = (error) => fail(error);
+      socket.once("error", onError);
+      socket.once("data", (chunk) => {
+        socket.off("error", onError);
+        if (chunk[0] !== 0x53) return fail(new Error("database server refused tls"));
+        const secure = tlsConnect({
+          socket,
+          rejectUnauthorized: target.rejectUnauthorized,
+          checkServerIdentity: target.checkHostname
+            ? (_hostname, cert) => checkServerIdentity(target.host, cert)
+            : () => undefined,
+          ...(isIP(target.host) ? {} : { servername: target.host }),
+        });
+        const onSecureError = (error) => fail(error);
+        secure.once("error", onSecureError);
+        secure.once("secureConnect", () => {
+          secure.off("error", onSecureError);
+          succeed(secure);
+        });
+      });
       socket.write(request);
-      const byte = await new Promise((done) => socket.once("data", (chunk) => done(chunk)));
-      if (byte[0] !== 0x53) return fail(new Error("database server refused tls"));
-      const secure = tlsConnect({ socket, servername: target.host, rejectUnauthorized: target.rejectUnauthorized });
-      secure.once("secureConnect", () => resolve(secure));
-      secure.once("error", fail);
     });
   });
 }
 
-/** Opens one connection and ensures the snapshot table. `query` returns rows of the last statement. */
+function queryQueue(execute) {
+  let tail = Promise.resolve();
+  let dead = null;
+  const kill = () => {
+    dead = dead ?? Object.assign(new Error("database connection closed"), { fatal: true });
+    return dead;
+  };
+  const query = (sql) => {
+    if (dead) return Promise.reject(dead);
+    const run = tail.then(() => {
+      if (dead) throw dead;
+      return execute(sql);
+    });
+    tail = run.then(() => {}, (error) => {
+      if (!error?.sqlError) kill();
+    });
+    return run;
+  };
+  return { query, kill };
+}
+
+/** Opens one connection and ensures the snapshot table. `query` returns rows of the last statement.
+ * Calls share one socket and run in the order they were made. */
 export async function connectPg(databaseUrl) {
   const target = parseUrl(databaseUrl);
+  const secret = target.password;
   if (!target.user || !target.database) throw new Error("database url is missing a user or database");
-  const socket = await openSocket(target);
+  const socket = await openSocket(target).catch((error) => { throw scrub(error, secret); });
   const next = messages(socket);
-  await new Promise((resolve, reject) => socket.write(startup(target.user, target.database), (error) => error ? reject(error) : resolve()));
-  const scram = scramClient(target.password, target.user);
-  let expected = "";
-  for (;;) {
-    const message = await next();
-    if (message.type === "error") throw new Error("database connection failed");
-    if (message.type === "end") throw new Error("database connection closed");
-    if (message.type === "E") throw new Error(errorText(message.body));
-    if (message.type === "R") {
-      const code = message.body.readInt32BE(0);
-      if (code === 0) continue;
-      if (code === 10) {
-        await new Promise((resolve, reject) => socket.write(scram.initial(), (error) => error ? reject(error) : resolve()));
-        continue;
-      }
-      if (code === 11) {
-        const step = scram.final(message.body.subarray(4).toString("utf8"));
-        expected = step.expected;
-        await new Promise((resolve, reject) => socket.write(step.packet, (error) => error ? reject(error) : resolve()));
-        continue;
-      }
-      if (code === 12) {
-        const signature = /(?:^|,)v=([^,]*)/.exec(message.body.subarray(4).toString("utf8"))?.[1];
-        if (signature !== expected) throw new Error("database authentication failed");
-        continue;
-      }
-      if (code === 3) {
-        await new Promise((resolve, reject) => socket.write(packet("p", cstring(target.password)), (error) => error ? reject(error) : resolve()));
-        continue;
-      }
-      throw new Error("database authentication method is not supported");
-    }
-    if (message.type === "Z") break;
-  }
-  const query = async (sql) => {
-    await new Promise((resolve, reject) => socket.write(packet("Q", cstring(sql)), (error) => error ? reject(error) : resolve()));
-    let names = [];
-    const rows = [];
+  const lose = () => {
+    if (!socket.destroyed) socket.destroy();
+    return Object.assign(new Error("database connection closed"), { fatal: true });
+  };
+  try {
+    await writeBuffer(socket, startup(target.user, target.database));
+    const scram = scramClient(target.password, target.user);
+    let expected = "";
     for (;;) {
       const message = await next();
-      if (message.type === "error" || message.type === "end") throw new Error("database connection closed");
-      if (message.type === "E") throw new Error(errorText(message.body));
-      if (message.type === "T") names = fields(message.body);
-      else if (message.type === "D") rows.push(row(message.body, names));
-      else if (message.type === "Z") return rows;
+      if (message.type === "error" || message.type === "end") throw lose();
+      if (message.type === "E") throw scrub(statementError(errorText(message.body)), secret);
+      if (message.type === "R") {
+        const code = message.body.readInt32BE(0);
+        if (code === 0) continue;
+        if (code === 10) {
+          await writeBuffer(socket, scram.initial());
+          continue;
+        }
+        if (code === 11) {
+          const step = scram.final(message.body.subarray(4).toString("utf8"));
+          expected = step.expected;
+          await writeBuffer(socket, step.packet);
+          continue;
+        }
+        if (code === 12) {
+          const signature = /(?:^|,)v=([^,]*)/.exec(message.body.subarray(4).toString("utf8"))?.[1];
+          if (signature !== expected) throw new Error("database authentication failed");
+          continue;
+        }
+        if (code === 3) {
+          await writeBuffer(socket, packet("p", cstring(target.password)));
+          continue;
+        }
+        throw new Error("database authentication method is not supported");
+      }
+      if (message.type === "Z") break;
     }
-  };
-  await query("create table if not exists lingqitu_snapshot (id text primary key, doc jsonb not null)");
-  return {
-    query,
-    close: () => new Promise((resolve) => { socket.end(resolve); }),
-  };
+    const gate = queryQueue(async (sql) => {
+      try {
+        await writeBuffer(socket, packet("Q", cstring(sql)));
+      } catch {
+        throw lose();
+      }
+      let names = [];
+      const rows = [];
+      let failed = null;
+      for (;;) {
+        const message = await next();
+        if (message.type === "error" || message.type === "end") throw lose();
+        if (message.type === "E") {
+          failed = scrub(statementError(errorText(message.body)), secret);
+          continue;
+        }
+        if (message.type === "Z") {
+          if (failed) throw failed;
+          return rows;
+        }
+        try {
+          if (message.type === "T") names = fields(message.body);
+          else if (message.type === "D") rows.push(row(message.body, names));
+        } catch {
+          throw lose();
+        }
+      }
+    });
+    await gate.query("create table if not exists lingqitu_snapshot (id text primary key, doc jsonb not null)");
+    return {
+      query: gate.query,
+      close: () => new Promise((resolve) => {
+        gate.kill();
+        if (socket.destroyed) return resolve();
+        socket.once("close", () => resolve());
+        socket.destroy();
+      }),
+    };
+  } catch (error) {
+    if (!socket.destroyed) socket.destroy();
+    throw scrub(error, secret);
+  }
 }
 
 export function quoteLiteral(value) {
