@@ -68,8 +68,9 @@ test("a local browser can open the client on the pay process and a foreign origi
     assert.match(html, /id="video" hidden/);
     assert.equal(html.includes("api.openai.com"), false);
     assert.equal(html.includes("us.vgyryo.com"), false);
-    assert.match(html, /知道对话记录默认保存在公司的国内服务器上/);
-    assert.equal(html.includes("美国"), false);
+    assert.match(html, /知道对话记录默认保存在公司的国内服务器上，美国路径只作备用，不是默认。/);
+    assert.equal(html.includes("知道对话内容在美国的服务器上处理"), false);
+    assert.equal(html.replace("美国路径只作备用，不是默认。", "").includes("美国"), false);
     assert.match(html, /id="company-catalog"/);
     assert.equal(html.includes("op-5-5"), false);
 
