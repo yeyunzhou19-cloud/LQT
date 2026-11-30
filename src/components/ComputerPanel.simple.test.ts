@@ -444,7 +444,7 @@ describe("Where the bot works", () => {
   it("offers the one next action for the chosen place, and a User is told to ask an Admin", () => {
     fixture.config = { ...fixture.config, box: { configured: false } };
     const rendered = render(makeBot({ computer: "cloud" }));
-    expect(placeLine(rendered)).toBe("This account has one cloud computer.Account computer");
+    expect(placeLine(rendered)).toBe("This account has one cloud desktop.Account computer");
     (rendered.nodes.find((node) => node.props["data-testid"] === "place-action")!.props.onClick as () => void)();
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "connections" });
 
@@ -452,7 +452,7 @@ describe("Where the bot works", () => {
     fixture.values = [];
     phaseIndex = -1;
     const user = render(makeBot({ computer: "cloud" }));
-    expect(placeLine(user)).toBe("This account has one cloud computer. Ask an Admin to change it.");
+    expect(placeLine(user)).toBe("This account has one cloud desktop. Ask an Admin to change it.");
     expect(user.nodes.some((node) => node.props["data-testid"] === "place-action")).toBe(false);
   });
 

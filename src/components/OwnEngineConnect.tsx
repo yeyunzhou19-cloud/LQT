@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { connectOwnEngine, clearOwnEngine, publicOwnEngine, readOwnEngine } from "@/lib/own-engine";
 import { lingqituPayOrigin, readLingqituSession } from "@/lib/lingqitu-chat";
+import { Select } from "./Select";
 
 const PROTOCOLS = [
   ["openai", "OpenAI 兼容"],
@@ -76,9 +77,9 @@ export function OwnEngineConnect() {
           <input name="baseUrl" type="url" required placeholder="https://example.com/v1" autoComplete="off" className="rounded-xl border border-hairline bg-inset px-3 py-2 text-[14px]" />
         </label>
         <label className="grid gap-1 text-[13px] text-ink">协议
-          <select name="protocol" defaultValue="openai" className="rounded-xl border border-hairline bg-inset px-3 py-2 text-[14px]">
+          <Select name="protocol" defaultValue="openai" className="w-full">
             {PROTOCOLS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="grid gap-1 text-[13px] text-ink">模型标识
           <input name="model" required maxLength={128} autoComplete="off" className="rounded-xl border border-hairline bg-inset px-3 py-2 text-[14px]" />

@@ -194,6 +194,7 @@
   "server.mcp.signIn.failed": "Die Anmeldung wurde nicht abgeschlossen. Versuch es noch einmal.",
   "server.notify.message": "Nachricht von {who}",
   "server.notify.workingFor": "{who}, arbeitet für {other}",
+  "server.approval.needed": "Freigabe nötig",
   "server.notify.approval": "{who} braucht eine Freigabe",
   "server.notify.question": "{who} hat eine Frage",
   "server.notify.signIn": "{who} braucht deine Anmeldung bei {site}",
