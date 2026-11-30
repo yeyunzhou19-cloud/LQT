@@ -27,8 +27,8 @@ const target = (hit: string) => hit.slice(hit.indexOf(": ") + 2);
 const helpVerbs = new Set([...HELP.matchAll(/^ {2}([a-z][\w-]*)(?= |$)/gm)].map((match) => match[1]!).filter((verb) => verb !== "node"));
 helpVerbs.add("help");
 
-// Routes are registered in server/index.ts and in the modules under
-// server/routes; tests there quote paths without registering them.
+// Routes are registered in server/index.ts, the modules under server/routes,
+// and the Shenzhen pay process. Tests quote paths without registering them.
 const ROUTES_DIR = join(ROOT, "server", "routes");
 // Including subfolders and the factories that live beside their feature.
 const routeModules = readdirSync(ROUTES_DIR, { recursive: true, encoding: "utf8" })
@@ -37,6 +37,7 @@ const routeModules = readdirSync(ROUTES_DIR, { recursive: true, encoding: "utf8"
 const featureRouteModules = ["data/routes.ts", "workspace-backup-http.ts", "cloud-move-http.ts"].map((name) => join(ROOT, "server", name));
 const serverSource = [join(ROOT, "server", "index.ts"), ...routeModules, ...featureRouteModules]
   .map((file) => readFileSync(file, "utf8")).join("\n");
+const paySource = readFileSync(join(ROOT, "commercial", "pay", "server.mjs"), "utf8");
 const hooksSource = readFileSync(join(ROOT, "server", "webhook-ingress.ts"), "utf8");
 // server/index.ts matches routes two ways: `path === "/api/x"` and
 // `path.match(/^\/api\/x\/(a|b)$/)`. Collect the regex form too.
@@ -72,7 +73,7 @@ describe("docs/verification recipes cite things that exist", () => {
     expect(refs.length).toBeGreaterThan(5);
     const registered = (route: string) => {
       const path = route.replace(/[.,;:]+$/, "");
-      const source = path.startsWith("/hooks/") ? hooksSource : serverSource;
+      const source = path.startsWith("/hooks/") ? hooksSource : `${serverSource}\n${paySource}`;
       const segments = path.split("/").slice(1);
       const literal = segments.findIndex((segment) => PLACEHOLDER.test(segment));
       if (literal === -1) return source.includes(`"${path}"`) || routePatterns.some((pattern) => pattern.test(path));
