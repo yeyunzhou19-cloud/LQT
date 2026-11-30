@@ -7,6 +7,7 @@
  * Client-supplied assignee and runtime ids are dropped. A dispatch row is the only
  * source of a runtime assignment id. */
 
+import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
 import { isRetained, retainOwned } from "./retention.mjs";
@@ -733,6 +734,17 @@ export function routeCoreAgent(method, path, body, user, tables, now = Date.now(
     return { status: 200, body: { ok: true, notices: listNotices(tables, user.id) } };
   }
   if (method === "GET" && path === "/api/core-agent") return { status: 200, body: { ok: true, coreAgent: tree(tables, user.id) } };
+  if (method === "GET" && path === "/api/core-agent/export") {
+    const body = coreAgentExport(tree(tables, user.id), tables, user.id, now);
+    return {
+      status: 200,
+      body,
+      headers: {
+        "content-disposition": `attachment; filename="${CORE_EXPORT_FILENAME}"`,
+        "cache-control": "no-store",
+      },
+    };
+  }
   if (method === "POST" && path === "/api/core-agent") return postAgent(tables, user.id, input, now);
   if (method === "GET" && path === "/api/core-agent/goals") {
     const agent = tree(tables, user.id);

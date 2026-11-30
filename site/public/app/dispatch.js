@@ -4,7 +4,9 @@ export {
   approveTask,
   cancelTask,
   coreBearer as accountBearer,
+  corePackageFile,
   dispatchTask,
+  exportCoreAgent,
   loadExecution,
   taskStatusLabel,
 } from "./goals.js";

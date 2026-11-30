@@ -88,6 +88,9 @@
  * A model reply does not complete a goal. A client cannot set a task's runtime assignment.
  * A dispatch route records one only after the runtime store returns it.
  * These goal routes do not grant quota and do not call the model router.
+ * GET /api/core-agent/export returns that signed-in account's package: identity, goals,
+ * milestones, and task history. The file is the response. It is not mailed.
+ * Memories, payment credentials, engine keys, and mail settings are not in it.
  * User-level memories are rows on that same core agent. A verified task result is stored
  * in the goal's scope. After account deletion, audit, task history, and the backup stay
  * for seven days. */
@@ -1589,6 +1592,16 @@ export async function completeAccountDelete(result, { origin = null, fetch: fetc
   return { status: 200, body: { ok: true } };
 }
 
+/** Attachment headers for a download response. Other header names are ignored. */
+function downloadHeaders(result) {
+  const headers = result?.headers;
+  if (!headers || typeof headers !== "object") return {};
+  const out = {};
+  if (typeof headers["content-disposition"] === "string") out["content-disposition"] = headers["content-disposition"];
+  if (headers["cache-control"] === "no-store") out["cache-control"] = "no-store";
+  return out;
+}
+
 export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787), env = process.env) {
   const problems = payConfigProblems(env);
   if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
@@ -1672,6 +1685,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     response.writeHead(result.status, {
       "content-type": result.contentType
         ?? (html ? "text/html; charset=utf-8" : text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8"),
+      ...downloadHeaders(result),
       ...cors,
     });
     response.end(bytes || html || text ? String(result.body ?? "") : JSON.stringify(result.body));

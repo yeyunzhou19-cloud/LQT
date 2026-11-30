@@ -135,6 +135,11 @@
         <h2 id="goals-title">目标</h2>
         <p class="quiet" id="goals-mail">目标或任务变为已完成、未完成或待审批时，将用邮件通知。</p>
         <p class="quiet" id="goals-progress">还没有目标。写下标题、描述和成功标准就可以开始。</p>
+        <p class="quiet" id="export-lead">导出主助理的身份、目标和任务记录，保存为 JSON 文件。文件只下载到这个浏览器，不会发到邮箱。</p>
+        <div class="row">
+          <button class="ghost" id="export-core" type="button">导出 JSON</button>
+        </div>
+        <p class="note" id="export-note" role="status"></p>
         <div id="goal-list"></div>
         <form id="goal-form" novalidate>
           <h3 class="stage-title">新建目标</h3>
@@ -305,9 +310,8 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, createGoal, findOwned, goalCreateBody, loadCoreAgent, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
+      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, goalCreateBody, loadCoreAgent, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
-      import { clearOwnEngine } from "./own-engine.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -330,6 +334,7 @@
       let memoryRows = []
       let pendingFields = null
       let goalBusy = false
+      let exportBusy = false
       let memoryBusy = false
       let taskKey = 1
 
@@ -389,6 +394,9 @@
       })
       document.querySelector("#goal-confirm-submit").addEventListener("click", () => {
         void confirmGoal()
+      })
+      document.querySelector("#export-core").addEventListener("click", () => {
+        void downloadCoreExport()
       })
       document.querySelector("#memory-form").addEventListener("submit", (event) => {
         event.preventDefault()
@@ -547,7 +555,7 @@
         await postJson(ends.pay + "/api/auth/logout", {}, token)
         localStorage.removeItem(SESSION_KEY)
         sessionStorage.removeItem(ORDER_KEY)
-        clearOwnEngine(localStorage)
+        try { localStorage.removeItem("lingqitu.ownEngine") } catch { /* a private window may refuse the store */ }
         token = ""
         userId = ""
         board = null
@@ -557,6 +565,7 @@
         document.querySelector("#goal-list").replaceChildren()
         document.querySelector("#goals-progress").textContent = "还没有目标。写下标题、描述和成功标准就可以开始。"
         sayGoal("", false)
+        sayExport("", false)
         memoryRows = []
         document.querySelector("#memory-list").replaceChildren()
         document.querySelector("#memories-progress").textContent = "还没有用户级记忆。写下一句明确的事实，它只存在这个账号的云端。"
@@ -869,6 +878,36 @@
         const note = document.querySelector("#goal-note")
         note.textContent = text
         note.classList.toggle("error", Boolean(failed))
+      }
+
+      function sayExport(text, failed) {
+        const note = document.querySelector("#export-note")
+        note.textContent = text
+        note.classList.toggle("error", Boolean(failed))
+      }
+
+      async function downloadCoreExport() {
+        if (!token) return sayExport("请先登录。", true)
+        if (exportBusy) return
+        exportBusy = true
+        try {
+          const result = await exportCoreAgent({ fetchImpl: fetch, payOrigin: ends.pay, token })
+          const file = result.ok ? result.file : null
+          if (!file || !corePackageFile(result.package)) return sayExport(result.message || "网络错误，稍后重试", true)
+          const blob = new Blob([file.text], { type: file.type })
+          const url = URL.createObjectURL(blob)
+          const link = document.createElement("a")
+          link.href = url
+          link.download = file.filename
+          link.hidden = true
+          document.body.append(link)
+          link.click()
+          link.remove()
+          URL.revokeObjectURL(url)
+          sayExport("已下载主助理记录。", false)
+        } finally {
+          exportBusy = false
+        }
       }
 
       function goalChoices() {
