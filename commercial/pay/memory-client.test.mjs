@@ -71,6 +71,14 @@ test("the memory page can show, edit, delete, and disable a row without innerHTM
   }).ok, false);
   assert.equal(memoryEditBody({ content: "改过", type: "fact" }).body.sourceType, undefined);
   assert.equal(memoryEditBody({ content: "改过", type: "fact", sourceType: "verified" }).ok, false);
+  assert.equal(memoryCreateBody({
+    type: "fact", content: "每周一交周报", sourceType: "user", scope: "user", validUntil: "2026-12-31",
+  }).body.validUntil, "2026-12-31");
+  assert.equal(memoryCreateBody({
+    type: "fact", content: "每周一交周报", sourceType: "user", scope: "user", validUntil: "",
+  }).body.validUntil, undefined);
+  assert.equal(memoryEditBody({ content: "改过", type: "fact", validUntil: "" }).body.validUntil, "");
+  assert.equal(memoryEditBody({ content: "改过", type: "fact" }).body.validUntil, undefined);
 
   const view = presentMemories({
     memories: [
@@ -95,4 +103,33 @@ test("the memory page can show, edit, delete, and disable a row without innerHTM
   fillMemoryGoals(document, select, [{ id: GOAL, title: "整理周报" }]);
   assert.equal(select.children[1].textContent, "整理周报");
   assert.equal(select.children[1].value, GOAL);
+});
+
+test("the memory page shows an expiry, a conflict, and a correction", () => {
+  const corrected = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const stale = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const blocked = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const payload = {
+    memories: [
+      { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", type: "preference", content: "喜欢咖啡", sourceType: "user", confidence: "stated", status: "active", scope: "user", conflict: true, notice: "有一条相反的记忆，那条不再当作事实。", createdAt: "2026-11-29T00:00:00.000Z", updatedAt: "2026-11-29T00:00:00.000Z" },
+      { id: blocked, type: "preference", content: "不喜欢咖啡", sourceType: "inference", confidence: "inferred", status: "active", scope: "user", blocked: true, conflict: true, notice: "和另一条记忆相反，不再当作事实。", createdAt: "2026-11-29T00:00:00.000Z", updatedAt: "2026-11-29T00:00:00.000Z" },
+      { id: stale, type: "fact", content: "这个季度在北京", sourceType: "user", confidence: "stated", status: "active", scope: "user", expired: true, validUntil: "2020-01-01T00:00:00.000Z", notice: "已过期，不再当作事实。", createdAt: "2020-01-01T00:00:00.000Z", updatedAt: "2020-01-01T00:00:00.000Z" },
+      { id: corrected, type: "preference", content: "工作时间是上午", sourceType: "user", confidence: "stated", status: "active", scope: "user", notice: "已纠正，原先的推断不再当作事实。", history: [{ content: "喜欢深夜工作", sourceType: "inference", status: "invalid", at: "2026-11-29T00:00:00.000Z" }], createdAt: "2026-11-29T00:00:00.000Z", updatedAt: "2026-11-29T01:00:00.000Z" },
+    ],
+  };
+  const view = presentMemories(payload, []);
+  assert.match(view.progress, /2 条在用，1 条已过期，1 条有冲突/);
+  assert.equal(view.memories.find((row) => row.id === stale).statusLabel, "已过期");
+  assert.equal(view.memories.find((row) => row.id === blocked).statusLabel, "有冲突");
+  assert.equal(view.memories.find((row) => row.id === corrected).revisedFrom, "原先记下的是：喜欢深夜工作（已无效）");
+  const document = documentStub();
+  const list = document.createElement("div");
+  paintMemories(document, list, payload, []);
+  const text = visibleText(list);
+  assert.match(text, /已过期，不再当作事实/);
+  assert.match(text, /和另一条记忆相反，不再当作事实/);
+  assert.match(text, /已纠正，原先的推断不再当作事实/);
+  assert.match(text, /原先记下的是：喜欢深夜工作（已无效）/);
+  assert.match(text, /有效期 2020-01-01/);
+  assert.match(text, /禁止使用/);
 });

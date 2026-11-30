@@ -13,7 +13,7 @@ const TYPE_LABELS = { fact: "事实", preference: "偏好", decision: "决定", 
 const SOURCE_LABELS = { user: "我明确说的", inference: "推断", pending: "待确认", verified: "已核对" };
 const CONFIDENCE_LABELS = { stated: "已说明", inferred: "推断", unconfirmed: "待确认", verified: "已核对" };
 const SCOPE_LABELS = { user: "账号", project: "项目" };
-const STATUS_LABELS = { active: "使用中", disabled: "已停用" };
+const STATUS_LABELS = { active: "使用中", disabled: "已停用", expired: "已过期", conflict: "有冲突" };
 const CONTENT_MAX = 4000;
 const ACTIONS = new Set(["edit", "disable", "enable", "delete"]);
 
@@ -58,6 +58,11 @@ export function memoryCreateBody(input) {
   if (!SOURCES.has(input.sourceType)) return fail("来源不对。");
   if (!SCOPES.has(input.scope)) return fail("作用域不对。");
   const body = { type: input.type, content: content.value, sourceType: input.sourceType, scope: input.scope };
+  if (input.validUntil != null && input.validUntil !== "") {
+    if (typeof input.validUntil !== "string") return fail("有效期不对。");
+    const validUntil = input.validUntil.trim();
+    if (validUntil) body.validUntil = validUntil;
+  }
   if (input.scope === "project") {
     const scopeRef = uuidOf(input.scopeRef);
     if (!scopeRef) return fail("项目不对。");
@@ -79,6 +84,10 @@ export function memoryEditBody(fields) {
     if (!SOURCES.has(source.sourceType)) return fail("来源不对。");
     body.sourceType = source.sourceType;
   }
+  if (Object.hasOwn(source, "validUntil")) {
+    if (source.validUntil != null && source.validUntil !== "" && typeof source.validUntil !== "string") return fail("有效期不对。");
+    body.validUntil = typeof source.validUntil === "string" ? source.validUntil.trim() : "";
+  }
   return { ok: true, body };
 }
 
@@ -96,6 +105,16 @@ export function presentMemory(row, goals) {
   if (!row || typeof row !== "object") return null;
   const titles = new Map((Array.isArray(goals) ? goals : []).map((goal) => [goal.id, goal.title]));
   const scopeRef = uuidOf(row.scopeRef);
+  const expired = row.expired === true;
+  const blocked = row.blocked === true;
+  const status = row.status === "disabled" ? "disabled" : "active";
+  let statusLabel = STATUS_LABELS.active;
+  if (status === "disabled") statusLabel = STATUS_LABELS.disabled;
+  else if (expired) statusLabel = STATUS_LABELS.expired;
+  else if (blocked) statusLabel = STATUS_LABELS.conflict;
+  const prior = Array.isArray(row.history)
+    ? [...row.history].reverse().find((entry) => entry && entry.status === "invalid" && typeof entry.content === "string" && entry.content)
+    : null;
   return {
     id: uuidOf(row.id),
     type: TYPES.has(row.type) ? row.type : "",
@@ -105,12 +124,17 @@ export function presentMemory(row, goals) {
     sourceLabel: label(SOURCE_LABELS, row.sourceType),
     confidence: typeof row.confidence === "string" ? row.confidence : "",
     confidenceLabel: label(CONFIDENCE_LABELS, row.confidence),
-    status: row.status === "disabled" ? "disabled" : "active",
-    statusLabel: row.status === "disabled" ? STATUS_LABELS.disabled : STATUS_LABELS.active,
+    status,
+    statusLabel,
+    expired,
+    blocked,
+    notice: typeof row.notice === "string" ? row.notice : "",
+    revisedFrom: prior ? `原先记下的是：${prior.content}（已无效）` : "",
     scope: row.scope === "project" ? "project" : "user",
     scopeLabel: row.scope === "project" ? SCOPE_LABELS.project : SCOPE_LABELS.user,
     scopeRef,
     projectTitle: scopeRef ? titles.get(scopeRef) || "" : "",
+    validUntil: typeof row.validUntil === "string" ? row.validUntil : "",
     createdAt: typeof row.createdAt === "string" ? row.createdAt : "",
     updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
   };
@@ -119,10 +143,19 @@ export function presentMemory(row, goals) {
 export function presentMemories(payload, goals) {
   const rows = payload && Array.isArray(payload.memories) ? payload.memories : Array.isArray(payload) ? payload : [];
   const memories = rows.map((row) => presentMemory(row, goals)).filter(Boolean);
-  const usable = memories.filter((row) => row.status === "active").length;
-  const progress = memories.length
-    ? `${usable} 条在用，${memories.length - usable} 条已停用。`
-    : "还没有用户级记忆。写下一句明确的事实，它只存在这个账号的云端。";
+  const usable = memories.filter((row) => row.status === "active" && !row.expired && !row.blocked).length;
+  const expired = memories.filter((row) => row.expired).length;
+  const blocked = memories.filter((row) => row.blocked && !row.expired).length;
+  let progress = "还没有用户级记忆。写下一句明确的事实，它只存在这个账号的云端。";
+  if (memories.length && !expired && !blocked) progress = `${usable} 条在用，${memories.length - usable} 条已停用。`;
+  if (memories.length && (expired || blocked)) {
+    const parts = [`${usable} 条在用`];
+    if (expired) parts.push(`${expired} 条已过期`);
+    if (blocked) parts.push(`${blocked} 条有冲突`);
+    const other = memories.length - usable - expired - blocked;
+    if (other > 0) parts.push(`${other} 条已停用`);
+    progress = `${parts.join("，")}。`;
+  }
   return { memories, progress };
 }
 
@@ -150,10 +183,13 @@ export function paintMemories(document, list, payload, goals) {
     if (row.projectTitle) meta.push(row.projectTitle);
     const when = (row.updatedAt || row.createdAt || "").slice(0, 10);
     if (when) meta.push(when);
+    if (row.validUntil) meta.push(`有效期 ${row.validUntil.slice(0, 10)}`);
     card.append(
       element(document, "h3", "", row.content),
       element(document, "p", "meta", meta.filter(Boolean).join(" · ")),
     );
+    if (row.notice) card.append(element(document, "p", "note", row.notice));
+    if (row.revisedFrom) card.append(element(document, "p", "note", row.revisedFrom));
     if (row.id) {
       const actions = element(document, "div", "row");
       actions.append(

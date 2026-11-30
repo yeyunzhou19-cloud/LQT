@@ -92,8 +92,8 @@
  * unavailable and does not fetch. Reply text does not complete the task.
  * These goal routes do not grant quota and do not call the model router.
  * GET /api/core-agent/export returns that signed-in account's package: identity, goals,
- * milestones, and task history. The file is the response. It is not mailed.
- * Memories, payment credentials, engine keys, and mail settings are not in it.
+ * milestones, task history, and that account's memories. The file is the response. It is not mailed.
+ * Passwords, keys, tokens, engine keys, and mail settings are left out. A secret-shaped memory is omitted.
  * User-level memories are rows on that same core agent. A verified task result is stored
  * in the goal's scope. After account deletion, audit, task history, and the backup stay
  * for seven days. */
