@@ -161,8 +161,10 @@ it("web and a paired desktop share one core agent and one real runtime task", as
     model: "op-5-5",
   }, auth, clock);
   expect(chat.status).toBe(200);
-  expect(chat.body.task.status).toBe("verifying");
+  expect(chat.body.task.status).toBe("waiting_approval");
   expect(chat.body.performed).toBe(false);
+  expect(chat.body.task.status).not.toBe("completed");
+  expect(chat.body.next.kind).toBe("confirm");
   expect(chat.body.execution.verified).toBe(false);
   expect(chat.body.execution.runtimeAssignmentId).toMatch(UUID);
   expect(JSON.stringify(chat.body).includes("任务已经完成")).toBe(false);

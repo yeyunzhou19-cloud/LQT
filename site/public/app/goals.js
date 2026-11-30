@@ -348,6 +348,13 @@ function locationLabel(execution) {
   return "";
 }
 
+function stepReason(row) {
+  const reason = row?.execution?.next?.reason;
+  if (typeof reason !== "string") return "";
+  const text = reason.trim();
+  return text.length > 200 ? text.slice(0, 200) : text;
+}
+
 function presentTask(row, depth) {
   const issued = issuedExecution(row);
   const status = shownTaskStatus(row);
@@ -360,6 +367,7 @@ function presentTask(row, depth) {
     statusLabel: taskStatusLabel(status),
     depth,
     pending: locationLabel(issued),
+    step: stepReason(row),
     parentTaskId: typeof row.parentTaskId === "string" ? row.parentTaskId : "",
   };
 }
@@ -670,7 +678,7 @@ function renderTask(document, task) {
     box.dataset.item = task.id;
     box.dataset.kind = "task";
   }
-  const meta = task.pending ? `${task.statusLabel} · ${task.pending}` : task.statusLabel;
+  const meta = [task.statusLabel, task.pending, task.step].filter(Boolean).join(" · ");
   box.append(
     element(document, "h3", "", task.title),
     element(document, "p", "meta", meta),
@@ -680,6 +688,7 @@ function renderTask(document, task) {
   if (task.id) {
     const run = element(document, "div", "row");
     run.append(
+      actionButton(document, "task", task.id, "authorize", "授权"),
       actionButton(document, "task", task.id, "dispatch", "派发"),
       actionButton(document, "task", task.id, "execution", "查看执行"),
       actionButton(document, "task", task.id, "stop-run", "停止"),
@@ -777,6 +786,8 @@ function interpret(sent) {
     message: typeof payload.message === "string" ? publicNote(payload.message) : "",
     performed: payload.performed === true,
     execution: payload.execution ?? null,
+    next: payload.next ?? null,
+    authorization: payload.authorization ?? null,
     notify: payload.notify ?? null,
     coreAgent: payload.coreAgent ?? null,
     goal: payload.goal ?? null,
@@ -865,6 +876,23 @@ export function postCoreEdit({ fetchImpl, payOrigin, token, kind, id, fields }) 
 function taskRunPath(id, leaf) {
   const key = uuidOf(id);
   return key ? `/api/core-agent/tasks/${key}/${leaf}` : "";
+}
+
+const NOD_ACTIONS = new Set(["spend", "send", "delete", "pay", "outbound", "publish", "remove"]);
+
+export function authorizeTask({ fetchImpl, payOrigin, token, capability, action, resourceScope, decisionMode }) {
+  if (typeof capability !== "string" || !capability || typeof action !== "string" || !action || NOD_ACTIONS.has(action)) {
+    return Promise.resolve({ ok: false, message: "这一步要单独点头。", status: 0 });
+  }
+  if (typeof resourceScope !== "string" || !resourceScope.startsWith("tasks/") || resourceScope.includes("..")) {
+    return Promise.resolve({ ok: false, message: "授权范围不对。", status: 0 });
+  }
+  return callCore(fetchImpl, payOrigin, token, "POST", "/api/core-agent/grants", {
+    capability,
+    action,
+    resourceScope,
+    decisionMode: decisionMode === "edits" || decisionMode === "auto" || decisionMode === "full" ? decisionMode : "ask",
+  });
 }
 
 export function dispatchTask({ fetchImpl, payOrigin, token, taskId, capabilityId, action }) {

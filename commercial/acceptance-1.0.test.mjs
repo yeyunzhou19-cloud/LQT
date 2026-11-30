@@ -818,8 +818,10 @@ test("the pay process injects the company hosted call and leaves converse unavai
     capabilityId: "company-hosted-chat", action: "converse",
   }, auth, clock);
   assert.equal(answered.status, 200);
-  assert.equal(answered.body.task.status, "verifying");
+  assert.equal(answered.body.task.status, "waiting_approval");
   assert.equal(answered.body.performed, false);
+  assert.notEqual(answered.body.task.status, "completed");
+  assert.equal(answered.body.next.kind, "confirm");
   assert.equal(JSON.stringify(answered.body).includes("只记回复"), false);
   assert.equal(seen.length, 1);
   const host = new URL(seen[0].url).hostname;
@@ -882,7 +884,9 @@ test("scenario F marks an offline local environment and requires authorization b
   assert.equal(moved.status, 200);
   assert.equal(calls, 1);
   assert.equal(moved.body.performed, false);
-  assert.equal(moved.body.task.status, "verifying");
+  assert.equal(moved.body.task.status, "waiting_approval");
+  assert.notEqual(moved.body.task.status, "completed");
+  assert.equal(moved.body.next.kind, "confirm");
   assert.equal(moved.body.execution.location, "cloud");
   assert.notEqual(moved.body.task.status, "completed");
   assert.equal(JSON.stringify(moved.body).includes("只在授权之后"), false);

@@ -167,6 +167,36 @@ export function reconcileAssignment(runtimeDbPath: string, userId: string, assig
   return row ? viewOf(live.store, assignmentId, row.rootId, location) : null;
 }
 
+function storedEvidence(value: TurnEvidence | null): TurnEvidence | null {
+  if (!value) return null;
+  const evidence: TurnEvidence = {};
+  for (const key of ["toolCalls", "okToolCalls", "commands"] as const) {
+    const number = value[key];
+    if (typeof number === "number" && Number.isInteger(number) && number >= 0 && number <= 10000) evidence[key] = number;
+  }
+  if (Array.isArray(value.filesChanged)) {
+    const files = value.filesChanged.filter((item) => typeof item === "string" && item.length > 0 && item.length <= 200 && !item.startsWith("/") && !item.includes("..") && !item.includes("\\") && !item.includes("\0"));
+    if (files.length) evidence.filesChanged = files.slice(0, 20);
+  }
+  if (!evidence.toolCalls && !evidence.okToolCalls && !evidence.commands && !evidence.filesChanged?.length) return null;
+  return evidence;
+}
+
+/** Writes evidence a desktop or tool host already observed onto that assignment. */
+export function recordAssignmentEvidence(runtimeDbPath: string, userId: string, assignmentId: string, evidence: TurnEvidence | null, location: "cloud" | "local"): ExecutionView | null {
+  let path: string;
+  try { path = runtimePath(runtimeDbPath, userId); } catch { return null; }
+  if (!USER_ID.test(assignmentId)) return null;
+  const live = liveRuntime(path);
+  const row = live.store.get(assignmentId);
+  if (!row) return null;
+  const clean = storedEvidence(evidence);
+  if (clean) row.evidence = clean;
+  else delete row.evidence;
+  live.store.update(row, { kind: "progress", at: Date.now(), detail: clean ? "evidence" : "no evidence" });
+  return viewOf(live.store, assignmentId, row.rootId, location === "cloud" ? "cloud" : "local");
+}
+
 export function readAssignment(runtimeDbPath: string, userId: string, assignmentId: string, location: "cloud" | "local"): ExecutionView | null {
   let path: string;
   try { path = runtimePath(runtimeDbPath, userId); } catch { return null; }

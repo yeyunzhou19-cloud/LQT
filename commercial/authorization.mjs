@@ -158,6 +158,34 @@ export function revokeGrant(tables, userId, grantId, now) {
   return { status: 200, body: { ok: true, grant: publicGrant(row) } };
 }
 
+const STEP_KINDS = new Set(["await_evidence", "confirm", "approval", "authorize", "dispatch", "blocked", "done"]);
+
+/** The next step a client can show. Counts and secrets are not part of it. */
+export function publicStep(step) {
+  if (!step || typeof step !== "object") return null;
+  if (!STEP_KINDS.has(step.kind)) return null;
+  const view = { kind: step.kind };
+  if (typeof step.reason === "string") {
+    const reason = step.reason.trim();
+    if (reason && reason.length <= 200 && !SECRET_KEY.test(reason)) view.reason = reason;
+  }
+  if (typeof step.taskId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(step.taskId)) {
+    view.taskId = step.taskId.toLowerCase();
+  }
+  if (typeof step.capability === "string") {
+    const capability = step.capability.trim();
+    if (capability && capability.length <= 96 && !SECRET_KEY.test(capability)) view.capability = capability;
+  }
+  if (typeof step.action === "string") {
+    const action = step.action.trim();
+    if (action && action.length <= 80 && !SECRET_KEY.test(action)) view.action = action;
+  }
+  if (typeof step.resourceScope === "string" && step.resourceScope.startsWith("tasks/") && !step.resourceScope.includes("..") && step.resourceScope.length <= 200) {
+    view.resourceScope = step.resourceScope;
+  }
+  return view;
+}
+
 export function publicGrant(row) {
   if (!row) return null;
   return {

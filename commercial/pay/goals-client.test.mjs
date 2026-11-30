@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { handlePay, loadPayState, savePayState } from "./server.mjs";
+import { authorizeTask } from "../../site/public/app/dispatch.js";
 import {
   createGoal,
   editBody,
@@ -254,6 +255,8 @@ test("the goal view shows the task structure and not an agent count", () => {
   assert.ok(buttons(list).includes("goal:pause"));
   assert.ok(buttons(list).includes("goal:complete"));
   assert.ok(buttons(list).includes("task:archive"));
+  assert.ok(buttons(list).includes("task:authorize"));
+  assert.ok(buttons(list).includes("task:dispatch"));
   assert.ok(buttons(list).includes("milestone:resume"));
   let childMargin = "";
   walk(list, (item) => {
@@ -458,4 +461,51 @@ test("a signed-in page can create, reread, and change a goal, and a signed-out p
   }
   assert.equal(calls.every((call) => call.origin === PAY && call.path.startsWith("/api/core-agent")), true);
   assert.equal(calls.some((call) => call.path === "/api/chat"), false);
+});
+
+test("the page can authorize work and then dispatch, and a nod is not a grant", async () => {
+  const page = readFileSync(new URL("../../site/public/app/index.html", import.meta.url), "utf8");
+  assert.match(page, /action === "authorize"/);
+  assert.match(page, /capability: "desktop-runtime", action: "work"/);
+  assert.equal(page.includes('action: "spend"'), false);
+  assert.equal(page.includes('action: "send"'), false);
+  assert.equal(page.includes('action: "delete"'), false);
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(String(url));
+    calls.push({ path: parsed.pathname, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, grant: { id: "g1" } }), { status: 200 });
+  };
+  const taskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const token = "ab".repeat(32);
+  const refused = await authorizeTask({ fetchImpl, payOrigin: PAY, token, capability: "desktop-runtime", action: "spend", resourceScope: `tasks/${taskId}.txt` });
+  assert.equal(refused.ok, false);
+  assert.equal(calls.length, 0);
+  const granted = await authorizeTask({
+    fetchImpl, payOrigin: PAY, token, capability: "desktop-runtime", action: "work", resourceScope: `tasks/${taskId}.txt`, decisionMode: "ask",
+  });
+  assert.equal(granted.ok, true);
+  assert.equal(calls[0].path, "/api/core-agent/grants");
+  assert.deepEqual(calls[0].body, {
+    capability: "desktop-runtime", action: "work", resourceScope: `tasks/${taskId}.txt`, decisionMode: "ask",
+  });
+  const document = documentStub();
+  const list = document.createElement("div");
+  paintGoals(document, list, {
+    goals: [{
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "整理周报", description: "描述", successCriteria: "标准", status: "active",
+      tasks: [{
+        id: taskId, title: "收集材料", brief: "列出", doneWhen: "有来源", status: "verifying",
+        runtimeAssignmentId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        execution: {
+          runtimeAssignmentId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          location: "local", verified: false, status: "completed",
+          next: { kind: "await_evidence", reason: "等待已配对桌面回写执行证据。" },
+        },
+      }],
+    }],
+  });
+  assert.match(visibleText(list), /等待已配对桌面回写执行证据/);
+  assert.ok(buttons(list).includes("task:authorize"));
 });
