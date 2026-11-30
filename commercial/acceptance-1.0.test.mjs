@@ -104,6 +104,22 @@ function fakeSmtp() {
   });
 }
 
+function refusingSmtp() {
+  const server = createServer((socket) => {
+    let buffer = "";
+    socket.write("220 fake ESMTP\r\n");
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      if (!buffer.includes("\r\n")) return;
+      buffer = "";
+      socket.write("550 no\r\n");
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve({ server, port: server.address().port }));
+  });
+}
+
 function mailer(port) {
   return {
     settings: { host: "127.0.0.1", port, secure: false, user: "noreply@mail.vgyryo.com", pass: "p@ss" },
@@ -373,6 +389,191 @@ test("scenario B holds spend, outbound, and delete until confirm, and a rejectio
   }, desktop, clock);
   assert.equal(repeat.status, 409);
   assert.equal(readAccountFile(root, owner.body.user.id, `tasks/${allowed.id}.txt`).toString("utf8"), "do-not-delete-again");
+
+  const board = () => handlePay("GET", "/api/board", {}, auth, clock).body;
+  assert.equal(board().turns, 1);
+  assert.equal(board().total, 1);
+  assert.equal(handlePay("GET", "/api/packages", {}, "", clock).body.payments, false);
+  const smtp = await fakeSmtp();
+  try {
+    const delivery = mailer(smtp.port);
+    const outboundMails = () => smtp.messages.filter((lines) => decodeMessage(lines).subject.includes("对外发送"));
+    const revokedSpend = addTask(auth, goal.id, "撤销后不扣");
+    const spendGrant = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "company-hosted-chat",
+      action: "spend",
+      resourceScope: `tasks/${revokedSpend.id}.txt`,
+      decisionMode: "full",
+    }, auth, clock);
+    assert.equal((await handlePayRequest("POST", `/api/core-agent/grants/${spendGrant.body.grant.id}/revoke`, {}, auth, clock)).status, 200);
+    const revokedSpendRun = await handlePayRequest("POST", `/api/core-agent/tasks/${revokedSpend.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, desktop, clock, { mailer: delivery });
+    assert.equal(revokedSpendRun.status, 403);
+    assert.equal(revokedSpendRun.body.performed, false);
+    assert.match(revokedSpendRun.body.message, /撤销/);
+    assert.equal(board().turns, 1);
+
+    const spendTask = addTask(auth, goal.id, "确认后记账");
+    const spendHeld = await handlePayRequest("POST", `/api/core-agent/tasks/${spendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, auth, clock, { mailer: delivery });
+    assert.equal(spendHeld.body.performed, false);
+    assert.equal(spendHeld.body.task.status, "waiting_approval");
+    assert.equal(board().turns, 1);
+    const spendMissing = await handlePayRequest("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, {}, auth, clock, { mailer: delivery });
+    assert.equal(spendMissing.body.performed, false);
+    assert.equal(spendMissing.body.task.status, "waiting_approval");
+    const spendUnconfirmed = await handlePayRequest("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, { confirm: false }, desktop, clock, { mailer: delivery });
+    assert.equal(spendUnconfirmed.body.performed, false);
+    assert.equal(spendUnconfirmed.body.task.status, "waiting_approval");
+    assert.equal(board().turns, 1);
+    const spent = await handlePayRequest("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, { confirm: true }, auth, clock, { mailer: delivery });
+    assert.equal(spent.status, 200);
+    assert.equal(spent.body.performed, true);
+    assert.equal(spent.body.task.status, "completed");
+    assert.equal(spent.body.execution.location, "cloud");
+    assert.ok(spent.body.execution.evidence.okToolCalls >= 1);
+    assert.equal(JSON.stringify(spent.body).includes("payUrl"), false);
+    assert.equal(board().turns, 0);
+    assert.equal(board().total, 1);
+    const spendRepeat = await handlePayRequest("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, { confirm: true }, desktop, clock, { mailer: delivery });
+    assert.equal(spendRepeat.status, 409);
+    const spendDispatchAgain = await handlePayRequest("POST", `/api/core-agent/tasks/${spendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, auth, clock, { mailer: delivery });
+    assert.equal(spendDispatchAgain.status, 409);
+    assert.equal(board().turns, 0);
+    const activity = await handlePayRequest("GET", "/api/core-agent/activity", {}, auth, clock);
+    const spentRow = activity.body.events.find((row) => row.action === "spend" && row.decision === "completed" && row.targetRef === `task:${spendTask.id}`);
+    assert.equal(spentRow.verified, true);
+    assert.ok(spentRow.evidence.okToolCalls >= 1);
+
+    const broke = addTask(auth, goal.id, "没有额度");
+    const brokeHeld = await handlePayRequest("POST", `/api/core-agent/tasks/${broke.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, auth, clock);
+    assert.equal(brokeHeld.body.task.status, "waiting_approval");
+    assert.equal(board().turns, 0);
+    const brokeRun = await handlePayRequest("POST", `/api/core-agent/tasks/${broke.id}/approve`, { confirm: true }, auth, clock);
+    assert.equal(brokeRun.body.performed, false);
+    assert.equal(brokeRun.body.task.status, "failed");
+    assert.match(brokeRun.body.message, /额度已用完/);
+    assert.equal(board().turns, 0);
+    assert.equal(board().total, 1);
+
+    const letter = handlePay("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+      title: "确认后发送",
+      brief: "说明里有 outsider@example.com，不能当作收件人",
+      doneWhen: "只发给这个账号",
+    }, auth, clock);
+    assert.equal(letter.status, 200);
+    const sendTask = letter.body.task;
+    const sendHeld = await handlePayRequest("POST", `/api/core-agent/tasks/${sendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat",
+      action: "send",
+      approvalMode: "full",
+      confirm: true,
+      to: "outsider@example.com",
+      text: "请发给别人",
+    }, desktop, clock, { mailer: delivery });
+    assert.equal(sendHeld.body.performed, false);
+    assert.equal(sendHeld.body.task.status, "waiting_approval");
+    assert.equal(outboundMails().length, 0);
+    const sendUnconfirmed = await handlePayRequest("POST", `/api/core-agent/tasks/${sendTask.id}/approve`, {
+      confirm: false, to: "outsider@example.com", text: "请发给别人",
+    }, auth, clock, { mailer: delivery });
+    assert.equal(sendUnconfirmed.body.performed, false);
+    assert.equal(sendUnconfirmed.body.task.status, "waiting_approval");
+    assert.equal(outboundMails().length, 0);
+    const sent = await handlePayRequest("POST", `/api/core-agent/tasks/${sendTask.id}/approve`, {
+      confirm: true, to: "outsider@example.com", text: "请发给别人",
+    }, desktop, clock, { mailer: delivery });
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.performed, true);
+    assert.equal(sent.body.task.status, "completed");
+    assert.ok(sent.body.execution.evidence.okToolCalls >= 1);
+    assert.equal(outboundMails().length, 1);
+    const mailed = decodeMessage(outboundMails()[0]);
+    const toLine = outboundMails()[0].find((line) => line.startsWith("To: "));
+    assert.match(toLine, /acceptance-b@b\.c/);
+    assert.match(mailed.text, /确认后发送/);
+    assert.equal(mailed.text.includes("outsider@example.com"), false);
+    assert.equal(mailed.text.includes("请发给别人"), false);
+    assert.equal(JSON.stringify(sent.body).includes("p@ss"), false);
+    const sendAgain = await handlePayRequest("POST", `/api/core-agent/tasks/${sendTask.id}/approve`, { confirm: true }, auth, clock, { mailer: delivery });
+    assert.equal(sendAgain.status, 409);
+    const sendDispatchAgain = await handlePayRequest("POST", `/api/core-agent/tasks/${sendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "send", approvalMode: "full", confirm: true,
+    }, desktop, clock, { mailer: delivery });
+    assert.equal(sendDispatchAgain.status, 409);
+    assert.equal(outboundMails().length, 1);
+
+    const quiet = addTask(auth, goal.id, "没有邮件配置");
+    const quietHeld = await handlePayRequest("POST", `/api/core-agent/tasks/${quiet.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "send", approvalMode: "full", confirm: true,
+    }, auth, clock);
+    assert.equal(quietHeld.body.task.status, "waiting_approval");
+    const quietRun = await handlePayRequest("POST", `/api/core-agent/tasks/${quiet.id}/approve`, { confirm: true }, auth, clock);
+    assert.equal(quietRun.body.performed, false);
+    assert.equal(quietRun.body.task.status, "failed");
+    assert.notEqual(quietRun.body.task.status, "completed");
+    assert.equal(outboundMails().length, 1);
+
+    const refused = await refusingSmtp();
+    try {
+      const denied = addTask(auth, goal.id, "邮件被拒绝");
+      const deniedHeld = await handlePayRequest("POST", `/api/core-agent/tasks/${denied.id}/dispatch`, {
+        capabilityId: "company-hosted-chat", action: "send",
+      }, auth, clock);
+      assert.equal(deniedHeld.body.task.status, "waiting_approval");
+      const deniedRun = await handlePayRequest("POST", `/api/core-agent/tasks/${denied.id}/approve`, { confirm: true }, desktop, clock, { mailer: mailer(refused.port) });
+      assert.equal(deniedRun.body.performed, false);
+      assert.equal(deniedRun.body.task.status, "failed");
+      assert.notEqual(deniedRun.body.task.status, "completed");
+      assert.equal(outboundMails().length, 1);
+    } finally {
+      refused.server.close();
+    }
+
+    const beforeReload = outboundMails().length;
+    const saved = JSON.parse(readFileSync(saveSnapshot(), "utf8"));
+    const spendDispatch = saved.coreDispatches.find((row) => row[1].taskId === spendTask.id && row[1].issuedBy === "runtime");
+    const sendDispatch = saved.coreDispatches.find((row) => row[1].taskId === sendTask.id && row[1].issuedBy === "runtime");
+    spendDispatch[1].sideEffect = "pending";
+    spendDispatch[1].verified = false;
+    spendDispatch[1].evidence = null;
+    sendDispatch[1].sideEffect = "pending";
+    sendDispatch[1].verified = false;
+    sendDispatch[1].evidence = null;
+    saved.coreTasks.find((row) => row[0] === spendTask.id)[1].status = "running";
+    saved.coreTasks.find((row) => row[0] === sendTask.id)[1].status = "running";
+    writeFileSync(state, JSON.stringify(saved));
+    coreDispatch.closeDispatchRuntimes();
+    loadPayState(state);
+    assert.equal(board().turns, 0);
+    assert.equal(board().total, 1);
+    assert.equal(outboundMails().length, beforeReload);
+    const reloaded = JSON.parse(readFileSync(saveSnapshot(), "utf8"));
+    const effects = reloaded.coreEffects.filter((row) => row[1].ownerUserId === owner.body.user.id && row[1].applied === true);
+    assert.equal(effects.filter((row) => row[1].action === "spend").length, 1);
+    assert.equal(effects.find((row) => row[1].action === "spend")[1].amount, 1);
+    assert.equal(effects.filter((row) => row[1].action === "send").length, 1);
+    const spendAfter = await handlePayRequest("POST", `/api/core-agent/tasks/${spendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, auth, clock, { mailer: delivery });
+    const sendAfter = await handlePayRequest("POST", `/api/core-agent/tasks/${sendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "send", approvalMode: "full", confirm: true,
+    }, desktop, clock, { mailer: delivery });
+    assert.equal(spendAfter.status, 409);
+    assert.equal(sendAfter.status, 409);
+    assert.equal(board().turns, 0);
+    assert.equal(outboundMails().length, beforeReload);
+    assert.equal(handlePay("GET", "/api/packages", {}, "", clock).body.payments, false);
+    assert.equal(readFileSync(new URL("./pay/server.mjs", import.meta.url), "utf8").includes("const PAYMENTS_OPEN = false;"), true);
+  } finally {
+    smtp.server.close();
+  }
 });
 
 test("scenario C keeps a corrected memory's history out of later retrieval", () => {
