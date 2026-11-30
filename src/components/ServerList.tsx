@@ -6,6 +6,7 @@ import { Check, Cloud, Copy, Laptop, Plus, Trash2, X } from "lucide-react";
 import { serverTransport } from "../../electron/server-address.mjs";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
 import { cloudColor } from "@/lib/cloud-look";
+import { companyDesktop } from "@/lib/company-desktop";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { OwnServerLink, RailSheet } from "./PlaceAddSheet";
@@ -46,7 +47,7 @@ function CopyAddress({ origin, name }: { origin: string; name: string }) {
 }
 
 /** One row's status line, with at most one button. */
-function StatusLine({ status, onTryNow, onPairAgain, onEdit }: { status: ServerStatus | undefined; onTryNow: () => void; onPairAgain: () => void; onEdit: () => void }) {
+function StatusLine({ status, onTryNow, onPairAgain, onEdit, allowConnect }: { status: ServerStatus | undefined; onTryNow: () => void; onPairAgain: () => void; onEdit: () => void; allowConnect: boolean }) {
   if (!status || status.state === "connected") return null;
   const action = (label: string, run: () => void) => <button type="button" onClick={run} className="ml-2 font-medium text-accent-text hover:underline">{label}</button>;
   const text = status.state === "checking" ? t("servers.state.checking")
@@ -57,8 +58,8 @@ function StatusLine({ status, onTryNow, onPairAgain, onEdit }: { status: ServerS
   return <div data-server-state={status.state} className={blocked || status.state === "cantReach" ? "text-[12px] text-danger" : "text-[12px] text-ink-secondary"}>
     {text}
     {status.state === "cantReach" && action(t("servers.tryNow"), onTryNow)}
-    {status.state === "signedOut" && action(t("servers.pairAgain"), onPairAgain)}
-    {status.state === "insecure" && action(t("servers.editAddress"), onEdit)}
+    {allowConnect && status.state === "signedOut" && action(t("servers.pairAgain"), onPairAgain)}
+    {allowConnect && status.state === "insecure" && action(t("servers.editAddress"), onEdit)}
   </div>;
 }
 
@@ -80,6 +81,7 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
   onSwitch: (id: string) => void; onForget: (id: string) => void; onComputerAccess: (id: string) => void; onShare?: (id: string, on: boolean) => void;
 }) {
   const bridge = window.ogb?.environments;
+  const allowConnect = !companyDesktop();
   const [statuses, setStatuses] = useState<ServerStatus[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -112,12 +114,12 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-medium text-ink">{entry.name}</div>
               <div data-server-where className="break-all text-[12px] text-ink-secondary">{where}</div>
-              <StatusLine status={status} onTryNow={() => void bridge?.retry?.(entry.id)} onPairAgain={() => pairAgain(entry)} onEdit={() => editAddress(entry)} />
+              <StatusLine status={status} allowConnect={allowConnect} onTryNow={() => void bridge?.retry?.(entry.id)} onPairAgain={() => pairAgain(entry)} onEdit={() => editAddress(entry)} />
             </div>
             {active ? <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-secondary"><Check size={13} />{t("servers.current")}</span> :
               <button type="button" disabled={busy} aria-label={t("servers.switchTo", { name: entry.name })} onClick={() => onSwitch(entry.id)}
                 className="rounded-md px-2 py-1.5 text-[12px] text-ink hover:bg-control disabled:opacity-50">{t("servers.switch")}</button>}
-            {byHand(entry) && status?.state !== "signedOut" && <button type="button" disabled={busy} onClick={() => pairAgain(entry)}
+            {allowConnect && byHand(entry) && status?.state !== "signedOut" && <button type="button" disabled={busy} onClick={() => pairAgain(entry)}
               className="rounded-md px-2 py-1.5 text-[12px] text-ink hover:bg-control disabled:opacity-50">{t("servers.pairAgain")}</button>}
             {entry.id !== "local" && !entry.home && !entry.cloud && !share && sharingOffered && <button type="button" disabled={busy} aria-label={t("servers.computerAccessFor", { name: entry.name })} onClick={() => onComputerAccess(entry.id)} className="rounded-md px-2 py-1.5 text-[12px] text-ink hover:bg-control">{t("servers.computerAccess")}</button>}
             {byHand(entry) && <CopyAddress origin={entry.origin!} name={entry.name} />}
@@ -129,9 +131,9 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
         </li>;
       })}
     </ul>
-    <button type="button" data-server-connect disabled={busy} onClick={() => setSheet({ address: "", locked: false, title: t("connect.title") })}
-      className="mt-3 flex w-fit items-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-accent-ink disabled:opacity-50"><Plus size={14} />{t("connect.title")}</button>
-    {sheet && <RailSheet focusKey={sheet.locked ? "pair-again" : "connect"} onClose={() => setSheet(null)}>
+    {allowConnect && <button type="button" data-server-connect disabled={busy} onClick={() => setSheet({ address: "", locked: false, title: t("connect.title") })}
+      className="mt-3 flex w-fit items-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-accent-ink disabled:opacity-50"><Plus size={14} />{t("connect.title")}</button>}
+    {allowConnect && sheet && <RailSheet focusKey={sheet.locked ? "pair-again" : "connect"} onClose={() => setSheet(null)}>
       <OwnServerLink onBack={null} onConnected={() => setSheet(null)} start={sheet} />
     </RailSheet>}
   </>;

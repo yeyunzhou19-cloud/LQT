@@ -100,6 +100,15 @@ test("renderer links and redirects cannot switch onto the local or another saved
   assert.equal(env.workspaceNavigationAllowed("https://acme.example", switched, local), false);
 });
 
+test("the company desktop's workspace menu does not offer connecting a server", () => {
+  const state = { environments: [{ id: "cloud", name: "My Cloud", origin: "https://acme.example" }, { id: "office", name: "Office", origin: "https://office.example" }], activeId: "local" };
+  const items = env.workspaceMenuTemplate(state, { onSwitch() {}, onForget() {}, onAddCloud() {} });
+  assert.equal(items.some((item) => item.id === "workspace-connect"), false);
+  assert.equal(items.some((item) => /Connect to a server|own server/i.test(item.label ?? "")), false);
+  assert.equal(items.find((item) => item.id === "workspace-local").label, "This computer");
+  assert.equal(items.find((item) => item.id === "workspace-add-cloud").label, "Add a Cloud…");
+});
+
 test("native workspace choices use saved IDs and connect opens settings without changing state", () => {
   const state = { environments: [{ id: "cloud", name: "Acme", origin: "https://acme.example" }], activeId: "cloud" };
   const calls = [];

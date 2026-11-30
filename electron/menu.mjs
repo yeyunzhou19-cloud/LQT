@@ -71,8 +71,8 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {({ id: string, name: string, origin: string } | { id: string, name: string, kind: "local", dataDir: string })[]} input.environments
  * @param {string} input.activeId  "local" or an environment id
  * @param {(id: string) => void} input.onSwitch
- * @param {() => void} input.onAddFromClipboard
- * @param {() => void} input.onConnect
+ * @param {() => void} [input.onAddFromClipboard] Absent on the packaged company desktop: it does not add a privately hosted server.
+ * @param {() => void} [input.onConnect] Absent on the packaged company desktop.
  * @param {(id: string) => void} input.onForget
  * @param {() => void} input.onOpenSettings
  * @param {() => void} input.onOrganizationSignIn
@@ -94,7 +94,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
       { type: "separator" },
       ...others.map((e) => ({ label: `${e.name} — ${new URL(e.origin).host}`, type: "radio", checked: e.id === activeId, click: () => onSwitch(e.id) })),
       { type: "separator" },
-      { label: t("native.menu.addFromLink"), click: () => onAddFromClipboard() },
+      ...(onAddFromClipboard ? [{ label: t("native.menu.addFromLink"), click: () => onAddFromClipboard() }] : []),
       { label: away ? t("native.menu.forgetNamed", { name: active.name }) : t("native.menu.forgetServer"), enabled: away, click: () => away && onForget(active.id) },
     ],
   };
@@ -111,8 +111,8 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
       ...(onAddCloud ? [{ id: "add-cloud", label: t("native.menu.addCloud"), click: () => onAddCloud() }] : []),
       { type: "separator" },
       { id: "organization-sign-in", label: t("native.menu.orgSignIn"), click: onOrganizationSignIn },
-      { label: t("native.menu.connect"), click: onConnect },
-      { label: t("native.menu.addFromLink"), click: () => onAddFromClipboard() },
+      ...(onConnect ? [{ label: t("native.menu.connect"), click: onConnect }] : []),
+      ...(onAddFromClipboard ? [{ label: t("native.menu.addFromLink"), click: () => onAddFromClipboard() }] : []),
       {
         label: active ? t("native.menu.forgetNamed", { name: active.name }) : t("native.menu.forgetServer"),
         enabled: Boolean(active),

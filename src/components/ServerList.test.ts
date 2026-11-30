@@ -78,6 +78,21 @@ it("the update note shows only for a server behind this app, with the command th
   expect(updateCommand("global", "0.1.147")).toBe("npm install -g lingqitu@0.1.147");
 });
 
+it("the company desktop lists a saved server and does not offer connecting another", async () => {
+  Object.assign(window, { ogb: { environments, workspaces, app: { version: "0.1.152", ownPage: true, companyDesktop: true } } });
+  await mount();
+  expect(host.querySelector("[data-server-connect]")).toBeNull();
+  expect(host.textContent).not.toContain("Connect to a server");
+  expect(buttonIn(row("mac"), "Pair again")).toBeUndefined();
+  expect(buttonIn(row("open"), "Edit address")).toBeUndefined();
+  expect(buttonIn(row("vps"), "Pair again")).toBeUndefined();
+  expect(row("vps").querySelector("[data-server-where]")?.textContent).toBe("lingqitu.example.com · HTTPS");
+  expect(buttonIn(row("mini"), "Try now")).toBeTruthy();
+  await click(buttonIn(row("vps"), "Remove hetzner-1"));
+  expect(props.onForget).toHaveBeenCalledWith("vps");
+  expect(document.querySelector('[data-place-add="own-server"]')).toBeNull();
+});
+
 it("Pair again opens the Connect sheet with the address locked and the code field ready; Remove only asks main", async () => {
   await mount();
   await click(buttonIn(row("mac").querySelector("[data-server-state]")!, "Pair again"));

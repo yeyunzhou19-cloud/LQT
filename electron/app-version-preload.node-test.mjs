@@ -19,10 +19,12 @@ function app(origin, argv = [`--lingqitu-local-origin=${LOCAL}`, "--lingqitu-com
 }
 
 test("every page in the window learns this app's own version, and only this computer's page counts as this app's own", () => {
-  assert.deepEqual(app(LOCAL), { version: "0.1.127", ownPage: true });
-  assert.deepEqual(app("https://bots.example.test"), { version: "0.1.127", ownPage: false }, "a server added in the Server menu");
-  assert.deepEqual(app("https://home-7f3k2.fly.dev"), { version: "0.1.127", ownPage: false }, "My Cloud");
-  assert.equal(app(LOCAL, [`--lingqitu-local-origin=${LOCAL}`]).version, "", "no version passed: About keeps the page's own");
+  assert.deepEqual(app(LOCAL), { version: "0.1.127", ownPage: true, companyDesktop: true });
+  assert.deepEqual(app("https://bots.example.test"), { version: "0.1.127", ownPage: false, companyDesktop: true }, "a server added in the Server menu");
+  assert.deepEqual(app("https://home-7f3k2.fly.dev"), { version: "0.1.127", ownPage: false, companyDesktop: true }, "My Cloud");
+  const unpackaged = app(LOCAL, [`--lingqitu-local-origin=${LOCAL}`]);
+  assert.equal(unpackaged.version, "", "no version passed: About keeps the page's own");
+  assert.equal(unpackaged.companyDesktop, false);
 });
 
 test("main passes the app's version to the window it opens", () => {

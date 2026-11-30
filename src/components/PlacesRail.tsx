@@ -19,6 +19,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed } from "@/lib/chrome-rail";
+import { companyDesktop } from "@/lib/company-desktop";
 import { computerName, editLocal, makeHome, placeInitials, recolorPlace, removeLocal, removePlace, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
@@ -36,14 +37,14 @@ const tileRadius = (size: number) => Math.round(size * 0.3);
 /** A tile's words for its tooltip and a screen reader: the place, and what it is doing now. A server of the person's
  * own that signed in with their account says so, whether it is online, and why there is nothing to open when it is only
  * reachable on its own network. */
-export function placeLabel(place: RailPlace, now = Date.now()): string {
+export function placeLabel(place: RailPlace, now = Date.now(), canPair = true): string {
   if (place.settling !== undefined) return place.settling ? t("rail.settling", { name: computerName(place), bot: place.settling }) : t("rail.settlingAny", { name: computerName(place) });
   if (place.profile) return place.named ? t("rail.localPlace", { name: computerName(place) }) : t("rail.profile", { name: computerName(place) });
   const own = place.kind === "account" ? null : place.email ?? null;
-  return [placeStatus(place, now), own, place.signIn && t("accounts.needsSignIn")].filter(Boolean).join(" · ");
+  return [placeStatus(place, now, canPair), own, place.signIn && t("accounts.needsSignIn")].filter(Boolean).join(" · ");
 }
 
-function placeStatus(place: RailPlace, now: number): string {
+function placeStatus(place: RailPlace, now: number, canPair = true): string {
   const name = place.kind === "computer" ? computerName(place) : place.server ? t("rail.ownServer", { name: place.name }) : place.name;
   if (place.waiting) return t("rail.waiting", { name });
   if (place.progress !== undefined) return t("rail.settingUp", { name });
@@ -51,7 +52,7 @@ function placeStatus(place: RailPlace, now: number): string {
   if (place.ended) return t("rail.ended", { name });
   const status = place.offline
     ? place.lastSeenAt ? t("rail.lastSeen", { name, when: localizedRelativeTime(place.lastSeenAt, activeLocale(), now) }) : t("rail.offline", { name })
-    : place.pairs ? t("rail.notConnected", { name }) : name;
+    : place.pairs ? (canPair ? t("rail.notConnected", { name }) : name) : name;
   return [status, place.update && t("rail.update", place.update), place.ownNetwork && t("rail.ownNetwork")].filter(Boolean).join(" · ");
 }
 
@@ -59,7 +60,7 @@ function placeStatus(place: RailPlace, now: number): string {
 export const cloudTile = (place: RailPlace): boolean => (place.kind === "cloud" || place.kind === "team") && !place.server;
 
 /** What a screen reader hears for a tile: its words, and that it is a Cloud when it is one. */
-export const tileLabel = (place: RailPlace, now = Date.now()): string => (cloudTile(place) ? t("rail.cloudLabel", { label: placeLabel(place, now) }) : placeLabel(place, now));
+export const tileLabel = (place: RailPlace, now = Date.now(), canPair = true): string => (cloudTile(place) ? t("rail.cloudLabel", { label: placeLabel(place, now, canPair) }) : placeLabel(place, now, canPair));
 
 /** Whether a tile does anything: opens its place, or, for a server of the person's own not connected yet, shows how
  * to connect it (only where a pairing link can be pasted). */
@@ -150,8 +151,8 @@ export function topWithin(element: HTMLElement, rail: HTMLElement): number {
 /** A place's tile: its mark, with a pill on the rail's edge for the place on screen (a short one on hover), and its dots,
  * badge and progress round it, all inside the rail. */
 function PlaceTile({ place, canPair, onOpen, onMenu }: { place: RailPlace; canPair: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void }) {
-  const label = placeLabel(place), acts = placeActs(place, canPair);
-  return <button type="button" aria-label={tileLabel(place)} title={label} aria-current={place.active ? "page" : undefined} aria-disabled={acts ? undefined : true}
+  const label = placeLabel(place, undefined, canPair), acts = placeActs(place, canPair);
+  return <button type="button" aria-label={tileLabel(place, undefined, canPair)} title={label} aria-current={place.active ? "page" : undefined} aria-disabled={acts ? undefined : true}
     data-rail-place={place.id} data-rail-kind={place.kind} onClick={() => { if (acts) onOpen(place); }} onContextMenu={menuOpener(place, onMenu)}
     className={cn("group/tile relative shrink-0 rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
       !acts && cn("cursor-default", !place.offline && "opacity-75"))}>
@@ -260,7 +261,7 @@ function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; on
   </div>;
 }
 
-const rowText = (place: RailPlace) => [placeStatus(place, Date.now()), place.signIn && t("accounts.needsSignIn")].filter(Boolean).join(" · ");
+const rowText = (place: RailPlace, canPair = true) => [placeStatus(place, Date.now(), canPair), place.signIn && t("accounts.needsSignIn")].filter(Boolean).join(" · ");
 
 /** Rename in a workspace's menu: its name in a field, saved on Enter or Save; Escape or Cancel leaves it as it was. */
 function RenameRow({ place, onSaved }: { place: RailPlace; onSaved: () => void }) {
@@ -371,10 +372,10 @@ function MorePlaces({ places, canPair, onOpen, onMenu, onClose }: { places: Rail
       {found.map((place, at) => <li key={place.id}>
         {startsGroup(found, at) && <div data-rail-group className="mt-1 truncate border-t border-hairline/50 px-2 pt-1.5 text-[12px] text-ink-tertiary">{place.kind === "account" ? "" : place.email ?? ""}</div>}
         <button type="button" disabled={!placeActs(place, canPair)} aria-current={place.active ? "page" : undefined} onClick={() => { onOpen(place); onClose(); }}
-          aria-label={cloudTile(place) ? t("rail.cloudLabel", { label: rowText(place) }) : undefined}
+          aria-label={cloudTile(place) ? t("rail.cloudLabel", { label: rowText(place, canPair) }) : undefined}
           onContextMenu={menuOpener(place, (menu) => { onClose(); onMenu(menu); })} className={cn(MENU_ROW, "h-9")}>
           <span className="relative shrink-0"><PlaceMark place={place} size={22} /><KindBadge place={place} /></span>
-          <span className="min-w-0 flex-1 truncate">{rowText(place)}</span>
+          <span className="min-w-0 flex-1 truncate">{rowText(place, canPair)}</span>
         </button>
       </li>)}
     </ul>
@@ -434,8 +435,9 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const drag = draggable ? ({ WebkitAppRegion: "drag" } as CSSProperties) : undefined;
   const noDrag = draggable ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
   const shown = shownPlaces(state.places);
-  const canPair = state.add.link || state.add.address, canAdd = state.add.cloud || canPair || state.add.organization === true || state.add.account === true || state.add.local === true;
-  const addLabel = t(state.add.local ? "rail.addAny" : "rail.add");
+  const canPair = !companyDesktop() && Boolean(state.add.link || state.add.address);
+  const canAdd = state.add.cloud || canPair || state.add.organization === true || state.add.account === true || state.add.local === true;
+  const addLabel = t(state.add.local ? "rail.addAny" : canPair ? "rail.add" : "rail.addCloud");
   // The menu opens next to the tile or row it was asked from (measured now, while that row is there), within the rail.
   const openMenu = ({ place, from }: MenuAt) => {
     const nav = navRef.current;

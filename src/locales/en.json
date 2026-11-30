@@ -673,6 +673,7 @@
   "rail.search": "Find a Cloud",
   "rail.noMatch": "Nothing matches.",
   "rail.add": "Add a Cloud or your own server",
+  "rail.addCloud": "Add a Cloud",
   "rail.buy": "Buy a Cloud",
   "rail.buySub": "A new Cloud with its own bots, people, apps and plan, always on.",
   "rail.org": "New organization",

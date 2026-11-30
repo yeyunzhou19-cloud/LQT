@@ -78,11 +78,16 @@ describe("buildApplicationMenu", () => {
 
   it.each(["darwin", "linux", "win32"])("offers native organisation sign-in while a hosted workspace is active on %s", platform => {
     const onOrganizationSignIn = vi.fn();
-    const template = build(platform, { onOrganizationSignIn });
-    const item = template.find(entry => entry.label === "Server").submenu.find(entry => entry.id === "organization-sign-in");
+    const onConnect = vi.fn();
+    const template = build(platform, { onOrganizationSignIn, onConnect });
+    const submenu = template.find(entry => entry.label === "Server").submenu;
+    const item = submenu.find(entry => entry.id === "organization-sign-in");
     expect(item.label).toBe("Sign in with your organization…");
     item.click();
     expect(onOrganizationSignIn).toHaveBeenCalledOnce();
+    const connect = submenu.find(entry => entry.label === "Connect to a server…");
+    connect.click();
+    expect(onConnect).toHaveBeenCalledOnce();
   });
 
   it("mirrors Add a Cloud… under the saved servers only when main offers it, and names My Cloud's line", () => {
@@ -96,6 +101,20 @@ describe("buildApplicationMenu", () => {
     submenu.find(entry => entry.id === "add-cloud").click();
     expect(onAddCloud).toHaveBeenCalledOnce();
     expect(submenu.find(entry => entry.id === "add-cloud").label).toBe("Add a Cloud…");
+  });
+
+  it("the packaged company desktop keeps saved servers and does not invite adding one", () => {
+    const home = { origin: "https://lingqitu-t-1.fly.dev", onBack: vi.fn() };
+    const cloud = { id: "c", name: "My Cloud", origin: home.origin };
+    const office = { id: "o", name: "Office", origin: "https://office.example.test" };
+    const company = build("darwin", { environments: [cloud, office], activeId: "o", home, onAddFromClipboard: undefined, onConnect: undefined });
+    const labels = company.find((entry) => entry.label === "Server").submenu.filter((entry) => entry.label).map((entry) => entry.label);
+    expect(labels).toEqual(["Back to My Cloud", "Office — office.example.test", "Forget “Office”"]);
+    expect(labels.join("\n")).not.toMatch(/Connect to a server|Add Server|own server/i);
+    const here = build("darwin", { environments: [office], activeId: "local", onAddFromClipboard: undefined, onConnect: undefined });
+    const server = here.find((entry) => entry.label === "Server").submenu.filter((entry) => entry.label).map((entry) => entry.label);
+    expect(server[0]).toBe("This computer");
+    expect(server.join("\n")).not.toMatch(/Connect to a server|Add Server|own server/i);
   });
 
   it("once My Cloud is home, lists only the other saved servers with Back to My Cloud, and has no Server menu without any", () => {
