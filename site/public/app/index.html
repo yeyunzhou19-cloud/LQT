@@ -453,7 +453,7 @@
         if (button.dataset.kind === "task" && (action === "dispatch" || action === "execution" || action === "stop-run" || action === "approve-run")) {
           const taskId = button.dataset.id
           void runCore(taskId, () => {
-            if (action === "dispatch") return dispatchTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId, capabilityId: "desktop-runtime", action: "read" })
+            if (action === "dispatch") return dispatchTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId, capabilityId: "desktop-runtime", action: "work" })
             if (action === "execution") return loadExecution({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
             if (action === "stop-run") return cancelTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
             return approveTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })

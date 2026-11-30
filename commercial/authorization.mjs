@@ -56,7 +56,8 @@ function refused(reason, approvalMode) {
 
 /** `tighten` returns `{ level }` no wider than the parent. The policy never performs the action. */
 export function evaluatePolicy(input, tighten) {
-  const risk = actionRisk(input.action);
+  const given = input.risk;
+  const risk = given && (given.executable === true || given.executable === false) ? given : actionRisk(input.action);
   const parent = MODES.has(input.parentLevel) ? input.parentLevel : "full";
   const requested = MODES.has(input.requestedLevel) ? input.requestedLevel : parent;
   const tightened = tighten({ parent, requested, driverKind: input.driverKind });
@@ -117,8 +118,8 @@ function copyText(value, max) {
 }
 
 export function createGrant(tables, userId, input, now) {
-  const capability = copyText(input.capability, 80);
-  const action = copyText(input.action, 40);
+  const capability = copyText(input.capability, 96);
+  const action = copyText(input.action, 80);
   const resourceScope = copyText(input.resourceScope, 200);
   const subjectRef = copyText(input.subjectRef, 80);
   if (!capability || !action || !resourceScope || !subjectRef) return { status: 400, body: { ok: false, message: "授权范围不对。" } };

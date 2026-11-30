@@ -87,6 +87,9 @@
  * Status changes when that account sends edit, pause, resume, complete, or archive.
  * A model reply does not complete a goal. A client cannot set a task's runtime assignment.
  * A dispatch route records one only after the runtime store returns it.
+ * Converse on that route calls the company lk666 router with the task brief, its done-when,
+ * and the memory context. The key is the environment key. A missing key leaves converse
+ * unavailable and does not fetch. Reply text does not complete the task.
  * These goal routes do not grant quota and do not call the model router.
  * GET /api/core-agent/export returns that signed-in account's package: identity, goals,
  * milestones, and task history. The file is the response. It is not mailed.
@@ -110,7 +113,8 @@ import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
-import { recoverInterrupted, routeOrchestration } from "../orchestration.mjs";
+import { companyConverse } from "../hosted-converse.mjs";
+import { recoverInterrupted, routeOrchestration, setHostedCall } from "../orchestration.mjs";
 import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
@@ -1604,9 +1608,16 @@ function downloadHeaders(result) {
   return out;
 }
 
+export function useCompanyHostedCall(env = process.env, fetchImpl = fetch) {
+  const converse = companyConverse(env, fetchImpl);
+  setHostedCall(converse, converse.ready);
+  return converse;
+}
+
 export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787), env = process.env) {
   const problems = payConfigProblems(env);
   if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
+  useCompanyHostedCall(env);
   const store = await openSnapshot(env, "pay");
   const testPhoneCodes = env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
   const mailer = payMail(env);

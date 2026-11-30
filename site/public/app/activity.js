@@ -26,6 +26,7 @@ const ACTIONS = {
   send: "对外发送",
   spend: "花钱",
   work: "执行",
+  run: "运行",
   cancel: "停止",
   recover: "恢复",
   completed: "完成",

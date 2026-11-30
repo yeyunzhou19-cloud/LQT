@@ -261,9 +261,16 @@ test("goal and task outcomes mail the account, and a model reply does not comple
       cancelAssignment() { return { status: "cancelled" }; },
     });
     smtp.refuse("AUTH");
+    const granted = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${failing.body.task.id}.txt`,
+      decisionMode: "ask",
+    }, auth, clock);
+    assert.equal(granted.status, 200);
     const stopped = await handlePayRequest("POST", `/api/core-agent/tasks/${failing.body.task.id}/dispatch`, {
       capabilityId: "desktop-runtime",
-      action: "read",
+      action: "work",
       model: "op-5-5",
     }, auth, clock, { mailer: delivery });
     smtp.refuse("");

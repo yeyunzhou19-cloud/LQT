@@ -17,6 +17,13 @@ test("the commercial registry lists company capabilities and drops own engines",
   assert.equal(cloudSend.risk, "R2");
   assert.deepEqual(cloudSend.permission, { path: "nod", nod: "outbound" });
   assert.equal(chat.availability, "available");
+  assert.equal(chat.actions.find((row) => row.name === "converse").availability, "unavailable");
+  assert.equal(chat.actions.find((row) => row.name === "converse").executor, "hosted");
+  assert.equal(buildRegistry({ hostedReady: true }).find((row) => row.id === "company-hosted-chat").actions.find((row) => row.name === "converse").availability, "available");
+  assert.equal(desktop.actions.some((row) => row.name === "read"), false);
+  assert.equal(computer.actions.some((row) => row.name === "read"), false);
+  assert.equal(desktop.actions.find((row) => row.name === "work").executor, "runtime");
+  assert.equal(list.some((row) => row.actions.some((action) => action.name === "read" && action.availability === "available")), false);
   const localSpend = computer.actions.find((row) => row.name === "spend");
   const localSend = computer.actions.find((row) => row.name === "send");
   assert.equal(localSpend.risk, "R3");
@@ -49,8 +56,18 @@ test("the commercial registry lists company capabilities and drops own engines",
 
   const unpaired = buildRegistry({ inventory: dirty });
   assert.equal(unpaired.find((row) => row.id === "skill:weekly").availability, "offline");
-  assert.equal(unpaired.some((row) => row.id === "mcp:notes"), true);
+  assert.equal(unpaired.find((row) => row.id === "skill:weekly").actions[0].name, "run");
+  const notes = unpaired.find((row) => row.id === "mcp:notes");
+  assert.equal(notes.availability, "unavailable");
+  assert.deepEqual(notes.actions, []);
   assert.equal(unpaired.some((row) => /claude|self-host|selfhost|private-deploy/.test(row.id)), false);
   assert.equal(buildRegistry({ desktopPaired: true, inventory: { skills: [{ name: "weekly", enabled: false }] } }).find((row) => row.id === "skill:weekly").availability, "unavailable");
-  assert.equal(buildRegistry({ desktopPaired: true, inventory: { skills: [{ name: "weekly", enabled: true }] } }).find((row) => row.id === "skill:weekly").availability, "available");
+  const pairedSkill = buildRegistry({ desktopPaired: true, inventory: { skills: [{ name: "weekly", enabled: true }] } }).find((row) => row.id === "skill:weekly");
+  assert.equal(pairedSkill.availability, "available");
+  assert.equal(pairedSkill.actions[0].executor, "runtime");
+  const search = buildRegistry({ inventory: { mcp: [{ name: "notes", enabled: true, runsOn: "cloud", tools: [{ name: "search" }, { name: "read" }] }] } }).find((row) => row.id === "mcp:notes");
+  assert.equal(search.availability, "available");
+  assert.deepEqual(search.actions.map((row) => row.name), ["search"]);
+  assert.equal(search.actions[0].executor, "runtime");
+  assert.equal(search.actions[0].availability, "available");
 });
