@@ -133,9 +133,7 @@ interface RuntimeOptions<Config> {
 }
 
 const usageFrom = (usage: CompletionJson["usage"]): Usage | null =>
-  usage
-    ? { input: usage.prompt_tokens ?? 0, output: usage.completion_tokens ?? 0 }
-    : null;
+  usage ? { input: usage.prompt_tokens ?? 0, output: usage.completion_tokens ?? 0 } : null;
 
 const completionUsage = (json: CompletionJson) => json.usage ?? json.x_groq?.usage;
 
@@ -842,9 +840,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 });
                 started = true;
                 if (allowed) {
-                  const parsedArgs = args as Record<string, unknown>;
-                  result = await tools.execute(call.function.name, parsedArgs, abort.signal);
-                  if (result.ok) options.onObservedFiles?.(turn.threadId, title, parsedArgs);
+                  result = await tools.execute(call.function.name, args as Record<string, unknown>, abort.signal);
+                  if (result.ok) options.onObservedFiles?.(turn.threadId, title, args as Record<string, unknown>);
                   if (result.images?.length && !seesImages(turn)) {
                     const { images: _dropped, ...rest } = result;
                     result = { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` };
