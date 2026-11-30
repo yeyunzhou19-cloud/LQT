@@ -13,6 +13,7 @@ import {
   flushDesktopTurn,
   noteRuntimeEvent,
   noteRuntimeFiles,
+  observedToolFiles,
   reportRuntimeEvidence,
   resetDesktopEvidence,
 } from "./desktop-evidence.mjs";
@@ -43,6 +44,49 @@ test("counts come from tool rows, and a raw number or a secret path is not evide
   assert.equal(bindDesktopRuntimeTask("nod", { taskId: crypto.randomUUID(), action: "delete" }), false);
   assert.equal(bindDesktopRuntimeTask("nod", { taskId: crypto.randomUUID(), action: "spend" }), false);
   assert.equal(bindDesktopRuntimeTask("nod", { taskId: crypto.randomUUID(), action: "send" }), false);
+});
+
+test("file paths come from write and edit arguments, not from a command or a reply", () => {
+  assert.deepEqual(observedToolFiles("notes_write", { file_path: "notes/week.txt", content: "the model said notes/invented.txt" }), ["notes/week.txt"]);
+  assert.deepEqual(observedToolFiles("mcp__files__edit", {
+    changes: [{ path: "notes/from-edit.txt" }, { path: "/etc/passwd" }],
+  }), ["notes/from-edit.txt", "/etc/passwd"]);
+  assert.deepEqual(observedToolFiles("bash", { command: "cat notes/from-the-command.txt", file_path: "notes/not-from-a-shell.txt" }), []);
+  assert.deepEqual(observedToolFiles("notes_read", { file_path: "notes/week.txt" }), []);
+  assert.deepEqual(observedToolFiles("files_write", { name: "write", arguments: { file_path: "notes/nested.txt" } }), ["notes/nested.txt"]);
+  assert.deepEqual(evidenceFromObservation({
+    tools: [tool("w", true, "notes_write")],
+    files: [
+      ...observedToolFiles("notes_write", { file_path: "notes/week.txt" }),
+      ...observedToolFiles("notes_write", { file_path: "/etc/passwd" }),
+      ...observedToolFiles("mcp__files__edit", { changes: [{ path: "notes/from-edit.txt" }, { path: "../secret" }, { path: "api-key.txt" }] }),
+      ...observedToolFiles("bash", { command: "cat notes/from-the-command.txt" }),
+    ],
+  }), { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: ["notes/week.txt", "notes/from-edit.txt"] });
+});
+
+test("a nod, converse, or read turn is not written back", async () => {
+  for (const action of ["spend", "send", "delete", "pay", "outbound", "publish", "remove", "converse", "read"]) {
+    resetDesktopEvidence();
+    const threadId = `skip-${action}`;
+    assert.equal(bindDesktopRuntimeTask(threadId, { taskId: crypto.randomUUID(), action }), false);
+    noteRuntimeEvent(threadId, { type: "turn.started" });
+    noteRuntimeEvent(threadId, { type: "item.started", itemType: "tool", itemId: "c1", title: "write" });
+    noteRuntimeEvent(threadId, { type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
+    noteRuntimeFiles(threadId, ["notes/week.txt"]);
+    let called = 0;
+    const result = await flushDesktopTurn(threadId, {
+      token: "a".repeat(43),
+      payOrigin: ORIGIN,
+      fetchImpl: async () => {
+        called += 1;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    assert.equal(result.sent, false);
+    assert.equal(result.reason, "nod");
+    assert.equal(called, 0);
+  }
 });
 
 test("the pay process does not invent execution evidence", () => {
