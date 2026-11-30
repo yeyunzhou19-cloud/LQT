@@ -1,5 +1,6 @@
 /** Goal view on the Shenzhen pay origin.
  * A signed-in page creates, confirms, edits, and changes status through /api/core-agent.
+ * GET /api/core-agent/export downloads that account's identity, goals, and task history.
  * A status request is only the action the person chose.
  * This client never sends an assignee or a runtime id.
  * A task that has not been dispatched is ready, not in progress. */
@@ -802,6 +803,33 @@ async function callCore(fetchImpl, payOrigin, token, method, path, body) {
 
 export function loadCoreAgent({ fetchImpl, payOrigin, token }) {
   return callCore(fetchImpl, payOrigin, token, "GET", "/api/core-agent");
+}
+
+export const CORE_EXPORT_FILENAME = "lingqitu-core-agent.json";
+
+export function corePackageFile(pkg) {
+  if (!pkg || pkg.schemaVersion !== 1 || pkg.format !== "core-agent" || typeof pkg.exportedAt !== "string") return null;
+  return {
+    filename: CORE_EXPORT_FILENAME,
+    type: "application/json",
+    text: `${JSON.stringify(pkg, null, 2)}\n`,
+  };
+}
+
+export async function exportCoreAgent({ fetchImpl, payOrigin, token }) {
+  const origin = payOriginOf(payOrigin);
+  const session = coreBearer(token);
+  if (!origin || !session || typeof fetchImpl !== "function") {
+    return { ok: false, message: "网络错误，稍后重试", status: 0 };
+  }
+  const sent = await fetchJson(fetchImpl, `${origin}/api/core-agent/export`, {
+    method: "GET",
+    headers: { accept: "application/json", authorization: `Bearer ${session}` },
+  }, origin);
+  const payload = sent?.body;
+  const file = sent?.status === 200 ? corePackageFile(payload) : null;
+  if (!file) return { ok: false, message: publicNote(payload?.message), status: sent?.status ?? 0 };
+  return { ok: true, status: sent.status, package: payload, file };
 }
 
 export function createGoal({ fetchImpl, payOrigin, token, fields }) {
