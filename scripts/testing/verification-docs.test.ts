@@ -27,15 +27,16 @@ const target = (hit: string) => hit.slice(hit.indexOf(": ") + 2);
 const helpVerbs = new Set([...HELP.matchAll(/^ {2}([a-z][\w-]*)(?= |$)/gm)].map((match) => match[1]!).filter((verb) => verb !== "node"));
 helpVerbs.add("help");
 
-// Routes are registered in server/index.ts and in the modules under
-// server/routes; tests there quote paths without registering them.
+// Routes are registered in server/index.ts, the modules under server/routes,
+// and the commercial pay and US handlers. Tests quote paths without registering them.
 const ROUTES_DIR = join(ROOT, "server", "routes");
 // Including subfolders and the factories that live beside their feature.
 const routeModules = readdirSync(ROUTES_DIR, { recursive: true, encoding: "utf8" })
   .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts")).sort()
   .map((name) => join(ROUTES_DIR, name));
 const featureRouteModules = ["data/routes.ts", "workspace-backup-http.ts", "cloud-move-http.ts"].map((name) => join(ROOT, "server", name));
-const serverSource = [join(ROOT, "server", "index.ts"), ...routeModules, ...featureRouteModules]
+const commercialRouteModules = ["pay/server.mjs", "us/server.mjs", "orchestration.mjs", "core-agent.mjs", "memory.mjs"].map((name) => join(ROOT, "commercial", name));
+const serverSource = [join(ROOT, "server", "index.ts"), ...routeModules, ...featureRouteModules, ...commercialRouteModules]
   .map((file) => readFileSync(file, "utf8")).join("\n");
 const hooksSource = readFileSync(join(ROOT, "server", "webhook-ingress.ts"), "utf8");
 // server/index.ts matches routes two ways: `path === "/api/x"` and
