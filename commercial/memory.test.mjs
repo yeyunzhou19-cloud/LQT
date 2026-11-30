@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { writeAudit } from "./authorization.mjs";
 import { forgetCoreAgent, routeCoreAgent } from "./core-agent.mjs";
-import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
+import { listUsableMemories, memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { forgetOrchestration } from "./orchestration.mjs";
 import { handlePay, handlePayRequest, savePayState } from "./pay/server.mjs";
 import { purgeRetained } from "./retention.mjs";
@@ -229,6 +229,138 @@ test("a verified task writes a project memory, and model text does not", () => {
   }, user, tables, 4);
   assert.equal(asUser.status, 400);
   assert.equal([...tables.coreMemories.values()].filter((row) => row.scope === "user").length, 0);
+});
+
+test("conflicts, expiry, and a correction leave only the current fact usable", () => {
+  const tables = {
+    coreAgents: new Map(),
+    goals: new Map(),
+    milestones: new Map(),
+    coreTasks: new Map(),
+    coreMemories: new Map(),
+  };
+  const user = { id: "user-govern" };
+  const other = { id: "user-other" };
+  const now = Date.parse("2026-06-01T00:00:00.000Z");
+  const inferred = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "fact", content: "喜欢深夜工作", sourceType: "inference", scope: "user",
+  }, user, tables, now);
+  assert.equal(inferred.status, 200);
+  const corrected = routeCoreAgent("POST", `/api/core-agent/memories/${inferred.body.memory.id}`, {
+    action: "edit", content: "工作时间是上午", type: "preference", sourceType: "user",
+  }, user, tables, now + 1);
+  assert.equal(corrected.status, 200);
+  assert.equal(corrected.body.memory.history[0].status, "invalid");
+  assert.equal(corrected.body.memory.history[0].sourceType, "inference");
+  assert.equal(corrected.body.memory.history[0].content, "喜欢深夜工作");
+  assert.equal(corrected.body.memory.notice, "已纠正，原先的推断不再当作事实。");
+  const context = memoryContext(tables, user.id, "", now + 1);
+  assert.equal(JSON.stringify(context).includes("喜欢深夜工作"), false);
+  assert.equal(context.some((row) => row.content === "工作时间是上午" && row.sourceType === "user"), true);
+
+  const liked = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "preference", content: "喜欢咖啡", sourceType: "user", scope: "user",
+  }, user, tables, now + 2);
+  const disliked = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "preference", content: "不喜欢咖啡", sourceType: "inference", scope: "user",
+  }, user, tables, now + 3);
+  assert.equal(disliked.body.memory.blocked, true);
+  assert.match(disliked.body.memory.notice, /不再当作事实/);
+  const coffee = routeCoreAgent("GET", "/api/core-agent/memories", {}, user, tables, now + 3).body.memories.find((row) => row.id === liked.body.memory.id);
+  assert.equal(coffee.conflict, true);
+  assert.equal(coffee.blocked, undefined);
+  assert.match(coffee.notice, /那条不再当作事实/);
+  const facts = memoryContext(tables, user.id, "", now + 3);
+  assert.equal(facts.some((row) => row.content === "喜欢咖啡"), true);
+  assert.equal(facts.some((row) => row.content === "不喜欢咖啡"), false);
+  assert.equal(facts.some((row) => row.notice), false);
+
+  const noon = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "preference", content: "工作时间不是上午", sourceType: "user", scope: "user",
+  }, user, tables, now + 4);
+  assert.equal(noon.status, 200);
+  const tied = memoryContext(tables, user.id, "", now + 4);
+  assert.equal(tied.some((row) => row.content === "工作时间是上午"), false);
+  assert.equal(tied.some((row) => row.content === "工作时间不是上午"), false);
+  const full = routeCoreAgent("GET", "/api/core-agent/memories", {}, user, tables, now + 4);
+  assert.equal(full.body.memories.find((row) => row.id === corrected.body.memory.id).blocked, true);
+  assert.equal(full.body.memories.find((row) => row.id === noon.body.memory.id).blocked, true);
+
+  const otherType = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "fact", content: "不喜欢咖啡", sourceType: "user", scope: "user",
+  }, user, tables, now + 5);
+  assert.equal(otherType.status, 200);
+  const mixed = memoryContext(tables, user.id, "", now + 5);
+  assert.equal(mixed.some((row) => row.id === otherType.body.memory.id), true);
+  assert.equal(mixed.some((row) => row.id === liked.body.memory.id), true);
+
+  const later = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "fact", content: "这个季度在上海", sourceType: "user", scope: "user", validUntil: "2026-06-30",
+  }, user, tables, now + 6);
+  assert.equal(later.body.memory.validUntil, "2026-06-30T23:59:59.999Z");
+  assert.equal(memoryContext(tables, user.id, "", Date.parse("2026-06-30T00:00:00.000Z")).some((row) => row.id === later.body.memory.id), true);
+  const expiredAt = Date.parse("2026-06-30T23:59:59.999Z");
+  const stale = routeCoreAgent("GET", "/api/core-agent/memories", {}, user, tables, expiredAt).body.memories.find((row) => row.id === later.body.memory.id);
+  assert.equal(stale.expired, true);
+  assert.equal(stale.notice, "已过期，不再当作事实。");
+  assert.equal(memoryContext(tables, user.id, "", expiredAt).some((row) => row.id === later.body.memory.id), false);
+  assert.equal(listUsableMemories(tables, user.id, Date.parse("2026-06-30T12:00:00.000Z")).some((row) => row.id === later.body.memory.id), true);
+
+  const secretUntil = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "fact", content: "一句普通的话", sourceType: "user", scope: "user", validUntil: "password=hunter2",
+  }, user, tables, now + 7);
+  assert.equal(secretUntil.status, 400);
+  assert.equal(JSON.stringify(secretUntil.body).includes("hunter2"), false);
+  assert.equal(JSON.stringify(routeCoreAgent("GET", "/api/core-agent/memories", {}, user, tables, now + 7).body).includes("hunter2"), false);
+
+  routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "fact", content: "别人喜欢茶", sourceType: "user", scope: "user",
+  }, other, tables, now + 8);
+  assert.equal(JSON.stringify(memoryContext(tables, user.id, "", now + 8)).includes("别人喜欢茶"), false);
+  assert.equal(routeCoreAgent("GET", "/api/core-agent/memories", {}, other, tables, now + 8).body.memories.some((row) => row.content === "喜欢咖啡"), false);
+
+  const disabled = routeCoreAgent("POST", `/api/core-agent/memories/${disliked.body.memory.id}`, { action: "disable" }, user, tables, now + 9);
+  assert.equal(disabled.body.memory.status, "disabled");
+  assert.equal(disabled.body.memory.history.some((row) => row.content === "不喜欢咖啡" && row.status === "active"), true);
+  const afterDisable = memoryContext(tables, user.id, "", now + 9);
+  assert.equal(afterDisable.some((row) => row.id === disliked.body.memory.id), false);
+  assert.equal(afterDisable.some((row) => row.id === liked.body.memory.id), true);
+
+  const goal = routeCoreAgent("POST", "/api/core-agent/goals", goalInput(), user, tables, now + 10);
+  assert.equal(goal.status, 200);
+  const project = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "preference", content: "不喜欢咖啡", sourceType: "user", scope: "project", scopeRef: goal.body.goal.id,
+  }, user, tables, now + 11);
+  assert.equal(project.status, 200);
+  assert.equal(project.body.memory.blocked, undefined);
+  assert.equal(memoryContext(tables, user.id, goal.body.goal.id, now + 11).some((row) => row.id === project.body.memory.id), true);
+  assert.equal(memoryContext(tables, user.id, "other-goal", now + 11).some((row) => row.id === project.body.memory.id), false);
+
+  const cleared = routeCoreAgent("POST", `/api/core-agent/memories/${later.body.memory.id}`, {
+    action: "edit", content: "这个季度在上海", type: "fact", sourceType: "user", validUntil: "",
+  }, user, tables, expiredAt);
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.memory.validUntil, undefined);
+  assert.equal(memoryContext(tables, user.id, "", expiredAt).some((row) => row.id === later.body.memory.id), true);
+
+  const duplicate = routeCoreAgent("POST", "/api/core-agent/memories", {
+    type: "fact", content: "这个季度在上海", sourceType: "user", scope: "user",
+  }, user, tables, expiredAt + 1);
+  assert.equal(duplicate.body.memory.blocked, undefined);
+  assert.equal(memoryContext(tables, user.id, "", expiredAt + 1).filter((row) => row.content === "这个季度在上海").length, 2);
+
+  const exported = routeCoreAgent("GET", "/api/core-agent/export", {}, user, tables, expiredAt + 1);
+  assert.equal(exported.body.schemaVersion, 2);
+  assert.match(exported.body.redaction, /密钥/);
+  assert.equal(exported.body.memories.some((row) => row.content === "别人喜欢茶"), false);
+  assert.equal(exported.body.memories.every((row) => row.ownerUserId === user.id), true);
+  const traced = exported.body.memories.find((row) => row.id === inferred.body.memory.id);
+  assert.equal(traced.history[0].status, "invalid");
+  assert.equal(traced.history[0].content, "喜欢深夜工作");
+  assert.equal(JSON.stringify(exported.body).includes("hunter2"), false);
+  const otherExport = routeCoreAgent("GET", "/api/core-agent/export", {}, other, tables, expiredAt + 1);
+  assert.equal(JSON.stringify(otherExport.body).includes("喜欢咖啡"), false);
+  assert.equal(otherExport.body.memories.every((row) => row.ownerUserId === other.id), true);
 });
 
 test("deleting an account keeps audit, task history, and the backup for seven days", () => {

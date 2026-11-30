@@ -1,7 +1,11 @@
 /** User-level memory for one company-cloud account.
  * Rows live in the pay snapshot on that account's core agent.
  * A project fact stays on that goal. Bot workspace files are not read or merged.
- * A secret is refused and not stored. */
+ * A secret is refused and not stored.
+ * Two active rows of the same scope and type are not both facts when one text
+ * is the direct negation of the other. A row whose validUntil is at or before
+ * now is not a fact. Changing the content keeps the previous text in history
+ * and marks that text invalid. */
 
 const TYPES = new Set(["fact", "preference", "decision", "progress"]);
 const SOURCES = new Set(["user", "inference", "pending"]);
@@ -19,6 +23,10 @@ const SECRET_MESSAGE = "不能把密钥记进记忆。";
 const PROJECT_MESSAGE = "项目事实不能写成全局记忆。";
 const BOT_MESSAGE = "不能把 Bot 的记忆收成全局事实。";
 const VERIFIED_MESSAGE = "这条不能标成已验证。";
+const EXPIRED_NOTICE = "已过期，不再当作事实。";
+const BLOCKED_NOTICE = "和另一条记忆相反，不再当作事实。";
+const KEPT_NOTICE = "有一条相反的记忆，那条不再当作事实。";
+const CORRECTED_NOTICE = "已纠正，原先的推断不再当作事实。";
 
 function fail(status, message) {
   return { status, body: { ok: false, message } };
@@ -135,6 +143,11 @@ function readType(value, fallback) {
   return { value: type };
 }
 
+function historyStatus(status) {
+  if (status === "disabled" || status === "invalid") return status;
+  return "active";
+}
+
 function historyView(entry) {
   if (!entry || typeof entry !== "object") return null;
   return {
@@ -142,23 +155,125 @@ function historyView(entry) {
     sourceType: typeof entry.sourceType === "string" ? entry.sourceType : "",
     sourceRef: typeof entry.sourceRef === "string" ? entry.sourceRef : "",
     confidence: typeof entry.confidence === "string" ? entry.confidence : "",
-    status: entry.status === "disabled" ? "disabled" : "active",
+    status: historyStatus(entry.status),
     at: typeof entry.at === "string" ? entry.at : "",
   };
 }
 
-function rememberHistory(row, now) {
+function rememberHistory(row, now, recordedStatus = row.status) {
   const prior = historyView({
     content: row.content,
     sourceType: row.sourceType,
     sourceRef: row.sourceRef || "",
     confidence: row.confidence,
-    status: row.status,
+    status: recordedStatus,
     at: row.updatedAt || stamp(now),
   });
   const history = Array.isArray(row.history) ? row.history.slice(-19) : [];
   if (prior) history.push(prior);
   row.history = history;
+}
+
+function claimOf(value) {
+  const compact = typeof value === "string" ? value.trim().replace(/\s+/g, "") : "";
+  if (!compact) return null;
+  const restored = compact.replace("不是", "是");
+  if (restored !== compact) return { key: restored, negated: true };
+  if (compact.startsWith("不") && compact.length > 1) return { key: compact.slice(1), negated: true };
+  return { key: compact, negated: false };
+}
+
+function claimsContradict(left, right) {
+  const a = claimOf(left);
+  const b = claimOf(right);
+  if (!a || !b || a.negated === b.negated) return false;
+  return a.key === b.key;
+}
+
+function authority(row) {
+  if (row.sourceType === "user" || row.confidence === "stated") return 3;
+  if (row.sourceType === "verified" || row.confidence === "verified") return 2;
+  return 1;
+}
+
+function isExpired(row, now) {
+  if (!row || typeof row.validUntil !== "string" || !row.validUntil) return false;
+  const at = Date.parse(row.validUntil);
+  return Number.isFinite(at) && at <= now;
+}
+
+function govern(rows, now) {
+  const marks = new Map();
+  for (const row of rows) marks.set(row.id, { expired: isExpired(row, now), conflictWith: [], blocked: false });
+  const open = rows.filter((row) => row.status === "active" && !marks.get(row.id).expired);
+  for (let i = 0; i < open.length; i += 1) {
+    for (let j = i + 1; j < open.length; j += 1) {
+      const a = open[i];
+      const b = open[j];
+      if (a.type !== b.type || a.scope !== b.scope || String(a.scopeRef || "") !== String(b.scopeRef || "")) continue;
+      if (!claimsContradict(a.content, b.content)) continue;
+      const left = marks.get(a.id);
+      const right = marks.get(b.id);
+      left.conflictWith.push(b.id);
+      right.conflictWith.push(a.id);
+      const rankA = authority(a);
+      const rankB = authority(b);
+      if (rankA === rankB) {
+        left.blocked = true;
+        right.blocked = true;
+      } else if (rankA > rankB) right.blocked = true;
+      else left.blocked = true;
+    }
+  }
+  return marks;
+}
+
+function inferenceCorrected(row) {
+  return Array.isArray(row.history) && row.history.some((entry) => entry && entry.status === "invalid" && entry.sourceType === "inference");
+}
+
+function noticeFor(row, mark) {
+  if (!mark) return "";
+  if (mark.expired) return EXPIRED_NOTICE;
+  if (mark.blocked) return BLOCKED_NOTICE;
+  if (mark.conflictWith.length) return KEPT_NOTICE;
+  if (inferenceCorrected(row)) return CORRECTED_NOTICE;
+  return "";
+}
+
+function applyMark(view, row, mark) {
+  if (typeof row.validUntil === "string" && row.validUntil) view.validUntil = row.validUntil;
+  if (!mark) return view;
+  if (mark.expired) view.expired = true;
+  if (mark.blocked) view.blocked = true;
+  if (mark.conflictWith.length) {
+    view.conflict = true;
+    view.conflictWith = [...mark.conflictWith].sort();
+  }
+  const notice = noticeFor(row, mark);
+  if (notice) view.notice = notice;
+  return view;
+}
+
+function readUntil(value) {
+  if (value === undefined) return { keep: true };
+  if (value === null || value === "") return { value: "" };
+  if (typeof value !== "string") return fail(400, "有效期不对。");
+  const trimmed = value.trim();
+  if (!trimmed) return { value: "" };
+  if (secretText(trimmed)) return fail(400, SECRET_MESSAGE);
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (day) {
+    const year = Number(day[1]);
+    const month = Number(day[2]);
+    const date = Number(day[3]);
+    const utc = new Date(Date.UTC(year, month - 1, date, 23, 59, 59, 999));
+    if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== date) return fail(400, "有效期不对。");
+    return { value: utc.toISOString() };
+  }
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) return fail(400, "有效期不对。");
+  return { value: new Date(parsed).toISOString() };
 }
 
 export function memoryView(row, options = {}) {
@@ -188,24 +303,41 @@ function ownedMemory(tables, userId, id) {
   return row;
 }
 
-function listed(tables, userId, usable) {
-  const rows = [...memoriesOf(tables).values()]
-    .filter((row) => row && row.ownerUserId === userId && !row.retainUntil && (!usable || row.status === "active"))
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || a.id.localeCompare(b.id))
-    .map((row) => memoryView(row, { history: !usable }));
-  return rows;
+function ownedRows(tables, userId) {
+  return [...memoriesOf(tables).values()]
+    .filter((row) => row && row.ownerUserId === userId && !row.retainUntil)
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || a.id.localeCompare(b.id));
 }
 
-export function listUsableMemories(tables, userId) {
+function presentRow(tables, userId, row, now) {
+  const rows = ownedRows(tables, userId);
+  return applyMark(memoryView(row), row, govern(rows, now).get(row.id));
+}
+
+function listed(tables, userId, usable, now) {
+  const rows = ownedRows(tables, userId);
+  const marks = govern(rows, now);
+  const visible = usable
+    ? rows.filter((row) => row.status === "active" && !marks.get(row.id).expired && !marks.get(row.id).blocked)
+    : rows;
+  return visible.map((row) => applyMark(memoryView(row, { history: !usable }), row, usable ? null : marks.get(row.id)));
+}
+
+export function listUsableMemories(tables, userId, now = Date.now()) {
   if (!tables || !userId) return [];
-  return listed(tables, userId, true);
+  return listed(tables, userId, true, now);
 }
 
-export function memoryContext(tables, userId, goalId) {
+export function memoryContext(tables, userId, goalId, now = Date.now()) {
   const goal = uuid(goalId);
-  return listUsableMemories(tables, userId)
+  return listUsableMemories(tables, userId, now)
     .filter((row) => row.scope === "user" || (row.scope === "project" && row.scopeRef === goal))
     .slice(0, 40);
+}
+
+export function memoriesForExport(tables, userId, now = Date.now()) {
+  if (!tables || !userId) return [];
+  return listed(tables, userId, false, now);
 }
 
 function upsert(tables, userId, sourceRef, fields, now) {
@@ -325,6 +457,8 @@ function createMemory(tables, userId, input, now) {
   if (source.status) return source;
   const scope = readScope(tables, userId, input);
   if (scope.status) return scope;
+  const until = readUntil(Object.hasOwn(input, "validUntil") ? input.validUntil : undefined);
+  if (until.status) return until;
   const table = memoriesOf(tables);
   if (countOwned(table, userId) >= MAX_MEMORIES) return fail(400, "记忆太多了。");
   const agent = ensureAgent(tables, userId, now);
@@ -347,8 +481,9 @@ function createMemory(tables, userId, input, now) {
     createdAt: at,
     updatedAt: at,
   };
+  if (until.value) row.validUntil = until.value;
   table.set(row.id, row);
-  return { status: 200, body: { ok: true, memory: memoryView(row) } };
+  return { status: 200, body: { ok: true, memory: presentRow(tables, userId, row, now) } };
 }
 
 function editMemory(tables, userId, row, input, now) {
@@ -392,10 +527,20 @@ function editMemory(tables, userId, row, input, now) {
     next.scope = scope.scope;
     next.scopeRef = scope.scopeRef;
   }
+  let clearUntil = false;
+  if (Object.hasOwn(input, "validUntil")) {
+    any = true;
+    const until = readUntil(input.validUntil);
+    if (until.status) return until;
+    if (until.value) next.validUntil = until.value;
+    else clearUntil = true;
+  }
   if (!any) return fail(400, "没有要改的内容。");
-  rememberHistory(row, now);
+  const contentChanged = Object.hasOwn(next, "content") && next.content !== row.content;
+  rememberHistory(row, now, contentChanged ? "invalid" : row.status);
   Object.assign(row, next, { updatedAt: stamp(now) });
-  return { status: 200, body: { ok: true, memory: memoryView(row) } };
+  if (clearUntil) delete row.validUntil;
+  return { status: 200, body: { ok: true, memory: presentRow(tables, userId, row, now) } };
 }
 
 /** Null when `path` is not a memory route. */
@@ -408,8 +553,8 @@ export function routeMemory(method, path, body, user, tables, now = Date.now()) 
   if (!user || typeof user.id !== "string" || !user.id) return fail(401, NETWORK);
   if (!tables) return fail(401, NETWORK);
   const input = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-  if (method === "GET" && usable) return { status: 200, body: { ok: true, memories: listed(tables, user.id, true) } };
-  if (method === "GET" && list) return { status: 200, body: { ok: true, memories: listed(tables, user.id, false) } };
+  if (method === "GET" && usable) return { status: 200, body: { ok: true, memories: listed(tables, user.id, true, now) } };
+  if (method === "GET" && list) return { status: 200, body: { ok: true, memories: listed(tables, user.id, false, now) } };
   if (method === "POST" && list) {
     if (Object.hasOwn(input, "action") && input.action !== "create") return fail(400, "没有这项操作。");
     return createMemory(tables, user.id, input, now);
@@ -426,7 +571,7 @@ export function routeMemory(method, path, body, user, tables, now = Date.now()) 
     rememberHistory(row, now);
     row.status = input.action === "disable" ? "disabled" : "active";
     row.updatedAt = stamp(now);
-    return { status: 200, body: { ok: true, memory: memoryView(row) } };
+    return { status: 200, body: { ok: true, memory: presentRow(tables, user.id, row, now) } };
   }
   if (input.action === "edit") return editMemory(tables, user.id, row, input, now);
   return fail(400, "没有这项操作。");

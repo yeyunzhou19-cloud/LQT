@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { readAccountFile, writeAccountFile } from "./account-runtime.mjs";
 import { paintActivity, presentActivity } from "../site/public/app/activity.js";
+import { CORE_EXPORT_REDACTION, CORE_EXPORT_SCHEMA_VERSION } from "./core-export.mjs";
 import { credit, handlePay, handlePayRequest, loadPayState, savePayState, useCompanyHostedCall } from "./pay/server.mjs";
 import { newKeyPair } from "./pass.mjs";
 import { setCoreRuntimePort, setHostedCall, setRuntimeRoot } from "./orchestration.mjs";
@@ -287,10 +288,13 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(deskAgent.body.coreAgent.id, agentId);
     const exported = handlePay("GET", "/api/core-agent/export", {}, auth, clock);
     const deskExport = await handlePayRequest("GET", "/api/core-agent/export", {}, desktop, clock);
-    assert.equal(exported.body.schemaVersion, 1);
+    assert.equal(exported.body.schemaVersion, CORE_EXPORT_SCHEMA_VERSION);
+    assert.equal(exported.body.redaction, CORE_EXPORT_REDACTION);
     assert.equal(exported.body.format, "core-agent");
     assert.equal(exported.body.identity.id, agentId);
-    assert.equal(deskExport.body.schemaVersion, 1);
+    assert.equal(exported.body.memories.some((row) => row.sourceRef === `task:${task.id}` && row.scope === "project" && row.ownerUserId === owner.body.user.id), true);
+    assert.equal(JSON.stringify(exported.body.memories).includes(paired.body.token), false);
+    assert.equal(deskExport.body.schemaVersion, CORE_EXPORT_SCHEMA_VERSION);
     assert.equal(deskExport.body.identity.id, agentId);
     assert.equal(JSON.stringify(exported.body).includes(paired.body.token), false);
     assert.equal(handlePay("GET", "/api/cloud/local-computer", {}, auth, clock).body.enabled, false);
@@ -662,6 +666,48 @@ test("scenario C keeps a corrected memory's history out of later retrieval", () 
   const full = handlePay("GET", "/api/core-agent/memories", {}, auth, clock);
   assert.equal(full.body.memories.some((row) => row.id === other.body.memory.id && row.status === "disabled"), true);
   assert.equal(full.body.memories.find((row) => row.id === inferred.body.memory.id).history[0].sourceType, "inference");
+  assert.equal(full.body.memories.find((row) => row.id === inferred.body.memory.id).history[0].status, "invalid");
+  assert.equal(corrected.body.memory.notice, "已纠正，原先的推断不再当作事实。");
+
+  const liked = handlePay("POST", "/api/core-agent/memories", {
+    type: "preference", content: "喜欢咖啡", sourceType: "user", scope: "user",
+  }, auth, clock);
+  const disliked = handlePay("POST", "/api/core-agent/memories", {
+    type: "preference", content: "不喜欢咖啡", sourceType: "inference", scope: "user",
+  }, auth, clock);
+  assert.equal(liked.status, 200);
+  assert.equal(disliked.body.memory.blocked, true);
+  const fresh = new Date(clock + 86_400_000).toISOString();
+  const stale = new Date(clock - 86_400_000).toISOString();
+  const living = handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "这个季度在上海", sourceType: "user", scope: "user", validUntil: fresh,
+  }, auth, clock);
+  const gone = handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "这个季度在北京", sourceType: "user", scope: "user", validUntil: stale,
+  }, auth, clock);
+  assert.equal(living.body.memory.expired, undefined);
+  assert.equal(gone.body.memory.expired, true);
+  assert.equal(gone.body.memory.notice, "已过期，不再当作事实。");
+  const later = handlePay("GET", "/api/core-agent/memories/usable", {}, auth, clock);
+  const laterText = JSON.stringify(later.body);
+  assert.equal(laterText.includes("不喜欢咖啡"), false);
+  assert.equal(laterText.includes("这个季度在北京"), false);
+  assert.equal(laterText.includes("旧的推断：喜欢深夜工作"), false);
+  assert.equal(later.body.memories.some((row) => row.content === "喜欢咖啡"), true);
+  assert.equal(later.body.memories.some((row) => row.id === living.body.memory.id), true);
+  const managed = handlePay("GET", "/api/core-agent/memories", {}, auth, clock);
+  assert.equal(managed.body.memories.find((row) => row.id === gone.body.memory.id).notice, "已过期，不再当作事实。");
+  assert.equal(managed.body.memories.find((row) => row.id === disliked.body.memory.id).blocked, true);
+  const exported = handlePay("GET", "/api/core-agent/export", {}, auth, clock);
+  assert.equal(exported.body.schemaVersion, CORE_EXPORT_SCHEMA_VERSION);
+  assert.equal(exported.body.redaction, CORE_EXPORT_REDACTION);
+  const traced = exported.body.memories.find((row) => row.id === inferred.body.memory.id);
+  assert.equal(traced.content, "用户明确说了：工作时间是上午");
+  assert.equal(traced.history[0].status, "invalid");
+  assert.equal(traced.history[0].sourceType, "inference");
+  assert.equal(traced.history[0].content, "旧的推断：喜欢深夜工作");
+  assert.equal(exported.body.memories.every((row) => row.ownerUserId === owner.body.user.id), true);
+  assert.equal(JSON.stringify(exported.body).includes("password=hunter2"), false);
 });
 
 test("scenario D reloads an interrupted run without repeating a finished side effect", async () => {

@@ -819,7 +819,7 @@ export function loadCoreAgent({ fetchImpl, payOrigin, token }) {
 export const CORE_EXPORT_FILENAME = "lingqitu-core-agent.json";
 
 export function corePackageFile(pkg) {
-  if (!pkg || pkg.schemaVersion !== 1 || pkg.format !== "core-agent" || typeof pkg.exportedAt !== "string") return null;
+  if (!pkg || pkg.schemaVersion !== 2 || pkg.format !== "core-agent" || typeof pkg.exportedAt !== "string") return null;
   return {
     filename: CORE_EXPORT_FILENAME,
     type: "application/json",

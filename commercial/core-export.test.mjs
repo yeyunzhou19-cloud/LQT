@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { routeCoreAgent } from "./core-agent.mjs";
-import { CORE_EXPORT_FILENAME } from "./core-export.mjs";
+import { CORE_EXPORT_FILENAME, CORE_EXPORT_REDACTION, CORE_EXPORT_SCHEMA_VERSION } from "./core-export.mjs";
 import { newKeyPair } from "./pass.mjs";
 import { handlePay, handlePayRequest, loadPayState, savePayState } from "./pay/server.mjs";
 import { exportCoreAgent } from "../site/public/app/dispatch.js";
@@ -134,6 +134,63 @@ test("the package is versioned and keeps one account's identity, goals, and task
     ownerUserId: owner.id,
     content: MEMORY,
     type: "fact",
+    sourceType: "user",
+    confidence: "stated",
+    status: "active",
+    scope: "user",
+    scopeRef: "",
+    createdAt: "2026-11-30T00:00:00.000Z",
+    updatedAt: "2026-11-30T00:00:00.000Z",
+    history: [
+      { content: "password=hunter2", sourceType: "inference", status: "invalid", at: "2026-11-01T00:00:00.000Z" },
+      { content: "更早的一句", sourceType: "user", status: "invalid", at: "2026-11-02T00:00:00.000Z" },
+    ],
+  });
+  tables.coreMemories.set("memory-secret", {
+    id: "memory-secret",
+    ownerUserId: owner.id,
+    content: "password=hunter2",
+    type: "fact",
+    sourceType: "user",
+    status: "active",
+    scope: "user",
+    createdAt: "2026-11-30T00:00:00.000Z",
+    updatedAt: "2026-11-30T00:00:00.000Z",
+  });
+  tables.coreMemories.set("memory-other", {
+    id: "memory-other",
+    ownerUserId: other.id,
+    content: "别人的记忆不要出现",
+    type: "fact",
+    sourceType: "user",
+    status: "active",
+    scope: "user",
+    createdAt: "2026-11-30T00:00:00.000Z",
+    updatedAt: "2026-11-30T00:00:00.000Z",
+  });
+  tables.coreMemories.set("memory-kept", {
+    id: "memory-kept",
+    ownerUserId: owner.id,
+    content: "保留期里的记忆",
+    type: "fact",
+    status: "active",
+    scope: "user",
+    retainUntil: "2026-12-07T00:00:00.000Z",
+    createdAt: "2026-11-29T00:00:00.000Z",
+    updatedAt: "2026-11-29T00:00:00.000Z",
+  });
+  tables.coreMemories.set("memory-stale", {
+    id: "memory-stale",
+    ownerUserId: owner.id,
+    content: "已经过期的句子",
+    type: "fact",
+    sourceType: "user",
+    confidence: "stated",
+    status: "active",
+    scope: "user",
+    validUntil: "2023-01-01T00:00:00.000Z",
+    createdAt: "2023-01-01T00:00:00.000Z",
+    updatedAt: "2023-01-01T00:00:00.000Z",
   });
   tables.coreAgents.get(created.body.coreAgent.id).engineKey = ENGINE_KEY;
   const parked = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
@@ -155,8 +212,17 @@ test("the package is versioned and keeps one account's identity, goals, and task
   assert.equal(exported.headers["content-disposition"], `attachment; filename="${CORE_EXPORT_FILENAME}"`);
   assert.equal(exported.headers["cache-control"], "no-store");
   const body = exported.body;
-  assert.equal(body.schemaVersion, 1);
+  assert.equal(body.schemaVersion, CORE_EXPORT_SCHEMA_VERSION);
+  assert.equal(body.redaction, CORE_EXPORT_REDACTION);
   assert.equal(body.format, "core-agent");
+  const remembered = body.memories.find((row) => row.id === "memory-1");
+  assert.equal(remembered.content, MEMORY);
+  assert.equal(remembered.ownerUserId, owner.id);
+  assert.deepEqual(remembered.history.map((row) => row.content), ["更早的一句"]);
+  const staleMemory = body.memories.find((row) => row.id === "memory-stale");
+  assert.equal(staleMemory.expired, true);
+  assert.equal(staleMemory.notice, "已过期，不再当作事实。");
+  assert.equal(body.memories.every((row) => row.ownerUserId === owner.id), true);
   assert.equal(body.exportedAt, new Date(1_700_000_111_000).toISOString());
   assert.equal(body.identity.id, created.body.coreAgent.id);
   assert.equal(body.identity.ownerUserId, owner.id);
@@ -181,11 +247,14 @@ test("the package is versioned and keeps one account's identity, goals, and task
   const again = routeCoreAgent("GET", "/api/core-agent/export", {}, owner, tables, 1_700_000_111_000);
   assert.deepEqual(again.body, body);
   const text = JSON.stringify(body);
-  for (const hidden of [MEMORY, SECRET_KEY, SECRET_EVENT, ENGINE_KEY, opaque, "super-secret-token-value", "root-should-not-export", "retained-dispatch-hidden", "other-dispatch-hidden", "api_key=abcdEFGH1234", "bot-1", "bot-old", "run-smuggled", "run-old", other.id]) {
+  for (const hidden of ["password=hunter2", "别人的记忆不要出现", "保留期里的记忆", SECRET_KEY, SECRET_EVENT, ENGINE_KEY, opaque, "super-secret-token-value", "root-should-not-export", "retained-dispatch-hidden", "other-dispatch-hidden", "api_key=abcdEFGH1234", "bot-1", "bot-old", "run-smuggled", "run-old", other.id]) {
     assert.equal(text.includes(hidden), false, hidden);
   }
-  assert.equal(Object.hasOwn(body, "memories"), false);
-  assert.equal(routeCoreAgent("GET", "/api/core-agent/export", {}, other, tables, 1_700_000_111_000).body.identity, null);
+  const otherPackage = routeCoreAgent("GET", "/api/core-agent/export", {}, other, tables, 1_700_000_111_000);
+  assert.equal(otherPackage.body.identity, null);
+  assert.equal(JSON.stringify(otherPackage.body).includes(MEMORY), false);
+  assert.equal(otherPackage.body.memories.some((row) => row.content === "别人的记忆不要出现"), true);
+  assert.equal(otherPackage.body.memories.every((row) => row.ownerUserId === other.id), true);
   assert.equal(routeCoreAgent("GET", "/api/core-agent/export", {}, null, tables, 1_700_000_111_000).status, 401);
   assert.equal(routeCoreAgent("POST", "/api/core-agent/export", { confirm: true }, owner, tables, 1_700_000_111_000).status, 404);
   assert.equal(tables.goals.size, 1);
@@ -251,8 +320,10 @@ test("a signed-in web session and its paired desktop download the same package",
   const exported = handlePay("GET", "/api/core-agent/export", {}, auth, clock);
   const after = handlePay("GET", "/api/approvals", {}, auth, clock);
   assert.equal(exported.status, 200);
-  assert.equal(exported.body.schemaVersion, 1);
+  assert.equal(exported.body.schemaVersion, CORE_EXPORT_SCHEMA_VERSION);
+  assert.equal(exported.body.redaction, CORE_EXPORT_REDACTION);
   assert.equal(exported.body.format, "core-agent");
+  assert.equal(exported.body.memories.some((row) => row.content === MEMORY && row.ownerUserId === owner.body.user.id), true);
   assert.equal(exported.body.identity.id, made.body.coreAgent.id);
   assert.equal(exported.body.identity.ownerUserId, owner.body.user.id);
   assert.equal(exported.body.goals[0].title, "整理这周的周报");
@@ -267,10 +338,10 @@ test("a signed-in web session and its paired desktop download the same package",
   assert.equal(exported.body.taskHistory.dispatches[0].runtimeAssignmentId, assignment);
   assert.equal(after.body.approvals.length, before.body.approvals.length);
   const text = JSON.stringify(exported.body);
-  for (const hidden of [MEMORY, SECRET_KEY, SECRET_EVENT, SMTP, ENGINE_KEY, password, OTHER_TITLE, other.body.user.id, "bot-smuggled"]) {
+  for (const hidden of [SECRET_KEY, SECRET_EVENT, SMTP, ENGINE_KEY, password, OTHER_TITLE, other.body.user.id, "bot-smuggled"]) {
     assert.equal(text.includes(hidden), false, hidden);
   }
-  assert.equal(Object.hasOwn(exported.body, "memories"), false);
+  assert.equal(exported.body.memories.every((row) => row.ownerUserId === owner.body.user.id), true);
   const repeated = handlePay("GET", "/api/core-agent/export", {}, auth, clock);
   assert.deepEqual(repeated.body, exported.body);
 
@@ -330,7 +401,7 @@ test("a signed-in web session and its paired desktop download the same package",
   assert.ok(goals !== -1 && goals < button && button < memories);
   assert.match(page, /id="goals" hidden/);
   assert.match(page, /id="export-lead"/);
-  assert.match(page, /导出主助理的身份、目标和任务记录，保存为 JSON 文件。文件只下载到这个浏览器，不会发到邮箱。/);
+  assert.match(page, /导出这个账号的主助理身份、目标、任务记录和记忆，保存为 JSON 文件。密码、密钥和令牌不会写入文件。文件只下载到这个浏览器，不会发到邮箱。/);
   assert.match(page, />导出 JSON</);
   assert.match(page, /exportCoreAgent\(/);
   assert.match(page, /sayExport\("", false\)/);

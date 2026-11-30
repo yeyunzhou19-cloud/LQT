@@ -136,7 +136,7 @@
         <h2 id="goals-title">目标</h2>
         <p class="quiet" id="goals-mail">目标或任务变为已完成、未完成或待审批时，将用邮件通知。</p>
         <p class="quiet" id="goals-progress">还没有目标。写下标题、描述和成功标准就可以开始。</p>
-        <p class="quiet" id="export-lead">导出主助理的身份、目标和任务记录，保存为 JSON 文件。文件只下载到这个浏览器，不会发到邮箱。</p>
+        <p class="quiet" id="export-lead">导出这个账号的主助理身份、目标、任务记录和记忆，保存为 JSON 文件。密码、密钥和令牌不会写入文件。文件只下载到这个浏览器，不会发到邮箱。</p>
         <div class="row">
           <button class="ghost" id="export-core" type="button">导出 JSON</button>
         </div>
@@ -204,6 +204,7 @@
             </select>
           </label>
           <label id="memory-goal-label" hidden>项目<select name="scopeRef"></select></label>
+          <label>有效期（可选）<input name="validUntil" type="date" /></label>
           <button class="btn" type="submit">保存</button>
           <p class="note" id="memory-note" role="status"></p>
         </form>
@@ -977,6 +978,11 @@
           source.value = row.sourceType || "user"
           form.append(fieldLabel("来源", source))
         }
+        const until = document.createElement("input")
+        until.type = "date"
+        until.name = "validUntil"
+        until.value = typeof row.validUntil === "string" ? row.validUntil.slice(0, 10) : ""
+        form.append(fieldLabel("有效期（可选）", until))
         const save = document.createElement("button")
         save.className = "btn"
         save.type = "submit"
@@ -992,7 +998,7 @@
         form.append(actions)
         form.addEventListener("submit", (event) => {
           event.preventDefault()
-          const fields = { content: content.value, type: type.value }
+          const fields = { content: content.value, type: type.value, validUntil: until.value }
           if (source) fields.sourceType = source.value
           const built = memoryEditBody(fields)
           if (!built.ok) return sayMemory(built.message, true)
@@ -1051,6 +1057,7 @@
           sourceType: form.elements.sourceType.value,
           scope: form.elements.scope.value,
           scopeRef: form.elements.scope.value === "project" ? form.elements.scopeRef.value : "",
+          validUntil: form.elements.validUntil.value,
         }
         const built = memoryCreateBody(fields)
         if (!built.ok) return sayMemory(built.message, true)
@@ -1060,6 +1067,7 @@
           const result = await createMemory({ fetchImpl: fetch, payOrigin: ends.pay, token, fields })
           if (!result.ok) return sayMemory(result.message, true)
           form.elements.content.value = ""
+          form.elements.validUntil.value = ""
           form.elements.scope.value = "user"
           syncMemoryGoal()
           if (await refreshMemories()) sayMemory("已记下。", false)
