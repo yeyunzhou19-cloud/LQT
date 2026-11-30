@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
 import { COMPANY_CATALOG, companyCatalogId } from "../../commercial/company-catalog.mjs";
+import { flushDesktopTurn, noteRuntimeEvent } from "../../commercial/desktop-evidence.mjs";
 import {
   LINGQITU_LOCAL_PAY_ORIGIN,
   LINGQITU_LOCAL_US_ORIGIN,
@@ -13,6 +14,7 @@ import {
   lingqituTaskUrl,
 } from "../../shared/lingqitu-service.ts";
 import type { DriverCreateInput, ModelCatalog, ProviderDriver, ProviderInstance } from "../contracts.ts";
+import { lingqituDesktopSession } from "../lingqitu-desktop.ts";
 import { lingqituSession } from "../lingqitu-session.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 
@@ -114,6 +116,8 @@ export interface LingqituRuntimeDeps {
   origins: { pay: string; us: string };
   session: () => string;
   fetch?: typeof fetch;
+  /** Paired desktop token. Empty, or omitted, does not write execution evidence. */
+  desktopToken?: () => string;
 }
 
 function headerValue(headers: NonNullable<Parameters<typeof fetch>[1]>["headers"], name: string): string {
@@ -205,11 +209,19 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
   });
   const { adapter } = runtime;
   adapter.onEvent((event) => {
+    if (event.threadId) noteRuntimeEvent(event.threadId, event);
     if (event.type !== "turn.completed") return;
     const task = byThread.get(event.threadId);
-    if (!task) return;
-    byThread.delete(event.threadId);
-    void passes.settle(task);
+    if (task) {
+      byThread.delete(event.threadId);
+      void passes.settle(task);
+    }
+    if (!deps.desktopToken) return;
+    void flushDesktopTurn(event.threadId, {
+      token: deps.desktopToken(),
+      payOrigin: deps.origins.pay,
+      fetchImpl: network,
+    });
   });
   const sendTurn = adapter.sendTurn.bind(adapter);
   const generateText = runtime.generateText?.bind(runtime);
@@ -245,5 +257,9 @@ export const LingqituDriver: ProviderDriver<LingqituConfig> = {
   },
   decodeConfig: (raw) => configSchema.parse(raw ?? {}),
   defaultConfig: () => configSchema.parse({}),
-  create: (input) => createLingqituRuntime(input, { origins: ORIGINS[configSchema.parse(input.config ?? {}).endpoints], session: lingqituSession }),
+  create: (input) => createLingqituRuntime(input, {
+    origins: ORIGINS[configSchema.parse(input.config ?? {}).endpoints],
+    session: lingqituSession,
+    desktopToken: lingqituDesktopSession,
+  }),
 };

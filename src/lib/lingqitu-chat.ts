@@ -73,6 +73,7 @@ export async function signOutOfLingqitu(): Promise<void> {
     await fetch(`${lingqituPayOrigin()}/api/auth/logout`, { method: "POST", headers: { authorization: `Bearer ${session}` } }).catch(() => undefined);
   }
   await fetch("/api/lingqitu/session", { method: "DELETE" }).catch(() => undefined);
+  await fetch("/api/lingqitu/desktop", { method: "DELETE" }).catch(() => undefined);
   for (const key of [SESSION_KEY, USER_KEY, ORDER_KEY]) {
     try { localStorage.removeItem(key); } catch {}
   }

@@ -7,6 +7,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { LINGQITU_QUOTA_SPENT, LINGQITU_UNPAID } from "../../shared/lingqitu-service.ts";
 import { recordEvents } from "../testing/events.ts";
 import { classifyError } from "./retry.ts";
+import { bindDesktopRuntimeTask, noteRuntimeEvent, noteRuntimeFiles, resetDesktopEvidence } from "../../commercial/desktop-evidence.mjs";
 import { createLingqituPasses, createLingqituRuntime, LingqituDriver } from "./lingqitu.ts";
 
 const SESSION = "a".repeat(64);
@@ -101,6 +102,7 @@ describe("灵启途 driver", () => {
   });
 
   afterEach(async () => {
+    resetDesktopEvidence();
     restoreEnv();
     await Promise.all(instances.map(instance => instance.dispose()));
     server.closeAllConnections();
@@ -302,6 +304,42 @@ describe("灵启途 driver", () => {
       return fetch(url, init);
     });
     await expect(passes.next({})).rejects.toThrow("请先在灵启途登录。");
+  });
+
+  it("writes observed counts and relative paths with the desktop session after the turn", async () => {
+    const token = "D".repeat(43);
+    const taskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const threadId = "evidence-thread";
+    expect(bindDesktopRuntimeTask(threadId, { taskId, action: "work" })).toBe(true);
+    const instance = await createLingqituRuntime(
+      { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+      { origins: { pay: base, us: base }, session: () => session, desktopToken: () => token },
+    );
+    instances.push(instance);
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId, text: "先看一下" });
+      await recorder.until(event => event.type === "turn.completed");
+      await expect.poll(() => seen.some(entry => entry.path.endsWith("/settle"))).toBe(true);
+      expect(seen.some(entry => entry.path.includes("/evidence") || entry.path.startsWith("/api/core-agent"))).toBe(false);
+
+      rounds.push((res) => {
+        noteRuntimeEvent(threadId, { type: "item.started", itemType: "tool", itemId: "c1", title: "write" });
+        noteRuntimeEvent(threadId, { type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
+        noteRuntimeFiles(threadId, ["notes/week.txt", "/etc/passwd", "../secret", "api-key.txt"]);
+        return json(res, 200, said("好的。"));
+      });
+      await instance.adapter.sendTurn({ threadId, text: "把记录写下来" });
+      const evidencePath = `/api/core-agent/tasks/${taskId}/evidence`;
+      await expect.poll(() => seen.filter(entry => entry.path === evidencePath).length).toBe(1);
+      const posted = seen.find(entry => entry.path === evidencePath);
+      expect(posted?.method).toBe("POST");
+      expect(posted?.authorization).toBe(`Bearer ${token}`);
+      expect(posted?.authorization).not.toBe(`Bearer ${SESSION}`);
+      expect(posted?.body).toEqual({ toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: ["notes/week.txt"] });
+      expect(JSON.stringify(posted?.body)).not.toContain("api-key");
+      expect(JSON.stringify(posted?.body)).not.toContain("/etc");
+    } finally { recorder.stop(); }
   });
 
   it("treats a call after the turn has settled as a helper call", async () => {

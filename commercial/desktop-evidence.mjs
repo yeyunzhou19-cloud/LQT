@@ -1,0 +1,315 @@
+/** A paired commercial desktop writes runtime observations to the company cloud.
+ * The body is only counts and cleaned relative paths. A web session, an empty
+ * observation, or a nod (spend, send, delete) is not sent. This module does not
+ * invent a tool count or a path.
+ * A turn is written to the task the runtime was bound to. With no binding, it is
+ * written only when this desktop is waiting on exactly one task. */
+
+const DESKTOP = /^[A-Za-z0-9_-]{43}$/;
+const WEB = /^[a-f0-9]{64}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHELL = /^(?:mcp__[\w-]+?__)?(?:bash|shell|exec|run_command|execute_command|run_shell_command|run_terminal_cmd|terminal)$/i;
+const NOD = new Set(["spend", "send", "delete", "pay", "outbound", "publish", "remove"]);
+const SKIP = new Set([...NOD, "converse", "read"]);
+const SECRET = /token|secret|password|authorization|bearer|api[-_]?key/i;
+const KNOWN = new Set([
+  "只有已配对桌面可以回写执行证据。",
+  "这一步现在不能做。",
+  "执行证据不足，这一步不能完成。",
+  "模型回复不能把目标标成完成。",
+  "网络错误，稍后重试",
+  "没有这个任务。",
+  "这一步要单独点头。",
+  "等待已配对桌面回写执行证据。",
+  "这一步已经完成。",
+]);
+const ATTEMPTS = 3;
+
+const bindings = new Map();
+const buffers = new Map();
+const ledger = new Map();
+const flying = new Map();
+
+export function resetDesktopEvidence() {
+  bindings.clear();
+  buffers.clear();
+  ledger.clear();
+  flying.clear();
+}
+
+export function desktopSessionToken(value) {
+  if (typeof value !== "string" || WEB.test(value) || !DESKTOP.test(value)) return "";
+  return value;
+}
+
+function uuidOf(value) {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : "";
+}
+
+function companyPayOrigin(value) {
+  if (typeof value !== "string" || !value) return "";
+  let url;
+  try { url = new URL(value); } catch { return ""; }
+  const loopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+  const live = url.protocol === "https:" && url.hostname === "vgyryo.com" && url.port === "";
+  if ((!loopback && !live) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return "";
+  return url.origin;
+}
+
+function cleanFile(value) {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text || text.length > 200 || text.startsWith("/") || text.includes("..") || text.includes("\\") || text.includes("\0")) return "";
+  if (SECRET.test(text)) return "";
+  return text;
+}
+
+function freshBuffer() {
+  return { names: new Map(), tools: new Map(), files: [] };
+}
+
+function bufferOf(threadId) {
+  const existing = buffers.get(threadId);
+  if (existing) return existing;
+  const created = freshBuffer();
+  buffers.set(threadId, created);
+  return created;
+}
+
+/** Remember which company-cloud task this runtime thread is finishing. A nod is not bound. */
+export function bindDesktopRuntimeTask(threadId, task) {
+  if (typeof threadId !== "string" || !threadId || threadId.length > 200) return false;
+  const taskId = uuidOf(task?.taskId);
+  const action = typeof task?.action === "string" ? task.action.trim() : "";
+  if (!taskId || !action || action.length > 80 || SKIP.has(action)) return false;
+  bindings.set(threadId, { taskId, action });
+  return true;
+}
+
+/** One runtime event. Counts come from completed tool rows, not from a number on the event. */
+export function noteRuntimeEvent(threadId, event) {
+  if (typeof threadId !== "string" || !threadId || !event || typeof event !== "object") return;
+  if (event.type === "turn.started") {
+    buffers.set(threadId, freshBuffer());
+    return;
+  }
+  if (event.itemType !== "tool") return;
+  const itemId = typeof event.itemId === "string" ? event.itemId : "";
+  if (!itemId || itemId.length > 200) return;
+  const bucket = bufferOf(threadId);
+  if (event.type === "item.started") {
+    const title = typeof event.title === "string" ? event.title.slice(0, 80) : "";
+    if (title && !bucket.names.has(itemId)) bucket.names.set(itemId, title);
+    return;
+  }
+  if (event.type !== "item.completed" || typeof event.ok !== "boolean" || bucket.tools.has(itemId)) return;
+  const named = bucket.names.get(itemId) || (typeof event.name === "string" ? event.name.slice(0, 80) : "");
+  bucket.tools.set(itemId, { ok: event.ok, name: named });
+}
+
+/** Relative paths the runtime already observed. Absolute paths and secrets are dropped later. */
+export function noteRuntimeFiles(threadId, files) {
+  if (typeof threadId !== "string" || !threadId || !Array.isArray(files)) return;
+  const bucket = bufferOf(threadId);
+  for (const file of files) {
+    if (bucket.files.length >= 40) break;
+    if (typeof file === "string") bucket.files.push(file);
+  }
+}
+
+/** The evidence body, or null when the runtime did not observe a successful tool, a command, or a safe path. */
+export function evidenceFromObservation(observation) {
+  if (!observation || typeof observation !== "object" || Array.isArray(observation)) return null;
+  const tools = [];
+  const seen = new Set();
+  for (const tool of Array.isArray(observation.tools) ? observation.tools : []) {
+    const itemId = typeof tool?.itemId === "string" ? tool.itemId : "";
+    if (!itemId || itemId.length > 200 || typeof tool.ok !== "boolean" || seen.has(itemId)) continue;
+    seen.add(itemId);
+    const name = typeof tool.name === "string" ? tool.name.slice(0, 80) : "";
+    tools.push({ itemId, ok: tool.ok, name });
+    if (tools.length >= 10000) break;
+  }
+  const commandIds = new Set();
+  for (const tool of tools) {
+    if (tool.ok && SHELL.test(tool.name)) commandIds.add(tool.itemId);
+  }
+  for (const command of Array.isArray(observation.commands) ? observation.commands : []) {
+    const itemId = typeof command?.itemId === "string" ? command.itemId : "";
+    if (!itemId || itemId.length > 200 || commandIds.has(itemId)) continue;
+    commandIds.add(itemId);
+    if (commandIds.size >= 10000) break;
+  }
+  const files = [];
+  const seenFiles = new Set();
+  for (const file of Array.isArray(observation.files) ? observation.files : []) {
+    const clean = cleanFile(file);
+    if (!clean || seenFiles.has(clean)) continue;
+    seenFiles.add(clean);
+    files.push(clean);
+    if (files.length >= 20) break;
+  }
+  const okToolCalls = tools.filter((tool) => tool.ok).length;
+  const commands = commandIds.size;
+  if (!okToolCalls && !commands && !files.length) return null;
+  const body = { toolCalls: tools.length, okToolCalls, commands };
+  if (files.length) body.filesChanged = files;
+  return body;
+}
+
+function knownMessage(value, fallback) {
+  return typeof value === "string" && KNOWN.has(value) ? value : fallback;
+}
+
+function skipped(action) {
+  if (typeof action !== "string" || !action || SKIP.has(action)) {
+    return { ok: false, sent: false, reason: "nod", message: NOD.has(action) ? "这一步要单独点头。" : "这一步现在不能做。" };
+  }
+  return null;
+}
+
+function remembered(taskId, fingerprint) {
+  const prior = ledger.get(taskId);
+  if (!prior) return null;
+  if (prior.stop === "done" || prior.stop === "refuse") return { ok: prior.stop === "done", sent: false, status: prior.status || 0, reason: prior.stop, message: prior.message || "" };
+  if (prior.fingerprint === fingerprint && (prior.stop === "thin" || prior.stop === "budget")) {
+    return { ok: false, sent: false, status: prior.status || 0, reason: prior.stop, message: prior.message || (prior.stop === "budget" ? "网络错误，稍后重试" : "执行证据不足，这一步不能完成。") };
+  }
+  return null;
+}
+
+async function postEvidence(origin, token, taskId, body, fetchImpl) {
+  const response = await fetchImpl(`${origin}/api/core-agent/tasks/${taskId}/evidence`, {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  let payload = {};
+  try { payload = await response.json(); } catch { payload = {}; }
+  return { status: response.status, payload: payload && typeof payload === "object" ? payload : {} };
+}
+
+async function sendEvidence(input, taskId) {
+  const action = typeof input.action === "string" ? input.action : "";
+  const blocked = skipped(action);
+  if (blocked) return blocked;
+  const token = desktopSessionToken(input.token);
+  if (!token) return { ok: false, sent: false, reason: "desktop", message: "只有已配对桌面可以回写执行证据。" };
+  const origin = companyPayOrigin(input.payOrigin);
+  if (!origin || typeof input.fetchImpl !== "function") return { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" };
+  const body = evidenceFromObservation(input.observation);
+  if (!body) return { ok: false, sent: false, reason: "empty" };
+  const fingerprint = JSON.stringify(body);
+  const prior = remembered(taskId, fingerprint);
+  if (prior) return prior;
+  let last = { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" };
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    let result;
+    try {
+      result = await postEvidence(origin, token, taskId, body, input.fetchImpl);
+    } catch {
+      last = { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" };
+      continue;
+    }
+    const message = knownMessage(result.payload?.message, result.status === 200 ? "" : "网络错误，稍后重试");
+    if (result.status === 503) {
+      last = { ok: false, sent: true, status: 503, reason: "network", message: "网络错误，稍后重试" };
+      continue;
+    }
+    if (result.status === 401 || result.status === 403 || result.status === 400 || result.status === 404 || result.status === 409) {
+      const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message };
+      ledger.set(taskId, { fingerprint, stop: "refuse", status: result.status, message });
+      return saved;
+    }
+    if (result.status === 200) {
+      const performed = result.payload?.performed === true;
+      const stop = performed ? "done" : "thin";
+      const saved = { ok: performed, sent: true, status: 200, reason: stop, message: message || (performed ? "这一步已经完成。" : "执行证据不足，这一步不能完成。") };
+      ledger.set(taskId, { fingerprint, stop, status: 200, message: saved.message });
+      return saved;
+    }
+    const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message };
+    ledger.set(taskId, { fingerprint, stop: "refuse", status: result.status, message });
+    return saved;
+  }
+  ledger.set(taskId, { fingerprint, stop: "budget", status: last.status || 0, message: "网络错误，稍后重试" });
+  return last;
+}
+
+/** POST `/api/core-agent/tasks/:id/evidence` with the desktop session after a real observation. */
+export async function reportRuntimeEvidence(input) {
+  const taskId = uuidOf(input?.taskId);
+  if (!taskId) return { ok: false, sent: false, reason: "task", message: "没有这个任务。" };
+  const previous = flying.get(taskId) || Promise.resolve();
+  const run = previous.catch(() => undefined).then(() => sendEvidence(input, taskId));
+  flying.set(taskId, run);
+  try {
+    return await run;
+  } finally {
+    if (flying.get(taskId) === run) flying.delete(taskId);
+  }
+}
+
+function waitingTasks(payload) {
+  const goals = Array.isArray(payload?.coreAgent?.goals) ? payload.coreAgent.goals : [];
+  const waiting = [];
+  for (const goal of goals) {
+    for (const task of Array.isArray(goal?.tasks) ? goal.tasks : []) {
+      const taskId = uuidOf(task?.id);
+      const next = task?.execution?.next;
+      if (!taskId || task.status !== "verifying" || !next || next.kind !== "await_evidence") continue;
+      if (next.taskId && uuidOf(next.taskId) !== taskId) continue;
+      const named = typeof next.action === "string" ? next.action.trim() : "";
+      waiting.push({ taskId, action: named || "work" });
+      if (waiting.length > 1) return waiting;
+    }
+  }
+  return waiting;
+}
+
+/** The one task this desktop is waiting to report, or null when there is not exactly one. */
+async function onlyAwaitingTask(transport) {
+  const token = desktopSessionToken(transport?.token);
+  const origin = companyPayOrigin(transport?.payOrigin);
+  if (!token || !origin || typeof transport.fetchImpl !== "function") return null;
+  let response;
+  try {
+    response = await transport.fetchImpl(`${origin}/api/core-agent`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return { network: true };
+  }
+  if (!response || response.status === 503) return { network: true };
+  if (!response.ok) return null;
+  let payload = null;
+  try { payload = await response.json(); } catch { payload = null; }
+  const waiting = waitingTasks(payload);
+  return waiting.length === 1 ? waiting[0] : null;
+}
+
+/** After the runtime turn finishes, send what that turn actually observed. */
+export async function flushDesktopTurn(threadId, transport) {
+  const bound = typeof threadId === "string" ? bindings.get(threadId) : undefined;
+  const bucket = typeof threadId === "string" ? buffers.get(threadId) : undefined;
+  if (typeof threadId === "string") buffers.delete(threadId);
+  if (!bucket || (!bucket.tools.size && !bucket.files.length)) return { ok: false, sent: false, reason: "empty" };
+  const observation = {
+    tools: [...bucket.tools.entries()].map(([itemId, row]) => ({ itemId, ok: row.ok, name: row.name })),
+    files: bucket.files,
+  };
+  if (!evidenceFromObservation(observation)) return { ok: false, sent: false, reason: "empty" };
+  if (!desktopSessionToken(transport?.token)) return { ok: false, sent: false, reason: "desktop", message: "只有已配对桌面可以回写执行证据。" };
+  const held = bound?.taskId ? bound : await onlyAwaitingTask(transport);
+  if (!held?.taskId) {
+    return held?.network
+      ? { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" }
+      : { ok: false, sent: false, reason: "task" };
+  }
+  return reportRuntimeEvidence({ ...transport, taskId: held.taskId, action: held.action, observation });
+}
