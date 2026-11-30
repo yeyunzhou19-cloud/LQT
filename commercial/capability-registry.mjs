@@ -35,7 +35,11 @@ export function companyHostedChat() {
     availability: "available",
     commercial: true,
     models: COMPANY_CATALOG.map((row) => row.id),
-    actions: [action("converse", "R0", { path: "scope" })],
+    actions: [
+      action("converse", "R0", { path: "scope" }),
+      action("send", "R2", { path: "nod", nod: "outbound" }),
+      action("spend", "R3", { path: "nod", nod: "spend" }),
+    ],
   };
 }
 

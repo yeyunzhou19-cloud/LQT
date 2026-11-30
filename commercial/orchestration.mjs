@@ -1,10 +1,12 @@
 /** Dispatch a core-agent task through the existing runtime.
  * The pay snapshot keeps the dispatch id. The runtime store is the execution record.
- * Model text alone cannot mark the task completed. Spend, send, and delete still nod. */
+ * Model text alone cannot mark the task completed. Spend, send, and delete still nod.
+ * After that nod, spend debits one granted quota unit and send mails only the account address. */
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { debitGrantedQuota, deliverTaskSend } from "./account-effects.mjs";
 import { accountPath, accountRuntimeDir, readAccountFile, removeAccountFile, writeAccountFile } from "./account-runtime.mjs";
 import { actionRisk, createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, retainAccountAudit, revokeGrant, writeAudit } from "./authorization.mjs";
 import { buildRegistry, findCapability, sanitizeInventory } from "./capability-registry.mjs";
@@ -23,7 +25,7 @@ const MIGRATE = "迁到云端要单独授权。";
 const MODES = new Set(["ask", "edits", "auto", "full"]);
 const RANK = { ask: 0, edits: 1, auto: 2, full: 3 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const RUNNABLE = new Set(["read", "delete", "converse"]);
+const RUNNABLE = new Set(["read", "delete", "converse", "spend", "send"]);
 
 let port = null;
 let rootDir = "";
@@ -85,7 +87,7 @@ function modelReply(body) {
 }
 
 function ensureMaps(tables) {
-  for (const name of ["coreDispatches", "coreGrants", "coreAudit", "coreInventories", "coreHolds"]) {
+  for (const name of ["coreDispatches", "coreGrants", "coreAudit", "coreInventories", "coreHolds", "coreEffects"]) {
     if (!tables[name]) tables[name] = new Map();
   }
 }
@@ -366,7 +368,26 @@ function refusal(account, tables, task, capabilityId, action, scope, decision, m
   };
 }
 
-async function runDispatch(account, tables, task, capability, action, scope, level, now, correlationId) {
+function effectFailed(account, tables, task, capability, action, scope, reason, now) {
+  task.status = "failed";
+  task.updatedAt = stamp(now);
+  const message = reason === "quota" ? "额度已用完。" : "执行没有完成。";
+  const row = audit(tables, account, {
+    targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision: "failed", correlationId: crypto.randomUUID(),
+  }, now);
+  return {
+    status: 502,
+    body: {
+      ok: false,
+      performed: false,
+      message,
+      task: taskBody(tables, account, task, now),
+      ...(row.notify ? { notify: row.notify } : {}),
+    },
+  };
+}
+
+async function runDispatch(account, tables, task, capability, action, scope, level, now, correlationId, options = {}) {
   if (action === "converse" && !hostedCall) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
   const prior = priorEffect(tables, task, action, scope);
   if (storedDone(prior)) {
@@ -384,6 +405,14 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   if (!home || !adapter || !accountPath(runtimeRoot(), account.user.id, scope)) return fail(503, NETWORK);
   task.status = "running";
   task.updatedAt = stamp(now);
+  let prepared = null;
+  if (action === "spend" || action === "send") {
+    prepared = action === "spend"
+      ? debitGrantedQuota(tables, account.user, task.id, now)
+      : await deliverTaskSend(tables, account.user, task, options.mailer, now);
+    if (!prepared.ok) return effectFailed(account, tables, task, capability, action, scope, prepared.reason, now);
+  }
+  const shown = prepared ? publicEvidence(prepared.evidence) : null;
   const dispatch = {
     id: crypto.randomUUID(),
     taskId: task.id,
@@ -394,10 +423,10 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
     runtimeAssignmentId: "",
     location: capability.environment,
     issuedBy: "runtime",
-    verified: false,
+    verified: Boolean(shown),
     runtimeStatus: "running",
-    sideEffect: "pending",
-    evidence: null,
+    sideEffect: shown ? "done" : "pending",
+    evidence: shown,
     createdAt: stamp(now),
     correlationId,
   };
@@ -414,7 +443,9 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       level,
       location: capability.environment,
       execute: async (signal) => {
-        const produced = await executeAction(tables, account.user.id, action, scope, task, signal);
+        const produced = prepared
+          ? { text: "", evidence: prepared.evidence }
+          : await executeAction(tables, account.user.id, action, scope, task, signal);
         if (!produced) throw new Error("no execution");
         const current = tables.coreTasks.get(task.id);
         const row = tables.coreDispatches.get(dispatch.id);
@@ -449,16 +480,22 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   if (current.status === "blocked" || current.status === "cancelled" || current.status === "failed" || current.status === "paused") {
     return { status: 200, body: { ok: true, performed: false, task: taskBody(tables, account, current, now) } };
   }
-  const verified = applyOutcome(current, view);
+  let verified = applyOutcome(current, view);
   current.updatedAt = stamp(now);
   dispatch.runtimeAssignmentId = view.runtimeAssignmentId;
   dispatch.rootAssignmentId = view.rootAssignmentId;
   dispatch.location = view.location;
-  dispatch.verified = verified;
   dispatch.runtimeStatus = view.status;
   if (!dispatch.evidence) dispatch.evidence = publicEvidence(view.evidence);
   if (verified) dispatch.sideEffect = "done";
-  if (verified && current.status === "completed") rememberVerifiedResult(tables, current, view.evidence, now);
+  if ((action === "spend" || action === "send") && storedDone(dispatch)) {
+    current.status = "completed";
+    verified = true;
+    dispatch.verified = true;
+    dispatch.sideEffect = "done";
+    dispatch.runtimeStatus = "completed";
+  } else dispatch.verified = verified;
+  if (verified && current.status === "completed") rememberVerifiedResult(tables, current, dispatch.evidence || view.evidence, now);
   return resultBody(account, tables, current, view, verified, now, correlationId, capability, action, scope);
 }
 
@@ -586,7 +623,7 @@ async function dispatchTask(account, tables, taskId, body, now) {
   return runDispatch(account, tables, task, capability, body.action, scope, policy.approvalMode, now, crypto.randomUUID());
 }
 
-async function approveTask(account, tables, taskId, body, now) {
+async function approveTask(account, tables, taskId, body, now, options = {}) {
   if (modelReply(body)) return fail(400, MODEL_REFUSAL);
   const task = taskOf(tables, account.user.id, taskId);
   if (!task) return fail(404, "没有这个任务。");
@@ -632,7 +669,7 @@ async function approveTask(account, tables, taskId, body, now) {
   }, adapter.tightenHandoff);
   if (!policy.allowed) return { status: 403, body: { ok: false, performed: false, message: policy.reason || NOT_NOW, task: taskBody(tables, account, task, now) } };
   tables.coreHolds.delete(task.id);
-  return runDispatch(account, tables, task, capability, hold.action, hold.resourceScope, policy.approvalMode, now, crypto.randomUUID());
+  return runDispatch(account, tables, task, capability, hold.action, hold.resourceScope, policy.approvalMode, now, crypto.randomUUID(), options);
 }
 
 async function cancelTask(account, tables, taskId, now) {
@@ -785,7 +822,7 @@ export function recoverInterrupted(tables, now = Date.now()) {
 }
 
 /** Null when `path` is not a dispatch, grant, or capability route. */
-export async function routeOrchestration(method, path, body, account, tables, now = Date.now()) {
+export async function routeOrchestration(method, path, body, account, tables, now = Date.now(), options = {}) {
   if (typeof path !== "string") return null;
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
@@ -816,7 +853,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "GET" && leaf === "execution") return executionOf(account, tables, taskId);
   if (method === "POST" && leaf === "dispatch") return dispatchTask(account, tables, taskId, input, now);
   if (method === "POST" && leaf === "cancel") return cancelTask(account, tables, taskId, now);
-  if (method === "POST" && leaf === "approve") return approveTask(account, tables, taskId, input, now);
+  if (method === "POST" && leaf === "approve") return approveTask(account, tables, taskId, input, now, options);
   return fail(404, NETWORK);
 }
 
@@ -824,7 +861,7 @@ export function forgetOrchestration(tables, userId, deletedAt = Date.now()) {
   if (!tables || !userId) return;
   retainAccountAudit(tables, userId, deletedAt);
   retainOwned(tables, userId, deletedAt, ["coreDispatches"]);
-  for (const name of ["coreGrants", "coreHolds"]) {
+  for (const name of ["coreGrants", "coreHolds", "coreEffects"]) {
     const table = tables[name];
     if (!table) continue;
     for (const [key, row] of table.entries()) if (row?.ownerUserId === userId) table.delete(key);

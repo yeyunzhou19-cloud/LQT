@@ -179,7 +179,8 @@ const coreInventories = new Map();
 const coreHolds = new Map();
 const coreMemories = new Map();
 const coreBackups = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreMemories, coreBackups };
+const coreEffects = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreEffects, coreMemories, coreBackups };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -474,7 +475,7 @@ export async function handlePayRequest(method, path, body, authorization, now = 
   const listing = core && method === "GET" && (path === "/api/core-agent/notices" || path === "/api/core-agent/activity");
   if (listing && account?.user) await deliverAccountNotices(TABLES, account.user, options.mailer);
   if (core) {
-    const scheduled = await routeOrchestration(method, path, body, account, TABLES, now);
+    const scheduled = await routeOrchestration(method, path, body, account, TABLES, now, { mailer: options.mailer });
     if (scheduled) {
       if (scheduled.body?.notify && account?.user) await deliverAccountNotices(TABLES, account.user, options.mailer);
       return scheduled;
