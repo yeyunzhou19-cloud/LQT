@@ -110,7 +110,7 @@ import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
-import { routeOrchestration } from "../orchestration.mjs";
+import { recoverInterrupted, routeOrchestration } from "../orchestration.mjs";
 import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
@@ -199,6 +199,7 @@ function applyPayState(saved) {
   }
   for (const task of tasks.values()) Object.assign(task, { title: taskTitle(task.kind), body: "" });
   clearTaskExecutors(coreTasks);
+  recoverInterrupted(TABLES);
 }
 
 function paySnapshot() {
@@ -465,12 +466,12 @@ function accountFor(authorization) {
 }
 
 /** Session routes, plus core-agent routes for the same account's paired desktop.
- * A new outcome notice, or a read of the notice list, tries the account mailer.
+ * A new outcome notice, or a read of the notice list or the activity timeline, tries the account mailer.
  * Delivery updates the same audit row. It does not change the goal or the task. */
 export async function handlePayRequest(method, path, body, authorization, now = Date.now(), options = {}) {
   const core = typeof path === "string" && path.startsWith("/api/core-agent");
   const account = core ? accountFor(authorization) : null;
-  const listing = core && method === "GET" && path === "/api/core-agent/notices";
+  const listing = core && method === "GET" && (path === "/api/core-agent/notices" || path === "/api/core-agent/activity");
   if (listing && account?.user) await deliverAccountNotices(TABLES, account.user, options.mailer);
   if (core) {
     const scheduled = await routeOrchestration(method, path, body, account, TABLES, now);

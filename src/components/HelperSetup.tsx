@@ -18,6 +18,7 @@ const STEPS: Record<SetupStep, { label: LocaleKey; icon: LucideIcon }> = {
 
 /** Each step opens the app's own flow for it. */
 export function setupAction(step: SetupStep): Action {
+  if (step === "cloud") track("onboarding_cloud", { action: "start_trial" });
   switch (step) {
     case "ai": return { type: "toggleAppSettings", open: true, section: "engines" };
     case "bots": return { type: "newBot" };
@@ -46,7 +47,6 @@ export function HelperSetup() {
           const { label, icon: Icon } = STEPS[step];
           return (
             <button key={step} type="button" data-helper-step={step} onClick={() => {
-              if (step === "cloud") track("onboarding_cloud", { action: "start_trial" });
               dispatch(setupAction(step));
             }}
               className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-accent/20">

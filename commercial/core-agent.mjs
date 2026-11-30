@@ -9,6 +9,7 @@
 
 import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
+import { listAccountActivity } from "./authorization.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
 import { isRetained, retainOwned } from "./retention.mjs";
 
@@ -732,6 +733,9 @@ export function routeCoreAgent(method, path, body, user, tables, now = Date.now(
   if (memory) return memory;
   if (method === "GET" && path === "/api/core-agent/notices") {
     return { status: 200, body: { ok: true, notices: listNotices(tables, user.id) } };
+  }
+  if (method === "GET" && path === "/api/core-agent/activity") {
+    return { status: 200, body: { ok: true, events: listAccountActivity(tables, user.id) } };
   }
   if (method === "GET" && path === "/api/core-agent") return { status: 200, body: { ok: true, coreAgent: tree(tables, user.id) } };
   if (method === "GET" && path === "/api/core-agent/export") {

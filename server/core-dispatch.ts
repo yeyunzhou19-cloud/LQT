@@ -158,6 +158,15 @@ export async function dispatchAssignment(input: DispatchRequest): Promise<Execut
   return view;
 }
 
+/** Open the stored runtime and reconcile a restart. Does not tick, so a finished side effect is not run again. */
+export function reconcileAssignment(runtimeDbPath: string, userId: string, assignmentId: string, location: "cloud" | "local"): ExecutionView | null {
+  let path: string;
+  try { path = runtimePath(runtimeDbPath, userId); } catch { return null; }
+  const live = liveRuntime(path);
+  const row = live.store.get(assignmentId);
+  return row ? viewOf(live.store, assignmentId, row.rootId, location) : null;
+}
+
 export function readAssignment(runtimeDbPath: string, userId: string, assignmentId: string, location: "cloud" | "local"): ExecutionView | null {
   let path: string;
   try { path = runtimePath(runtimeDbPath, userId); } catch { return null; }
