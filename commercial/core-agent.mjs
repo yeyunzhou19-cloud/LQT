@@ -9,7 +9,7 @@
 
 import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
-import { listAccountActivity } from "./authorization.mjs";
+import { listAccountActivity, publicStep } from "./authorization.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
 import { isRetained, retainOwned } from "./retention.mjs";
 
@@ -310,15 +310,15 @@ function taskView(tables, row) {
     updatedAt: row.updatedAt,
   };
   if (!issued) return view;
-  return {
-    ...view,
-    execution: {
-      runtimeAssignmentId: issued.runtimeAssignmentId,
-      location: issued.location,
-      verified: issued.verified === true,
-      status: typeof issued.runtimeStatus === "string" ? issued.runtimeStatus : status,
-    },
+  const execution = {
+    runtimeAssignmentId: issued.runtimeAssignmentId,
+    location: issued.location,
+    verified: issued.verified === true,
+    status: typeof issued.runtimeStatus === "string" ? issued.runtimeStatus : status,
   };
+  const step = publicStep(issued.next);
+  if (step) execution.next = step;
+  return { ...view, execution };
 }
 
 function goalView(tables, goal) {

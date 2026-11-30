@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { readAccountFile, writeAccountFile } from "./account-runtime.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { companyConverse } from "./hosted-converse.mjs";
-import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, routeOrchestration } from "./orchestration.mjs";
+import { grantCredit } from "./quota.mjs";
+import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost, routeOrchestration } from "./orchestration.mjs";
 import * as coreDispatch from "../server/core-dispatch.ts";
 
 function world() {
@@ -159,6 +160,10 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
   }, account, tables, 5);
   assert.equal(ungranted.status, 403);
   assert.match(ungranted.body.message, /还没有授权/);
+  assert.equal(ungranted.body.authorization.capability, "desktop-runtime");
+  assert.equal(ungranted.body.authorization.action, "work");
+  assert.equal(ungranted.body.authorization.resourceScope, `tasks/${task.id}.txt`);
+  assert.equal(ungranted.body.authorization.decisionMode, "ask");
   assert.equal(tables.coreTasks.get(task.id).status, "ready");
 
   async function allow(capability, action, target, now) {
@@ -187,6 +192,8 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
   assert.equal(worked.body.execution.events.map((event) => event.kind).includes("started"), true);
   assert.equal(worked.body.execution.events.map((event) => event.kind).includes("settled"), true);
   assert.equal(worked.body.execution.evidence, null);
+  assert.equal(worked.body.next.kind, "await_evidence");
+  assert.match(worked.body.next.reason, /回写执行证据/);
   assert.equal(readAccountFile(root, user.id, `tasks/${task.id}.txt`), null);
 
   const skillTask = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
@@ -295,8 +302,10 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
     action: "converse",
   }, account, tables, 27);
   assert.equal(chatted.status, 200);
-  assert.equal(chatted.body.task.status, "verifying");
+  assert.equal(chatted.body.task.status, "waiting_approval");
   assert.equal(chatted.body.performed, false);
+  assert.notEqual(chatted.body.task.status, "completed");
+  assert.equal(chatted.body.next.kind, "confirm");
   assert.equal(JSON.stringify(chatted.body).includes("任务已经完成"), false);
   const host = new URL(seen.url).hostname;
   assert.equal(host === "api.lk888.ai" || host === "api.lk666.ai", true);
@@ -319,4 +328,175 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
   assert.notEqual(missing.body.task.status, "completed");
   coreDispatch.closeDispatchRuntimes();
   setHostedCall(null);
+  setRuntimeToolHost(null);
+});
+
+test("real evidence completes a task, thin evidence does not, and a reply still cannot", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-evidence-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setHostedCall(null);
+  setRuntimeToolHost(null);
+  const { user, tables, task } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  tables.localExecutions.set(user.id, { enabled: true, confirmed: true });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  const second = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
+    title: "整理记录", brief: "按清单归类", doneWhen: "每类都有材料",
+  }, user, tables, 2).body.task;
+  const third = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
+    title: "核对结果", brief: "对照标准", doneWhen: "每条都能对上",
+  }, user, tables, 3).body.task;
+
+  async function allow(target, now) {
+    const granted = await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${target.id}.txt`,
+      decisionMode: "ask",
+    }, account, tables, now);
+    assert.equal(granted.status, 200);
+  }
+
+  try {
+    const ungranted = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work", approvalMode: "full",
+    }, account, tables, 4);
+    assert.equal(ungranted.status, 403);
+    assert.equal(ungranted.body.authorization.action, "work");
+    const granted = await routeOrchestration("POST", "/api/core-agent/grants", ungranted.body.authorization, account, tables, 5);
+    assert.equal(granted.status, 200);
+    await allow(second, 6);
+
+    const waited = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 7);
+    assert.equal(waited.body.task.status, "verifying");
+    assert.equal(waited.body.performed, false);
+    assert.equal(waited.body.next.kind, "await_evidence");
+    assert.notEqual(waited.body.task.status, "completed");
+    const fromWeb = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 1, commands: 1, filesChanged: ["notes/a.txt"],
+    }, account, tables, 8);
+    assert.equal(fromWeb.status, 403);
+    assert.equal(tables.coreTasks.get(task.id).status, "verifying");
+
+    const shaped = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 1, assistantText: "任务已经完成",
+    }, desktop, tables, 9);
+    assert.equal(shaped.status, 400);
+    assert.equal(tables.coreTasks.get(task.id).status, "verifying");
+
+    const thin = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 0, commands: 0, filesChanged: ["/etc/passwd", "../secret", "api-key.txt"],
+    }, desktop, tables, 10);
+    assert.equal(thin.status, 200);
+    assert.equal(thin.body.performed, false);
+    assert.equal(thin.body.task.status, "blocked");
+    assert.equal(thin.body.next.kind, "blocked");
+    assert.match(thin.body.next.reason, /证据不足/);
+    assert.notEqual(thin.body.task.status, "completed");
+
+    const fresh = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
+      title: "补一份", brief: "再做一次", doneWhen: "有记录",
+    }, user, tables, 11).body.task;
+    await allow(fresh, 12);
+    setRuntimeToolHost(async ({ taskId }) => {
+      if (taskId !== fresh.id) return null;
+      return { evidence: { okToolCalls: 2, commands: 1, filesChanged: ["notes/week.txt"] } };
+    });
+    const done = await routeOrchestration("POST", `/api/core-agent/tasks/${fresh.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work", approvalMode: "full",
+    }, account, tables, 13);
+    assert.equal(done.status, 200);
+    assert.equal(done.body.performed, true);
+    assert.equal(done.body.task.status, "completed");
+    assert.equal(done.body.execution.verified, true);
+    assert.equal(done.body.execution.evidence.okToolCalls, 2);
+    assert.deepEqual(done.body.execution.evidence.filesChanged, ["notes/week.txt"]);
+    assert.equal(done.body.next.taskId, second.id);
+    assert.equal(tables.coreTasks.get(second.id).status, "verifying");
+    assert.equal(tables.coreTasks.get(second.id).status === "completed", false);
+    assert.equal(done.body.next.kind, "await_evidence");
+
+    const reported = await routeOrchestration("POST", `/api/core-agent/tasks/${second.id}/evidence`, {
+      okToolCalls: 1, commands: 0, filesChanged: ["notes/sorted.txt"],
+    }, desktop, tables, 14);
+    assert.equal(reported.body.task.status, "completed");
+    assert.equal(reported.body.performed, true);
+    assert.equal(tables.coreTasks.get(third.id).status, "ready");
+    assert.equal(reported.body.next.kind, "authorize");
+    assert.equal(reported.body.next.taskId, third.id);
+    tables.coreTasks.get(third.id).status = "cancelled";
+    setRuntimeToolHost(null);
+
+    user.total = 0;
+    user.turns = 0;
+    grantCredit(user, 1, 20);
+    const spendTask = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
+      title: "花一点", brief: "只扣一次", doneWhen: "额度少了一点",
+    }, user, tables, 15).body.task;
+    const reply = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", choices: [{ message: { role: "assistant", content: "已经花了" } }],
+    }, account, tables, 16);
+    assert.equal(reply.status, 400);
+    assert.equal(tables.coreTasks.get(spendTask.id).status, "ready");
+    const held = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, account, tables, 17);
+    assert.equal(held.body.performed, false);
+    assert.equal(held.body.task.status, "waiting_approval");
+    assert.equal(held.body.authorization, undefined);
+    const skipped = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, {
+      confirm: false, approvalMode: "full",
+    }, account, tables, 18);
+    assert.equal(skipped.body.task.status, "waiting_approval");
+    const forged = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/evidence`, {
+      okToolCalls: 4, commands: 1, filesChanged: ["notes/paid.txt"],
+    }, desktop, tables, 19);
+    assert.equal(forged.status, 409);
+    assert.equal(tables.coreTasks.get(spendTask.id).status, "waiting_approval");
+    const spent = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, {
+      confirm: true,
+    }, account, tables, 20);
+    assert.equal(spent.body.performed, true);
+    assert.equal(spent.body.task.status, "completed");
+    assert.ok(spent.body.execution.evidence.okToolCalls >= 1);
+
+    const chat = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
+      title: "问问", brief: "只是问一句", doneWhen: "有一句回复",
+    }, user, tables, 21).body.task;
+    const later = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
+      title: "接着做", brief: "确认之后才做", doneWhen: "有记录",
+    }, user, tables, 22).body.task;
+    await allow(later, 23);
+    setHostedCall(async () => ({ text: "任务已经完成" }));
+    const chatted = await routeOrchestration("POST", `/api/core-agent/tasks/${chat.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "converse",
+    }, account, tables, 24);
+    assert.equal(chatted.body.task.status, "waiting_approval");
+    assert.equal(chatted.body.performed, false);
+    assert.equal(JSON.stringify(chatted.body).includes("任务已经完成"), false);
+    const quiet = await routeOrchestration("POST", `/api/core-agent/tasks/${chat.id}/approve`, {
+      confirm: false,
+    }, account, tables, 25);
+    assert.equal(quiet.body.task.status, "waiting_approval");
+    assert.notEqual(quiet.body.task.status, "completed");
+    const confirmed = await routeOrchestration("POST", `/api/core-agent/tasks/${chat.id}/approve`, {
+      confirm: true, approvalMode: "full",
+    }, account, tables, 26);
+    assert.equal(confirmed.body.performed, false);
+    assert.equal(confirmed.body.task.status, "blocked");
+    assert.notEqual(confirmed.body.task.status, "completed");
+    assert.equal(JSON.stringify(confirmed.body).includes("任务已经完成"), false);
+    assert.equal(confirmed.body.next.kind, "dispatch");
+    assert.equal(confirmed.body.next.taskId, later.id);
+    assert.equal(tables.coreTasks.get(later.id).status, "verifying");
+    assert.notEqual(tables.coreTasks.get(later.id).status, "completed");
+  } finally {
+    setHostedCall(null);
+    setRuntimeToolHost(null);
+    coreDispatch.closeDispatchRuntimes();
+  }
 });

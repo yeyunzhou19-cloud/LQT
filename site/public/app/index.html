@@ -317,7 +317,7 @@
     <script type="module">
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
-      import { approveTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
+      import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
       import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, goalCreateBody, loadCoreAgent, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
@@ -450,9 +450,15 @@
           return
         }
         if (!token) return sayGoal("请先登录。", true)
-        if (button.dataset.kind === "task" && (action === "dispatch" || action === "execution" || action === "stop-run" || action === "approve-run")) {
+        if (button.dataset.kind === "task" && (action === "dispatch" || action === "authorize" || action === "execution" || action === "stop-run" || action === "approve-run")) {
           const taskId = button.dataset.id
           void runCore(taskId, () => {
+            if (action === "authorize") {
+              return authorizeTask({ fetchImpl: fetch, payOrigin: ends.pay, token, capability: "desktop-runtime", action: "work", resourceScope: "tasks/" + taskId + ".txt", decisionMode: "ask" }).then((result) => {
+                if (result.ok) result.message = "已授权，可以派发。"
+                return result
+              })
+            }
             if (action === "dispatch") return dispatchTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId, capabilityId: "desktop-runtime", action: "work" })
             if (action === "execution") return loadExecution({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
             if (action === "stop-run") return cancelTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
@@ -1287,7 +1293,7 @@
           if (await refreshGoals()) {
             await refreshMemories()
             await refreshActivity()
-            sayGoal("已更新。", false)
+            sayGoal(result.message || (result.next && result.next.reason) || "已更新。", false)
           }
         } finally {
           goalBusy = false

@@ -2,6 +2,7 @@
 
 export {
   approveTask,
+  authorizeTask,
   cancelTask,
   coreBearer as accountBearer,
   corePackageFile,
