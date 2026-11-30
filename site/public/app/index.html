@@ -24,6 +24,11 @@
         --danger: #b4233a;
         font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
         color: var(--ink);
+        --ui-press-scale: 0.97;
+        --ui-press-scale-wide: 0.985;
+        --ui-press-down: 45ms;
+        --ui-press-up: 180ms;
+        --ui-press-ease: cubic-bezier(0.22, 1, 0.36, 1);
       }
       * { box-sizing: border-box; }
       html, body { margin: 0; }
@@ -63,7 +68,28 @@
       .btn:hover { background: var(--indigo-700); }
       .ghost { border-color: var(--indigo-100); background: var(--bg); color: var(--indigo-700); }
       .ghost:hover { border-color: var(--indigo-600); }
-      .btn:disabled, .ghost:disabled { opacity: 0.55; cursor: default; }
+      .btn:disabled, .ghost:disabled, .btn[aria-busy="true"], .ghost[aria-busy="true"] { opacity: 0.55; cursor: default; }
+      button, summary {
+        transition: scale var(--ui-press-up) var(--ui-press-ease), background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+      }
+      button:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):is(:active, [data-pressing="true"]),
+      summary:not([aria-disabled="true"]):not([aria-busy="true"]):is(:active, [data-pressing="true"]) {
+        scale: var(--ui-press-scale);
+        transition-duration: var(--ui-press-down), 120ms, 120ms, 120ms;
+        transition-timing-function: ease-out, var(--ui-press-ease), var(--ui-press-ease), var(--ui-press-ease);
+      }
+      button.wide:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):is(:active, [data-pressing="true"]) {
+        scale: var(--ui-press-scale-wide);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        button, summary { transition: none; }
+        button:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):is(:active, [data-pressing="true"]),
+        summary:not([aria-disabled="true"]):not([aria-busy="true"]):is(:active, [data-pressing="true"]),
+        button.wide:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):is(:active, [data-pressing="true"]) {
+          scale: none;
+          transition: none;
+        }
+      }
       .wide { width: 100%; margin-top: 24px; min-height: 48px; }
       label.agree { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; color: var(--text); line-height: 1.6; }
       label.agree input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; accent-color: var(--indigo); }
@@ -357,6 +383,19 @@
       const log = document.querySelector("#log")
       const sendCode = document.querySelector("#send-code")
 
+      function holdWhile(button, run) {
+        const live = button && button.tagName === "BUTTON" && !button.disabled ? button : null
+        if (live) {
+          live.disabled = true
+          live.setAttribute("aria-busy", "true")
+        }
+        return Promise.resolve(run()).finally(() => {
+          if (!live || !live.isConnected) return
+          live.disabled = false
+          live.removeAttribute("aria-busy")
+        })
+      }
+
       auth.email.value = localStorage.getItem(EMAIL_KEY) || ""
       showStage(stage)
 
@@ -366,30 +405,30 @@
       sendCode.addEventListener("click", () => { void askCode() })
       auth.addEventListener("submit", (event) => {
         event.preventDefault()
-        void submitAuth()
+        void holdWhile(event.submitter, () => submitAuth())
       })
       document.querySelector("#composer").addEventListener("submit", (event) => {
         event.preventDefault()
-        void sendDraft()
+        void holdWhile(event.submitter, () => sendDraft())
       })
       document.querySelector("#video-form").addEventListener("submit", (event) => {
         event.preventDefault()
-        void submitVideo()
+        void holdWhile(event.submitter, () => submitVideo())
       })
-      document.querySelector("#video-refresh").addEventListener("click", () => {
-        void refreshVideo()
+      document.querySelector("#video-refresh").addEventListener("click", (event) => {
+        void holdWhile(event.currentTarget, () => refreshVideo())
       })
-      document.querySelector("#video-cancel").addEventListener("click", () => {
-        void cancelVideo()
+      document.querySelector("#video-cancel").addEventListener("click", (event) => {
+        void holdWhile(event.currentTarget, () => cancelVideo())
       })
-      document.querySelector("#refresh-pay").addEventListener("click", () => {
-        void refreshPay()
+      document.querySelector("#refresh-pay").addEventListener("click", (event) => {
+        void holdWhile(event.currentTarget, () => refreshPay())
       })
-      document.querySelector("#open-computer").addEventListener("click", () => {
-        void openComputer()
+      document.querySelector("#open-computer").addEventListener("click", (event) => {
+        void holdWhile(event.currentTarget, () => openComputer())
       })
-      logout.addEventListener("click", () => {
-        void signOut()
+      logout.addEventListener("click", (event) => {
+        void holdWhile(event.currentTarget, () => signOut())
       })
       document.querySelector("#goal-form").addEventListener("submit", (event) => {
         event.preventDefault()
@@ -402,15 +441,15 @@
         document.querySelector("#goal-confirm").hidden = true
         document.querySelector("#goal-form").hidden = false
       })
-      document.querySelector("#goal-confirm-submit").addEventListener("click", () => {
-        void confirmGoal()
+      document.querySelector("#goal-confirm-submit").addEventListener("click", (event) => {
+        void holdWhile(event.currentTarget, () => confirmGoal())
       })
-      document.querySelector("#export-core").addEventListener("click", () => {
-        void downloadCoreExport()
+      document.querySelector("#export-core").addEventListener("click", (event) => {
+        void holdWhile(event.currentTarget, () => downloadCoreExport())
       })
       document.querySelector("#memory-form").addEventListener("submit", (event) => {
         event.preventDefault()
-        void submitMemory()
+        void holdWhile(event.submitter, () => submitMemory())
       })
       document.querySelector("#memory-form").elements.scope.addEventListener("change", () => {
         syncMemoryGoal()
@@ -432,7 +471,7 @@
           card.append(memoryEditForm(row))
           return
         }
-        void runMemory(id, () => postMemoryAction({ fetchImpl: fetch, payOrigin: ends.pay, token, id, action }))
+        void holdWhile(button, () => runMemory(id, () => postMemoryAction({ fetchImpl: fetch, payOrigin: ends.pay, token, id, action })))
       })
       document.querySelector("#goal-list").addEventListener("click", (event) => {
         const button = event.target.closest("button[data-action]")
@@ -453,7 +492,7 @@
         if (!token) return sayGoal("请先登录。", true)
         if (button.dataset.kind === "task" && (action === "dispatch" || action === "authorize" || action === "execution" || action === "stop-run" || action === "approve-run")) {
           const taskId = button.dataset.id
-          void runCore(taskId, () => {
+          void holdWhile(button, () => runCore(taskId, () => {
             if (action === "authorize") {
               return authorizeTask({ fetchImpl: fetch, payOrigin: ends.pay, token, capability: "desktop-runtime", action: "work", resourceScope: "tasks/" + taskId + ".txt", decisionMode: "ask" }).then((result) => {
                 if (result.ok) result.message = "已授权，可以派发。"
@@ -464,18 +503,18 @@
             if (action === "execution") return loadExecution({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
             if (action === "stop-run") return cancelTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
             return approveTask({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
-          })
+          }))
           return
         }
-        void runCore(button.dataset.id, () => postCoreAction({
+        void holdWhile(button, () => runCore(button.dataset.id, () => postCoreAction({
           fetchImpl: fetch, payOrigin: ends.pay, token, kind: button.dataset.kind, id: button.dataset.id, action,
-        }))
+        })))
       })
       document.querySelector("#goal-list").addEventListener("submit", (event) => {
         const form = event.target
         if (!(form instanceof HTMLFormElement) || !document.querySelector("#goal-list").contains(form)) return
         event.preventDefault()
-        void submitGoalForm(form)
+        void holdWhile(event.submitter, () => submitGoalForm(form))
       })
 
       void loadPackages()
@@ -1002,7 +1041,7 @@
           if (source) fields.sourceType = source.value
           const built = memoryEditBody(fields)
           if (!built.ok) return sayMemory(built.message, true)
-          void runMemory(row.id, () => postMemoryAction({ fetchImpl: fetch, payOrigin: ends.pay, token, id: row.id, action: "edit", fields }))
+          void holdWhile(save, () => runMemory(row.id, () => postMemoryAction({ fetchImpl: fetch, payOrigin: ends.pay, token, id: row.id, action: "edit", fields })))
         })
         return form
       }
