@@ -215,6 +215,14 @@
   --chat-column-max: 60rem;
   /* Menus; a phone rounds them like its sheets. */
   --radius-menu: 12px;
+  /* Press uses the same ease as a panel. The short duration is declared on
+     :active, which is the destination while the control is held, so the
+     press is that short step and the release is --ui-press-up. */
+  --ui-press-scale: 0.97;
+  --ui-press-scale-wide: 0.985;
+  --ui-press-down: 45ms;
+  --ui-press-up: 180ms;
+  --ui-press-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 :root[data-chat-width="wide"] {
   --chat-bubble-max: 64rem;
@@ -3438,3 +3446,44 @@ button:disabled.bg-danger {
 .trace-step-box { background: color-mix(in srgb, #8b7cf6 14%, var(--color-card)); border-color: color-mix(in srgb, #8b7cf6 30%, var(--color-card)); }
 .trace-step-ink { color: color-mix(in srgb, #7c6cf0 85%, var(--color-ink)); }
 .trace-tool-ink { color: color-mix(in srgb, #1f9a8c 80%, var(--color-ink)); }
+
+/* Instant press. `scale` stays off `translate` and `transform`: Tailwind v4
+   emits the native `translate` property, and any value but `none` makes a
+   containing block (the sidebar's max-md rule). A press must not replace
+   that placement. Disabled, busy, and [data-press=off] controls are left out,
+   so a loading control does not dip. */
+@layer utilities {
+  :where(button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="switch"], summary, a.ui-button, a.ui-pill, a.ui-icon-button):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]) {
+    transition-property: scale, translate, rotate, transform, color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow, filter;
+    transition-duration: var(--ui-press-up);
+    transition-timing-function: var(--ui-press-ease);
+  }
+  :where(button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="switch"], summary, a.ui-button, a.ui-pill, a.ui-icon-button):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]):is(:active, [data-pressing="true"]) {
+    scale: var(--ui-press-scale);
+    transition-duration: var(--ui-press-down);
+    transition-timing-function: ease-out;
+  }
+  :is(button, [role="button"]).w-full:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]):is(:active, [data-pressing="true"]),
+  :where([data-sidebar-thread-row], [data-sidebar-bot-row], [data-sidebar-hero], [data-cloud-choice]):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]):is(:active, [data-pressing="true"]) {
+    scale: var(--ui-press-scale-wide);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :where(button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="switch"], summary, a.ui-button, a.ui-pill, a.ui-icon-button):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]) {
+      transition-property: none;
+    }
+    :where(button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="switch"], summary, a.ui-button, a.ui-pill, a.ui-icon-button):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]):is(:active, [data-pressing="true"]),
+    :is(button, [role="button"]).w-full:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]):is(:active, [data-pressing="true"]),
+    :where([data-sidebar-thread-row], [data-sidebar-bot-row], [data-sidebar-hero], [data-cloud-choice]):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([data-press="off"]):is(:active, [data-pressing="true"]) {
+      scale: none;
+      transition-property: none;
+    }
+  }
+}
+
+:root[data-reduced-motion="true"] :where(button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="switch"], summary, a.ui-button, a.ui-pill, a.ui-icon-button):not([data-press="off"]) {
+  transition-property: none;
+}
+:root[data-reduced-motion="true"] :where(button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="switch"], summary, a.ui-button, a.ui-pill, a.ui-icon-button):is(:active, [data-pressing="true"]) {
+  scale: none;
+  transition-property: none;
+}

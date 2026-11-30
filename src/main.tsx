@@ -16,7 +16,10 @@ import { PairPage } from "./pair/PairPage";
 import { HomeScreen, SignedOutAtHome } from "./components/HomeScreen";
 import { PageBoundary } from "./components/PageBoundary";
 import { endedBeforeReload, forgetEndedSession } from "./lib/session-ended";
+import { installPressFeedback } from "./lib/press-feedback";
 import "./styles.css";
+
+if (typeof document !== "undefined") installPressFeedback(document);
 
 // Before first paint; settleInterfaceMode must run before applySkin writes lingqitu-skin.
 settleInterfaceMode();
