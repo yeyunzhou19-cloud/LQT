@@ -85,6 +85,18 @@ export function evaluatePolicy(input, tighten) {
   return { allowed: true, path: "scope", approvalMode: level, nod: null, executed: false, reason: "" };
 }
 
+/** True when a matching grant was revoked and no newer live grant replaced it. */
+export function grantRevoked(table, userId, capability, action, resourceScope, now) {
+  if (matchingGrant(table, userId, capability, action, resourceScope, now)) return false;
+  if (!table || typeof table.values !== "function") return false;
+  for (const row of table.values()) {
+    if (!row || row.ownerUserId !== userId || row.capability !== capability || row.action !== action) continue;
+    if (row.resourceScope !== resourceScope || !row.revokedAt) continue;
+    return true;
+  }
+  return false;
+}
+
 export function matchingGrant(table, userId, capability, action, resourceScope, now) {
   if (!table || typeof table.values !== "function") return null;
   let found = null;
@@ -179,6 +191,100 @@ export function writeAudit(tables, event) {
   }
   tables.coreAudit.set(row.id, row);
   return row;
+}
+
+function clipText(value, max) {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text || text.length > max) return "";
+  return text;
+}
+
+function activityFiles(value) {
+  if (!Array.isArray(value)) return [];
+  const files = [];
+  for (const item of value) {
+    const text = clipText(item, 200);
+    if (!text || text.startsWith("/") || text.includes("..") || text.includes("\\") || text.includes("\0")) continue;
+    if (SECRET_KEY.test(text)) continue;
+    files.push(text);
+    if (files.length >= 20) break;
+  }
+  return files;
+}
+
+function activityEvidence(value) {
+  if (!value || typeof value !== "object") return null;
+  const summary = value.summary === "read" || value.summary === "delete" ? value.summary : "";
+  const evidence = {
+    okToolCalls: Number(value.okToolCalls) || 0,
+    commands: Number(value.commands) || 0,
+    filesChanged: activityFiles(value.filesChanged),
+  };
+  if (!evidence.okToolCalls && !evidence.commands && !evidence.filesChanged.length && !summary) return null;
+  if (summary) evidence.summary = summary;
+  return evidence;
+}
+
+function activityActor(ref) {
+  if (typeof ref === "string" && ref.startsWith("desktop:")) return "桌面";
+  if (typeof ref === "string" && ref.startsWith("user:")) return "网页";
+  return "账号";
+}
+
+function activityNotify(row) {
+  const notify = row?.notify;
+  if (!notify || notify.channel !== "email") return null;
+  const kind = notify.kind === "completed" || notify.kind === "failed" || notify.kind === "needs_approval" ? notify.kind : "";
+  if (!kind) return null;
+  return { channel: "email", delivered: notify.delivered === true, kind };
+}
+
+/** Read-only execution, approval, and mail-delivery rows for one account. */
+export function listAccountActivity(tables, userId) {
+  if (!userId || !tables) return [];
+  const dispatches = [];
+  for (const row of tables.coreDispatches?.values?.() ?? []) {
+    if (row && row.ownerUserId === userId && !row.retainUntil) dispatches.push(row);
+  }
+  const byCorrelation = new Map();
+  for (const row of dispatches) if (row.correlationId) byCorrelation.set(row.correlationId, row);
+  const seen = new Set();
+  const events = [];
+  for (const row of tables.coreAudit?.values?.() ?? []) {
+    if (!row || row.ownerUserId !== userId || row.retainUntil) continue;
+    const dispatch = row.correlationId ? byCorrelation.get(row.correlationId) : null;
+    if (dispatch) seen.add(dispatch.id);
+    events.push({
+      id: row.id,
+      at: row.timestamp,
+      actor: activityActor(row.actorRef),
+      targetRef: clipText(row.targetRef, 80),
+      capability: clipText(row.capability, 80),
+      action: clipText(row.action, 40),
+      decision: clipText(row.decision, 40),
+      verified: dispatch ? dispatch.verified === true : null,
+      evidence: dispatch ? activityEvidence(dispatch.evidence) : null,
+      notify: activityNotify(row),
+    });
+  }
+  for (const row of dispatches) {
+    if (seen.has(row.id)) continue;
+    events.push({
+      id: row.id,
+      at: row.createdAt,
+      actor: "账号",
+      targetRef: clipText(`task:${row.taskId}`, 80),
+      capability: clipText(row.capabilityId, 80),
+      action: clipText(row.action, 40),
+      decision: clipText(row.runtimeStatus, 40),
+      verified: row.verified === true,
+      evidence: activityEvidence(row.evidence),
+      notify: null,
+    });
+  }
+  events.sort((a, b) => String(b.at).localeCompare(String(a.at)) || String(a.id).localeCompare(String(b.id)));
+  return events.slice(0, 100);
 }
 
 export function retainAccountAudit(tables, userId, deletedAt) {

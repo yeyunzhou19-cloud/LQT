@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { accountPath, accountRuntimeDir, readAccountFile, removeAccountFile, writeAccountFile } from "./account-runtime.mjs";
-import { actionRisk, createGrant, evaluatePolicy, matchingGrant, publicGrant, retainAccountAudit, revokeGrant, writeAudit } from "./authorization.mjs";
+import { actionRisk, createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, retainAccountAudit, revokeGrant, writeAudit } from "./authorization.mjs";
 import { buildRegistry, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
@@ -15,6 +15,11 @@ import { retainOwned } from "./retention.mjs";
 const NETWORK = "网络错误，稍后重试";
 const NOT_NOW = "这一步现在不能做。";
 const MODEL_REFUSAL = "模型回复不能把目标标成完成。";
+const NOT_CONFIRMED = "这一步还没有点头。";
+const REJECTED = "这一步已经拒绝。";
+const REVOKED = "这项授权已经撤销。";
+const INTERRUPTED = "这一步中断了，没有再次执行。";
+const MIGRATE = "迁到云端要单独授权。";
 const MODES = new Set(["ask", "edits", "auto", "full"]);
 const RANK = { ask: 0, edits: 1, auto: 2, full: 3 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -125,15 +130,33 @@ function evidenceOk(view) {
   return tools > 0 || commands > 0 || files > 0;
 }
 
+function safeFiles(list) {
+  if (!Array.isArray(list)) return [];
+  const files = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const text = item.trim();
+    if (!text || text.length > 200 || text.startsWith("/") || text.includes("..") || text.includes("\\") || text.includes("\0")) continue;
+    if (/token|secret|password|authorization|bearer|api[-_]?key/i.test(text)) continue;
+    files.push(text);
+    if (files.length >= 20) break;
+  }
+  return files;
+}
+
 function publicEvidence(evidence) {
-  if (!evidence) return null;
+  if (!evidence || typeof evidence !== "object") return null;
   const summary = evidence.summary === "read" || evidence.summary === "delete" ? evidence.summary : "";
-  return {
+  const files = safeFiles(evidence.filesChanged);
+  const view = {
     toolCalls: Number(evidence.toolCalls) || 0,
     okToolCalls: Number(evidence.okToolCalls) || 0,
     commands: Number(evidence.commands) || 0,
-    ...(summary ? { summary } : {}),
+    filesChanged: files,
   };
+  if (!view.toolCalls && !view.okToolCalls && !view.commands && !files.length && !summary) return null;
+  if (summary) view.summary = summary;
+  return view;
 }
 
 function notifyFor(decision) {
@@ -175,11 +198,17 @@ function taskOf(tables, userId, taskId) {
   return task;
 }
 
+/** Last row with the greatest timestamp. Equal timestamps follow map order, which is write order. */
+function laterWritten(candidate, found, field) {
+  if (!found) return true;
+  return String(candidate[field]) >= String(found[field]);
+}
+
 function latestDispatch(tables, task) {
   let found = null;
   for (const row of tables.coreDispatches.values()) {
     if (!row || row.retainUntil || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId || row.issuedBy !== "runtime") continue;
-    if (!found || String(row.createdAt) > String(found.createdAt)) found = row;
+    if (laterWritten(row, found, "createdAt")) found = row;
   }
   return found;
 }
@@ -211,12 +240,12 @@ async function executeAction(tables, userId, action, relative, task, signal) {
     writeAccountFile(runtimeRoot(), userId, relative, task.brief);
     const bytes = readAccountFile(runtimeRoot(), userId, relative);
     if (!bytes || bytes.toString("utf8") !== task.brief) return null;
-    return { text: "", evidence: { toolCalls: 1, okToolCalls: 1, summary: "read" } };
+    return { text: "", evidence: { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: [relative], summary: "read" } };
   }
   if (action === "delete") {
     const removed = removeAccountFile(runtimeRoot(), userId, relative);
     if (!removed) return null;
-    return { text: "", evidence: { toolCalls: 1, okToolCalls: 1, summary: "delete" } };
+    return { text: "", evidence: { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: [relative], summary: "delete" } };
   }
   if (action === "converse") {
     if (!hostedCall) return null;
@@ -228,11 +257,151 @@ async function executeAction(tables, userId, action, relative, task, signal) {
   return null;
 }
 
+function taskPhrase(task, tail) {
+  const title = typeof task?.title === "string" ? task.title.trim() : "";
+  return title ? `任务「${title}」${tail}` : tail;
+}
+
+function taskBody(tables, account, task, now) {
+  const read = routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now);
+  return read.body?.goal?.tasks?.find((item) => item.id === task.id) ?? { id: task.id, title: task.title, status: task.status };
+}
+
+function latestDecision(tables, task, action) {
+  let found = null;
+  for (const row of tables.coreAudit.values()) {
+    if (!row || row.retainUntil || row.ownerUserId !== task.ownerUserId) continue;
+    if (row.targetRef !== `task:${task.id}` || row.action !== action) continue;
+    if (laterWritten(row, found, "timestamp")) found = row;
+  }
+  return found?.decision || "";
+}
+
+function priorEffect(tables, task, action, scope) {
+  let found = null;
+  for (const row of tables.coreDispatches.values()) {
+    if (!row || row.retainUntil || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId) continue;
+    if (row.action !== action || row.resourceScope !== scope) continue;
+    if (row.sideEffect !== "pending" && row.sideEffect !== "done") continue;
+    if (laterWritten(row, found, "createdAt")) found = row;
+  }
+  return found;
+}
+
+function localAttempt(tables, task) {
+  for (const row of tables.coreDispatches.values()) {
+    if (row && !row.retainUntil && row.taskId === task.id && row.ownerUserId === task.ownerUserId && row.location === "local") return true;
+  }
+  for (const row of tables.coreHolds.values()) {
+    if (row && row.taskId === task.id && row.ownerUserId === task.ownerUserId && row.location === "local") return true;
+  }
+  return false;
+}
+
+function storedDone(row) {
+  return Boolean(row && (row.sideEffect === "done" || row.verified === true) && evidenceOk({ status: "completed", evidence: row.evidence }));
+}
+
+function unavailableResult(account, tables, task, capability, action, scope, availability, now) {
+  const offline = availability === "offline";
+  task.status = offline ? "paused" : "blocked";
+  task.updatedAt = stamp(now);
+  const correlationId = crypto.randomUUID();
+  const dispatchId = crypto.randomUUID();
+  if (offline) {
+    tables.coreDispatches.set(dispatchId, {
+      id: dispatchId,
+      taskId: task.id,
+      ownerUserId: account.user.id,
+      capabilityId: capability?.id || "",
+      action,
+      resourceScope: scope,
+      runtimeAssignmentId: "",
+      location: "local",
+      issuedBy: "refused",
+      verified: false,
+      runtimeStatus: "offline",
+      sideEffect: "none",
+      createdAt: stamp(now),
+      correlationId,
+    });
+  }
+  const row = audit(tables, account, {
+    targetRef: `task:${task.id}`,
+    capability: capability?.id || "",
+    action,
+    resourceScope: scope,
+    decision: offline ? "offline" : "blocked",
+    correlationId,
+  }, now);
+  const message = offline
+    ? taskPhrase(task, "的本地环境离线，没有在这台电脑上运行。")
+    : taskPhrase(task, "需要的能力现在不可用。");
+  return {
+    status: 409,
+    body: {
+      ok: false,
+      performed: false,
+      message,
+      availability: offline ? "offline" : "unavailable",
+      task: taskBody(tables, account, task, now),
+      ...(row.notify ? { notify: row.notify } : {}),
+    },
+  };
+}
+
+function refusal(account, tables, task, capabilityId, action, scope, decision, message, status, now) {
+  const row = audit(tables, account, {
+    targetRef: `task:${task.id}`, capability: capabilityId, action, resourceScope: scope, decision, correlationId: crypto.randomUUID(),
+  }, now);
+  return {
+    status,
+    body: {
+      ok: false,
+      performed: false,
+      message,
+      task: taskBody(tables, account, task, now),
+      ...(row.notify ? { notify: row.notify } : {}),
+    },
+  };
+}
+
 async function runDispatch(account, tables, task, capability, action, scope, level, now, correlationId) {
-  if (action === "converse" && !hostedCall) return fail(409, NOT_NOW);
+  if (action === "converse" && !hostedCall) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
+  const prior = priorEffect(tables, task, action, scope);
+  if (storedDone(prior)) {
+    task.status = "completed";
+    task.updatedAt = stamp(now);
+    return { status: 409, body: { ok: false, performed: false, message: NOT_NOW, task: taskBody(tables, account, task, now) } };
+  }
+  if (prior?.sideEffect === "pending" && actionRisk(action).nod) {
+    task.status = "blocked";
+    task.updatedAt = stamp(now);
+    return refusal(account, tables, task, capability.id, action, scope, "blocked", INTERRUPTED, 409, now);
+  }
   const home = homeOf(account.user.id);
   const adapter = await runtimePort();
   if (!home || !adapter || !accountPath(runtimeRoot(), account.user.id, scope)) return fail(503, NETWORK);
+  task.status = "running";
+  task.updatedAt = stamp(now);
+  const dispatch = {
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    ownerUserId: account.user.id,
+    capabilityId: capability.id,
+    action,
+    resourceScope: scope,
+    runtimeAssignmentId: "",
+    location: capability.environment,
+    issuedBy: "runtime",
+    verified: false,
+    runtimeStatus: "running",
+    sideEffect: "pending",
+    evidence: null,
+    createdAt: stamp(now),
+    correlationId,
+  };
+  tables.coreDispatches.set(dispatch.id, dispatch);
   let view;
   try {
     view = await adapter.dispatchAssignment({
@@ -247,57 +416,109 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       execute: async (signal) => {
         const produced = await executeAction(tables, account.user.id, action, scope, task, signal);
         if (!produced) throw new Error("no execution");
+        const current = tables.coreTasks.get(task.id);
+        const row = tables.coreDispatches.get(dispatch.id);
+        if (!current || !row || current.status === "blocked" || current.status === "cancelled" || current.status === "failed" || current.status === "completed" || current.status === "paused") {
+          throw new Error("interrupted");
+        }
+        row.sideEffect = "done";
+        row.evidence = publicEvidence(produced.evidence);
+        row.verified = evidenceOk({ status: "completed", evidence: produced.evidence });
         return produced;
       },
     });
   } catch {
-    task.status = "failed";
-    task.updatedAt = stamp(now);
-    const row = audit(tables, account, {
+    const current = tables.coreTasks.get(task.id) ?? task;
+    const row = tables.coreDispatches.get(dispatch.id);
+    if (storedDone(row)) {
+      current.status = "completed";
+      current.updatedAt = stamp(now);
+      return resultBody(account, tables, current, viewFromDispatch(row), true, now, correlationId, capability, action, scope);
+    }
+    if (current.status !== "blocked" && current.status !== "cancelled" && current.status !== "paused") {
+      current.status = "failed";
+      current.updatedAt = stamp(now);
+    }
+    if (row) row.runtimeStatus = "failed";
+    const audited = audit(tables, account, {
       targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision: "failed", correlationId,
     }, now);
-    return { status: 502, body: { ok: false, message: "执行没有完成。", notify: row.notify ?? null } };
+    return { status: 502, body: { ok: false, performed: false, message: "执行没有完成。", notify: audited.notify ?? null } };
   }
-  const verified = applyOutcome(task, view);
-  task.updatedAt = stamp(now);
-  const dispatch = {
-    id: crypto.randomUUID(),
-    taskId: task.id,
-    ownerUserId: account.user.id,
-    capabilityId: capability.id,
-    action,
-    resourceScope: scope,
-    runtimeAssignmentId: view.runtimeAssignmentId,
-    rootAssignmentId: view.rootAssignmentId,
-    location: view.location,
-    issuedBy: "runtime",
-    verified,
-    runtimeStatus: view.status,
-    createdAt: stamp(now),
-    correlationId,
+  const current = tables.coreTasks.get(task.id) ?? task;
+  if (current.status === "blocked" || current.status === "cancelled" || current.status === "failed" || current.status === "paused") {
+    return { status: 200, body: { ok: true, performed: false, task: taskBody(tables, account, current, now) } };
+  }
+  const verified = applyOutcome(current, view);
+  current.updatedAt = stamp(now);
+  dispatch.runtimeAssignmentId = view.runtimeAssignmentId;
+  dispatch.rootAssignmentId = view.rootAssignmentId;
+  dispatch.location = view.location;
+  dispatch.verified = verified;
+  dispatch.runtimeStatus = view.status;
+  if (!dispatch.evidence) dispatch.evidence = publicEvidence(view.evidence);
+  if (verified) dispatch.sideEffect = "done";
+  if (verified && current.status === "completed") rememberVerifiedResult(tables, current, view.evidence, now);
+  return resultBody(account, tables, current, view, verified, now, correlationId, capability, action, scope);
+}
+
+function viewFromDispatch(row) {
+  return {
+    runtimeAssignmentId: row.runtimeAssignmentId || "",
+    location: row.location === "cloud" ? "cloud" : "local",
+    status: "completed",
+    events: [],
+    evidence: row.evidence,
   };
-  tables.coreDispatches.set(dispatch.id, dispatch);
-  if (verified && task.status === "completed") rememberVerifiedResult(tables, task, view.evidence, now);
+}
+
+function resultBody(account, tables, task, view, verified, now, correlationId, capability, action, scope) {
   const decision = task.status === "completed" ? "completed" : task.status === "failed" ? "failed" : task.status === "running" ? "running" : "verifying";
   const row = audit(tables, account, {
     targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision, correlationId,
   }, now);
-  const goal = routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now);
+  const evidence = publicEvidence(view?.evidence) || (tables.coreDispatches && [...tables.coreDispatches.values()].find((item) => item?.correlationId === correlationId)?.evidence) || null;
   return {
     status: 200,
     body: {
       ok: true,
       performed: verified,
-      task: goal.body?.goal?.tasks?.find((item) => item.id === task.id) ?? null,
-      goal: goal.body?.goal ?? null,
+      task: taskBody(tables, account, task, now),
+      goal: routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now).body?.goal ?? null,
       execution: {
-        runtimeAssignmentId: view.runtimeAssignmentId,
-        location: view.location,
+        runtimeAssignmentId: view?.runtimeAssignmentId || "",
+        location: view?.location || capability.environment,
         verified,
-        status: view.status,
-        events: view.events,
-        evidence: publicEvidence(view.evidence),
+        status: view?.status || task.status,
+        events: view?.events || [],
+        evidence,
       },
+      ...(row.notify ? { notify: row.notify } : {}),
+    },
+  };
+}
+
+function parkNod(account, tables, task, capability, action, scope, now) {
+  task.status = "waiting_approval";
+  task.updatedAt = stamp(now);
+  tables.coreHolds.set(task.id, {
+    taskId: task.id,
+    ownerUserId: account.user.id,
+    capabilityId: capability.id,
+    action,
+    resourceScope: scope,
+    location: capability.environment,
+  });
+  const row = audit(tables, account, {
+    targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision: "needs_approval", correlationId: crypto.randomUUID(),
+  }, now);
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      performed: false,
+      message: NOT_CONFIRMED,
+      task: taskBody(tables, account, task, now),
       ...(row.notify ? { notify: row.notify } : {}),
     },
   };
@@ -309,14 +530,42 @@ async function dispatchTask(account, tables, taskId, body, now) {
   if (!task) return fail(404, "没有这个任务。");
   const goal = goalOf(tables, task);
   if (!goal || !mutableGoal(goal)) return fail(409, NOT_NOW);
-  if (["completed", "archived", "cancelled", "failed"].includes(task.status)) return fail(409, NOT_NOW);
+  if (["completed", "archived", "cancelled", "failed", "running", "verifying"].includes(task.status)) return fail(409, NOT_NOW);
   const list = registryFor(tables, account.user.id);
   const capability = findCapability(list, body.capabilityId);
-  if (!capability || capability.availability !== "available") return fail(409, NOT_NOW);
+  if (!capability) return fail(409, taskPhrase(task, "需要的能力现在不可用。"));
   if (capability.environment !== "cloud" && capability.environment !== "local") return fail(409, NOT_NOW);
   const declared = capability.actions.find((row) => row.name === body.action);
   if (!declared) return fail(400, "没有这项操作。");
   const scope = ownFile(task);
+  if (capability.availability === "offline" || capability.availability === "unavailable") {
+    return unavailableResult(account, tables, task, capability, body.action, scope, capability.availability, now);
+  }
+  const risk = actionRisk(body.action);
+  if (risk.nod) {
+    if (latestDecision(tables, task, body.action) === "rejected") {
+      return refusal(account, tables, task, capability.id, body.action, scope, "rejected", REJECTED, 403, now);
+    }
+    if (grantRevoked(tables.coreGrants, account.user.id, capability.id, body.action, scope, now)) {
+      return refusal(account, tables, task, capability.id, body.action, scope, "refused", REVOKED, 403, now);
+    }
+    const prior = priorEffect(tables, task, body.action, scope);
+    if (prior?.sideEffect === "pending" || storedDone(prior)) {
+      if (storedDone(prior)) task.status = "completed";
+      else task.status = "blocked";
+      task.updatedAt = stamp(now);
+      return { status: 409, body: { ok: false, performed: false, message: storedDone(prior) ? NOT_NOW : INTERRUPTED, task: taskBody(tables, account, task, now) } };
+    }
+    if (task.status === "waiting_approval") {
+      return { status: 200, body: { ok: true, performed: false, message: NOT_CONFIRMED, task: taskBody(tables, account, task, now) } };
+    }
+    return parkNod(account, tables, task, capability, body.action, scope, now);
+  }
+  if (capability.environment === "cloud" && localAttempt(tables, task)) {
+    const grant = matchingGrant(tables.coreGrants, account.user.id, capability.id, body.action, scope, now);
+    if (body.migrate !== true || !grant) return refusal(account, tables, task, capability.id, body.action, scope, "refused", MIGRATE, 403, now);
+  }
+  if (body.action === "converse" && !hostedCall) return unavailableResult(account, tables, task, capability, body.action, scope, "unavailable", now);
   const parent = "full";
   const requested = MODES.has(body.approvalMode) ? body.approvalMode : parent;
   const grant = matchingGrant(tables.coreGrants, account.user.id, capability.id, body.action, scope, now);
@@ -330,37 +579,11 @@ async function dispatchTask(account, tables, taskId, body, now) {
     ownerUserId: account.user.id,
     now,
   }, await handoffTighten());
-  const correlationId = crypto.randomUUID();
   if (!policy.allowed) {
-    const decision = policy.path === "nod" ? "needs_approval" : "refused";
-    if (policy.path === "nod") {
-      task.status = "waiting_approval";
-      task.updatedAt = stamp(now);
-      tables.coreHolds.set(task.id, {
-        taskId: task.id,
-        ownerUserId: account.user.id,
-        capabilityId: capability.id,
-        action: body.action,
-        resourceScope: scope,
-      });
-    }
-    const row = audit(tables, account, {
-      targetRef: `task:${task.id}`, capability: capability.id, action: body.action, resourceScope: scope, decision, correlationId,
-    }, now);
-    const read = routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now);
-    return {
-      status: policy.path === "nod" ? 200 : 403,
-      body: {
-        ok: policy.path === "nod",
-        performed: false,
-        message: policy.reason,
-        task: read.body?.goal?.tasks?.find((item) => item.id === task.id) ?? null,
-        ...(row.notify ? { notify: row.notify } : {}),
-      },
-    };
+    return refusal(account, tables, task, capability.id, body.action, scope, "refused", policy.reason || NOT_NOW, 403, now);
   }
   if (!RUNNABLE.has(body.action)) return fail(409, NOT_NOW);
-  return runDispatch(account, tables, task, capability, body.action, scope, policy.approvalMode, now, correlationId);
+  return runDispatch(account, tables, task, capability, body.action, scope, policy.approvalMode, now, crypto.randomUUID());
 }
 
 async function approveTask(account, tables, taskId, body, now) {
@@ -369,16 +592,32 @@ async function approveTask(account, tables, taskId, body, now) {
   if (!task) return fail(404, "没有这个任务。");
   const hold = tables.coreHolds.get(task.id);
   if (!hold || hold.ownerUserId !== account.user.id || task.status !== "waiting_approval") return fail(409, NOT_NOW);
+  if (body.reject === true || body.decision === "reject") {
+    tables.coreHolds.delete(task.id);
+    task.status = "blocked";
+    task.updatedAt = stamp(now);
+    const row = audit(tables, account, {
+      targetRef: `task:${task.id}`, capability: hold.capabilityId, action: hold.action, resourceScope: hold.resourceScope,
+      decision: "rejected", correlationId: crypto.randomUUID(),
+    }, now);
+    return { status: 200, body: { ok: true, performed: false, message: REJECTED, task: taskBody(tables, account, task, now), ...(row.notify ? { notify: row.notify } : {}) } };
+  }
   if (body.confirm !== true) {
     const row = audit(tables, account, {
       targetRef: `task:${task.id}`, capability: hold.capabilityId, action: hold.action, resourceScope: hold.resourceScope,
       decision: "needs_approval", correlationId: crypto.randomUUID(),
     }, now);
-    return { status: 200, body: { ok: true, performed: false, message: "这一步还没有点头。", ...(row.notify ? { notify: row.notify } : {}) } };
+    return { status: 200, body: { ok: true, performed: false, message: NOT_CONFIRMED, task: taskBody(tables, account, task, now), ...(row.notify ? { notify: row.notify } : {}) } };
   }
   const list = registryFor(tables, account.user.id);
   const capability = findCapability(list, hold.capabilityId);
-  if (!capability || capability.availability !== "available") return fail(409, NOT_NOW);
+  if (!capability || capability.availability === "offline" || capability.availability === "unavailable") {
+    return unavailableResult(account, tables, task, capability, hold.action, hold.resourceScope, capability?.availability === "offline" ? "offline" : "unavailable", now);
+  }
+  if (grantRevoked(tables.coreGrants, account.user.id, hold.capabilityId, hold.action, hold.resourceScope, now)) {
+    return refusal(account, tables, task, hold.capabilityId, hold.action, hold.resourceScope, "refused", REVOKED, 403, now);
+  }
+  if (!RUNNABLE.has(hold.action)) return { status: 409, body: { ok: false, performed: false, message: NOT_NOW, task: taskBody(tables, account, task, now) } };
   const adapter = await runtimePort();
   if (!adapter) return fail(503, NETWORK);
   const policy = evaluatePolicy({
@@ -391,7 +630,7 @@ async function approveTask(account, tables, taskId, body, now) {
     ownerUserId: account.user.id,
     now,
   }, adapter.tightenHandoff);
-  if (!policy.allowed) return fail(403, policy.reason || NOT_NOW);
+  if (!policy.allowed) return { status: 403, body: { ok: false, performed: false, message: policy.reason || NOT_NOW, task: taskBody(tables, account, task, now) } };
   tables.coreHolds.delete(task.id);
   return runDispatch(account, tables, task, capability, hold.action, hold.resourceScope, policy.approvalMode, now, crypto.randomUUID());
 }
@@ -442,7 +681,14 @@ async function executionOf(account, tables, taskId) {
   if (live) {
     issued.runtimeStatus = live.status;
     issued.verified = evidenceOk(live);
-    if (task.status !== "cancelled" && task.status !== "paused" && task.status !== "archived") applyOutcome(task, live);
+    const frozen = task.status === "cancelled" || task.status === "paused" || task.status === "archived" || task.status === "blocked" || task.status === "failed";
+    if (!frozen) applyOutcome(task, live);
+    else if (task.status === "blocked" && evidenceOk(live)) {
+      task.status = "completed";
+      issued.sideEffect = "done";
+      issued.verified = true;
+      issued.evidence = publicEvidence(live.evidence);
+    }
   } else issued.verified = false;
   const read = routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, nowSafe());
   return {
@@ -481,6 +727,61 @@ function grantBody(account, tables, body, now) {
     expiresAt: body.expiresAt,
     subjectRef: agent.id,
   }, now);
+}
+
+function adoptCompleted(task, issued, evidence) {
+  task.status = "completed";
+  task.updatedAt = stamp(Date.now());
+  if (!issued) return;
+  issued.sideEffect = "done";
+  issued.verified = true;
+  issued.runtimeStatus = "completed";
+  if (evidence) issued.evidence = publicEvidence(evidence);
+}
+
+/** A restarted snapshot keeps a finished side effect and does not run it again.
+ * Interrupted work that cannot be adopted becomes blocked. */
+export function recoverInterrupted(tables, now = Date.now()) {
+  if (!tables?.coreTasks || typeof tables.coreTasks.values !== "function") return;
+  ensureMaps(tables);
+  for (const task of tables.coreTasks.values()) {
+    if (!task || task.retainUntil || (task.status !== "running" && task.status !== "verifying")) continue;
+    const issued = latestDispatch(tables, task);
+    if (storedDone(issued)) {
+      adoptCompleted(task, issued, issued.evidence);
+      task.updatedAt = stamp(now);
+      continue;
+    }
+    let live = null;
+    if (issued?.runtimeAssignmentId && port?.reconcileAssignment) {
+      const home = homeOf(task.ownerUserId);
+      const location = issued.location === "cloud" ? "cloud" : "local";
+      if (home) {
+        try { live = port.reconcileAssignment(home.runtimeDb, task.ownerUserId, issued.runtimeAssignmentId, location); } catch { live = null; }
+      }
+    }
+    if (live && evidenceOk(live)) {
+      adoptCompleted(task, issued, live.evidence);
+      task.updatedAt = stamp(now);
+      continue;
+    }
+    if (task.status === "verifying" && issued?.sideEffect === "done") continue;
+    if (live?.status === "failed" || live?.status === "cancelled") {
+      task.status = live.status;
+      task.updatedAt = stamp(now);
+      continue;
+    }
+    task.status = "blocked";
+    task.updatedAt = stamp(now);
+    audit(tables, { user: { id: task.ownerUserId }, surface: "web" }, {
+      targetRef: `task:${task.id}`,
+      capability: issued?.capabilityId || "",
+      action: issued?.action || "recover",
+      resourceScope: issued?.resourceScope || ownFile(task),
+      decision: "blocked",
+      correlationId: issued?.correlationId || crypto.randomUUID(),
+    }, now);
+  }
 }
 
 /** Null when `path` is not a dispatch, grant, or capability route. */

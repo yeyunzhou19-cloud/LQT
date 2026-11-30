@@ -135,8 +135,34 @@ function readType(value, fallback) {
   return { value: type };
 }
 
-export function memoryView(row) {
+function historyView(entry) {
+  if (!entry || typeof entry !== "object") return null;
   return {
+    content: typeof entry.content === "string" ? entry.content : "",
+    sourceType: typeof entry.sourceType === "string" ? entry.sourceType : "",
+    sourceRef: typeof entry.sourceRef === "string" ? entry.sourceRef : "",
+    confidence: typeof entry.confidence === "string" ? entry.confidence : "",
+    status: entry.status === "disabled" ? "disabled" : "active",
+    at: typeof entry.at === "string" ? entry.at : "",
+  };
+}
+
+function rememberHistory(row, now) {
+  const prior = historyView({
+    content: row.content,
+    sourceType: row.sourceType,
+    sourceRef: row.sourceRef || "",
+    confidence: row.confidence,
+    status: row.status,
+    at: row.updatedAt || stamp(now),
+  });
+  const history = Array.isArray(row.history) ? row.history.slice(-19) : [];
+  if (prior) history.push(prior);
+  row.history = history;
+}
+
+export function memoryView(row, options = {}) {
+  const view = {
     id: row.id,
     ownerUserId: row.ownerUserId,
     coreAgentId: row.coreAgentId,
@@ -151,6 +177,8 @@ export function memoryView(row) {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+  if (options.history !== false) view.history = Array.isArray(row.history) ? row.history.map(historyView).filter(Boolean) : [];
+  return view;
 }
 
 function ownedMemory(tables, userId, id) {
@@ -164,7 +192,7 @@ function listed(tables, userId, usable) {
   const rows = [...memoriesOf(tables).values()]
     .filter((row) => row && row.ownerUserId === userId && !row.retainUntil && (!usable || row.status === "active"))
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || a.id.localeCompare(b.id))
-    .map(memoryView);
+    .map((row) => memoryView(row, { history: !usable }));
   return rows;
 }
 
@@ -365,6 +393,7 @@ function editMemory(tables, userId, row, input, now) {
     next.scopeRef = scope.scopeRef;
   }
   if (!any) return fail(400, "没有要改的内容。");
+  rememberHistory(row, now);
   Object.assign(row, next, { updatedAt: stamp(now) });
   return { status: 200, body: { ok: true, memory: memoryView(row) } };
 }
@@ -394,6 +423,7 @@ export function routeMemory(method, path, body, user, tables, now = Date.now()) 
     return { status: 200, body: { ok: true, deleted: true } };
   }
   if (input.action === "disable" || input.action === "enable") {
+    rememberHistory(row, now);
     row.status = input.action === "disable" ? "disabled" : "active";
     row.updatedAt = stamp(now);
     return { status: 200, body: { ok: true, memory: memoryView(row) } };

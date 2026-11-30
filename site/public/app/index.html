@@ -84,7 +84,8 @@
       .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
       .section { margin-top: 16px; }
       #goals:not([hidden]) + #memories { margin-top: 16px; }
-      #memories:not([hidden]) + #purchase-guidance { margin-top: 16px; }
+      #memories:not([hidden]) + #activity { margin-top: 16px; }
+      #activity:not([hidden]) + #purchase-guidance { margin-top: 16px; }
       .goal { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-soft); }
       .goal h3 { margin: 0; font-size: 17px; font-weight: 700; }
       .goal h4 { margin: 16px 0 0; font-size: 14px; font-weight: 700; }
@@ -208,6 +209,13 @@
         </form>
       </section>
 
+      <section class="card" id="activity" hidden aria-labelledby="activity-title">
+        <h2 id="activity-title">执行与审批记录</h2>
+        <p class="quiet" id="activity-lead">活动时间线。这里只显示这个账号的执行证据、审批决定，以及邮件通知是否送达。</p>
+        <p class="quiet" id="activity-progress">还没有执行或审批记录。</p>
+        <div id="activity-list"></div>
+      </section>
+
       <section class="card" id="purchase-guidance" aria-labelledby="purchase-title">
         <h1 id="purchase-title">购买后才能开始对话</h1>
         <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能提交视频。对话使用公司提供的模型。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
@@ -312,6 +320,7 @@
       import { approveTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
       import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, goalCreateBody, loadCoreAgent, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
+      import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
       const ORDER_KEY = "lingqitu.order"
       const EMAIL_KEY = "lingqitu.email"
@@ -574,6 +583,9 @@
         window.clearInterval(payTimer)
         document.querySelector("#goals").hidden = true
         document.querySelector("#memories").hidden = true
+        document.querySelector("#activity-list").replaceChildren()
+        document.querySelector("#activity-progress").textContent = "还没有执行或审批记录。"
+        document.querySelector("#activity").hidden = true
         gate.hidden = false
         desk.hidden = true
         logout.hidden = true
@@ -584,6 +596,7 @@
       async function enter() {
         document.querySelector("#goals").hidden = false
         document.querySelector("#memories").hidden = false
+        document.querySelector("#activity").hidden = false
         gate.hidden = true
         desk.hidden = false
         logout.hidden = false
@@ -595,6 +608,7 @@
         syncGoalSource()
         await refreshGoals()
         await refreshMemories()
+        await refreshActivity()
         applyGate()
       }
 
@@ -1215,6 +1229,21 @@
         }
       }
 
+      async function refreshActivity() {
+        if (!token) return false
+        const result = await loadActivity({ fetchImpl: fetch, payOrigin: ends.pay, token })
+        const list = document.querySelector("#activity-list")
+        const progress = document.querySelector("#activity-progress")
+        if (!result.ok) {
+          if (result.status === 401) list.replaceChildren()
+          progress.textContent = result.message || "还没有执行或审批记录。"
+          return false
+        }
+        const view = paintActivity(document, list, result.events)
+        progress.textContent = view.progress
+        return true
+      }
+
       async function refreshGoals() {
         if (!token) return false
         const result = await loadCoreAgent({ fetchImpl: fetch, payOrigin: ends.pay, token })
@@ -1249,10 +1278,15 @@
           const result = await request()
           if (!result.ok) {
             sayItem(noteId, result.message, true)
+            if (result.status !== 401) {
+              await refreshGoals()
+              await refreshActivity()
+            }
             return
           }
           if (await refreshGoals()) {
             await refreshMemories()
+            await refreshActivity()
             sayGoal("已更新。", false)
           }
         } finally {
