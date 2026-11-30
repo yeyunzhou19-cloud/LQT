@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { RailPlace, RailState } from "../../electron/cloud-rail.mjs";
-import { setLocale } from "@/lib/i18n";
+import { loadLocale, setLocale } from "@/lib/i18n";
 import { placeInitials, refreshPlaces } from "@/lib/places";
 
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
@@ -131,6 +131,33 @@ const submit = async (form: Element | null) => {
   expect(form).toBeTruthy();
   await act(async () => { (form as HTMLFormElement).requestSubmit(); await Promise.resolve(); await Promise.resolve(); });
 };
+
+it("the company desktop's ＋ adds a Cloud or a workspace on this computer, and does not offer a server of your own", async () => {
+  rail = { places: PLACES, add: { cloud: true, link: true, address: true, local: true } };
+  Object.assign(window, { ogb: { workspaces, cloudAdd, app: { version: "0.1.152", ownPage: true, companyDesktop: true } } });
+  await loadLocale("zh");
+  await mount(createElement(PlacesRail));
+  expect(host.querySelector("[data-rail-add]")?.getAttribute("aria-label")).toBe("为你的机器人添加一个地方");
+  await click(host.querySelector("[data-rail-add]"));
+  const sheet = document.querySelector("[data-place-add-sheet]")!;
+  expect([...sheet.querySelectorAll("[data-place-add-choice]")].map((choice) => choice.getAttribute("data-place-add-choice"))).toEqual(["local", "cloud"]);
+  expect(sheet.querySelector('[data-place-add="own-server"]')).toBeNull();
+  expect(sheet.textContent).not.toContain("自己的服务器");
+  expect(sheet.textContent).not.toContain("连接到服务器");
+  await act(async () => root?.unmount());
+  root = null;
+  const unpaired = place("signed-in:s-render", "Render VPS", { kind: "server", opens: false, pairs: true, server: true });
+  rail = { places: [place("home", "My Cloud", { active: true }), unpaired], add: { cloud: true, link: true, address: true } };
+  await mount(createElement(PlacesRail));
+  expect(host.querySelector("[data-rail-add]")?.getAttribute("aria-label")).toBe("添加 Cloud");
+  const tile = host.querySelector('[data-rail-place="signed-in:s-render"]')!;
+  expect(tile.getAttribute("title")).toBe("Render VPS（你自己的服务器）");
+  expect(tile.getAttribute("title")).not.toContain("连接到这个应用");
+  await click(tile);
+  expect(document.querySelector("[data-place-add-sheet]")).toBeNull();
+  expect(workspaces.add).not.toHaveBeenCalled();
+  setLocale("en");
+});
 
 it("＋ offers buying a Cloud or connecting to the person's own server: a box for its link or address, sent to main", async () => {
   await mount(createElement(PlacesRail));
@@ -374,6 +401,8 @@ it("where no pairing link can be pasted here, a signed-in server not connected y
   await mount(createElement(PlacesRail));
   const render = host.querySelector('[data-rail-place="signed-in:s-render"]')!;
   expect(render.getAttribute("aria-disabled")).toBe("true");
+  expect(render.getAttribute("title")).toBe("Render VPS, your own server");
+  expect(render.getAttribute("title")).not.toContain("connect it");
   await click(render);
   expect(document.querySelector("[data-place-add-sheet]")).toBeNull();
 });

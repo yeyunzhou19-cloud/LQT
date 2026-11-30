@@ -594,6 +594,7 @@
   "rail.search": "查找 Cloud",
   "rail.noMatch": "没有匹配的项目。",
   "rail.add": "添加 Cloud 或你自己的服务器",
+  "rail.addCloud": "添加 Cloud",
   "rail.buy": "购买 Cloud",
   "rail.buySub": "全新的 Cloud，拥有自己的机器人、成员、应用和方案，始终在线。",
   "rail.org": "新建组织",
