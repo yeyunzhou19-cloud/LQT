@@ -98,7 +98,7 @@ describe("U1: one line and at most one action for every state", () => {
     expect(placeViewOf("auto", {}, { role: "admin", server: "mac" }).line)
       .toBe("Uses the built-in browser, a private desktop on this computer, or this computer's screen, whichever the task needs.");
     expect(placeViewOf("cc-provider", { bot: "Scout", words: "the image is missing." }, admin))
-      .toMatchObject({ short: "Couldn't start", line: "The cloud computer couldn't start Scout's desktop: the image is missing." });
+      .toMatchObject({ short: "Couldn't start", line: "The cloud desktop couldn't start Scout's desktop: the image is missing." });
   });
 });
 

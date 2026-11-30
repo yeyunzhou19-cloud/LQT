@@ -163,8 +163,8 @@ type BotRecord = {
     await evaluate("document.querySelector('summary[aria-label=\"Add to team map\"]').focus(); true");
     await ui("press", "--keys", "Enter");
     await click("Cloud desktop");
-    await expect.poll(snapshot).toContain("Buy quota before this account's cloud computer starts.");
-    await expect.poll(snapshot).toContain("Creates this account's cloud computer.");
+    await expect.poll(snapshot).toContain("Buy quota before this account's cloud desktop starts.");
+    await expect.poll(snapshot).toContain("Creates this account's cloud desktop.");
     const inputRefs = (await ui("snapshot")).refs as Record<string, { role: string; name: string }>;
     const nameInput = Object.entries(inputRefs).filter(([, entry]) => entry.role === "textbox" && entry.name === "New cloud desktop");
     expect(nameInput).toHaveLength(1);

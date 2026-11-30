@@ -5,6 +5,7 @@ import { HELD_NOTE } from "./auto-approve.ts";
 import { appendDecision } from "./decision-log.ts";
 import { buildNotification } from "./notify.ts";
 import { nodDetail } from "./nod-scope.ts";
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
 
@@ -110,7 +111,7 @@ export function createCloudDeleteNods(deps: {
         kind: "options",
         ...(input.group ? { from: { botId: input.bot.id, name: input.bot.name, color: input.bot.color } } : {}),
         card: {
-          title: "Approval needed",
+          title: serverLine(conversationLanguage(input.threadId), "server.approval.needed"),
           subtitle: summary,
           options: ["Allow", "Deny"],
           requestId,
