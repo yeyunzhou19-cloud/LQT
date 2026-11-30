@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { readAccountFile, writeAccountFile } from "./account-runtime.mjs";
 import { paintActivity, presentActivity } from "../site/public/app/activity.js";
-import { credit, handlePay, handlePayRequest, loadPayState, savePayState } from "./pay/server.mjs";
+import { credit, handlePay, handlePayRequest, loadPayState, savePayState, useCompanyHostedCall } from "./pay/server.mjs";
 import { newKeyPair } from "./pass.mjs";
 import { setCoreRuntimePort, setHostedCall, setRuntimeRoot } from "./orchestration.mjs";
 import * as coreDispatch from "../server/core-dispatch.ts";
@@ -194,10 +194,67 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(local.body.enabled, false);
 
     const delivery = mailer(smtp.port);
-    const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+    const reply = handlePay("POST", `/api/core-agent/goals/${goal.id}`, {
+      action: "complete",
+      choices: [{ message: { role: "assistant", content: "目标已经全部做完" } }],
+    }, auth, clock);
+    assert.equal(reply.status, 400);
+    assert.equal(handlePay("GET", `/api/core-agent/goals/${goal.id}`, {}, auth, clock).body.goal.status, "active");
+    const taskReply = handlePay("POST", `/api/core-agent/tasks/${other.id}`, {
+      action: "complete",
+      assistantText: "这项已经做完",
+    }, auth, clock);
+    assert.equal(taskReply.status, 400);
+    assert.equal(handlePay("GET", `/api/core-agent/goals/${goal.id}`, {}, auth, clock).body.goal.tasks.find((row) => row.id === other.id).status, "ready");
+
+    const caps = await handlePayRequest("GET", "/api/core-agent/capabilities", {}, auth, clock);
+    const desktopCap = caps.body.capabilities.find((row) => row.id === "desktop-runtime");
+    assert.equal(desktopCap.availability, "available");
+    assert.equal(desktopCap.actions.some((row) => row.name === "read"), false);
+    assert.equal(desktopCap.actions.find((row) => row.name === "work").availability, "available");
+    const unread = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
       capabilityId: "desktop-runtime",
       action: "read",
       model: "op-5-5",
+    }, auth, clock, { mailer: delivery });
+    assert.equal(unread.status, 400);
+    assert.equal(handlePay("GET", `/api/core-agent/goals/${goal.id}`, {}, auth, clock).body.goal.tasks.find((row) => row.id === task.id).status, "ready");
+    assert.equal(readAccountFile(root, owner.body.user.id, `tasks/${task.id}.txt`), null);
+
+    const grant = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${other.id}.txt`,
+      decisionMode: "ask",
+    }, auth, clock);
+    assert.equal(grant.status, 200);
+    const worked = await handlePayRequest("POST", `/api/core-agent/tasks/${other.id}/dispatch`, {
+      capabilityId: "desktop-runtime",
+      action: "work",
+      model: "op-5-5",
+    }, auth, clock, { mailer: delivery });
+    assert.equal(worked.status, 200);
+    assert.equal(worked.body.performed, false);
+    assert.equal(worked.body.task.status, "verifying");
+    assert.notEqual(worked.body.task.status, "completed");
+    assert.equal(worked.body.execution.verified, false);
+    assert.match(worked.body.execution.runtimeAssignmentId, /^[0-9a-f-]{36}$/i);
+    assert.equal(worked.body.execution.events.some((event) => event.kind === "started"), true);
+    assert.equal(worked.body.execution.evidence, null);
+    assert.equal(JSON.stringify(worked.body).includes("op-5-5"), false);
+    assert.equal(readAccountFile(root, owner.body.user.id, `tasks/${other.id}.txt`), null);
+
+    assert.equal(credit(owner.body.user.id, 1, clock), true);
+    const held = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "company-hosted-chat",
+      action: "spend",
+      approvalMode: "full",
+      confirm: true,
+    }, auth, clock, { mailer: delivery });
+    assert.equal(held.body.performed, false);
+    assert.equal(held.body.task.status, "waiting_approval");
+    const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/approve`, {
+      confirm: true,
     }, auth, clock, { mailer: delivery });
     assert.equal(dispatched.status, 200);
     assert.equal(dispatched.body.performed, true);
@@ -205,7 +262,6 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(dispatched.body.execution.verified, true);
     assert.ok(dispatched.body.execution.evidence.okToolCalls >= 1);
     assert.equal(typeof dispatched.body.execution.evidence.commands, "number");
-    assert.ok(dispatched.body.execution.evidence.filesChanged.includes(`tasks/${task.id}.txt`));
     assert.equal(dispatched.body.goal.status, "active");
     assert.equal(dispatched.body.notify.channel, "email");
     assert.equal(dispatched.body.notify.delivered, true);
@@ -223,19 +279,7 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(progress.type, "progress");
     assert.equal(progress.sourceType, "verified");
     assert.equal(progress.ownerUserId, owner.body.user.id);
-
-    const reply = handlePay("POST", `/api/core-agent/goals/${goal.id}`, {
-      action: "complete",
-      choices: [{ message: { role: "assistant", content: "目标已经全部做完" } }],
-    }, auth, clock);
-    assert.equal(reply.status, 400);
-    assert.equal(handlePay("GET", `/api/core-agent/goals/${goal.id}`, {}, auth, clock).body.goal.status, "active");
-    const taskReply = handlePay("POST", `/api/core-agent/tasks/${other.id}`, {
-      action: "complete",
-      assistantText: "这项已经做完",
-    }, auth, clock);
-    assert.equal(taskReply.status, 400);
-    assert.equal(handlePay("GET", `/api/core-agent/goals/${goal.id}`, {}, auth, clock).body.goal.tasks.find((row) => row.id === other.id).status, "ready");
+    assert.equal(memories.body.memories.some((row) => row.sourceRef === `task:${other.id}`), false);
 
     const webAgent = await handlePayRequest("GET", "/api/core-agent", {}, auth, clock);
     const deskAgent = await handlePayRequest("GET", "/api/core-agent", {}, desktop, clock);
@@ -257,7 +301,7 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(done.notify.delivered, true);
     assert.ok(done.evidence.okToolCalls >= 1);
     assert.equal(typeof done.evidence.commands, "number");
-    assert.ok(done.evidence.filesChanged.includes(`tasks/${task.id}.txt`));
+    assert.equal(done.evidence.filesChanged.includes(`tasks/${task.id}.txt`), false);
     const deskActivity = await handlePayRequest("GET", "/api/core-agent/activity", {}, desktop, clock);
     assert.equal(deskActivity.body.events.some((row) => row.id === done.id), true);
     assert.equal(JSON.stringify(activity.body).includes(paired.body.token), false);
@@ -268,6 +312,8 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.match(page, /活动时间线/);
     assert.equal(page.includes("innerHTML"), false);
     assert.equal(page.includes("操作这台电脑"), false);
+    assert.match(page, /action: "work"/);
+    assert.equal(page.includes('action: "read"'), false);
     assert.match(page, /购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。/);
     assert.equal(readFileSync(new URL("./pay/server.mjs", import.meta.url), "utf8").includes("const PAYMENTS_OPEN = false;"), true);
     for (const file of ["../site/index.html", "../site/terms/index.html", "../site/privacy/index.html"]) {
@@ -737,6 +783,54 @@ test("scenario E reports an unavailable capability and does not invent completio
   assert.equal(still.body.goal.tasks.find((row) => row.id === unknown.id).status, "ready");
 });
 
+test("the pay process injects the company hosted call and leaves converse unavailable without a key", async () => {
+  reset();
+  const owner = signUp("acceptance-hosted@b.c");
+  const auth = `Bearer ${owner.body.token}`;
+  const made = handlePay("POST", "/api/core-agent/goals", goalBody(), auth, clock);
+  const goal = made.body.goal;
+  const task = goal.tasks[0];
+  let called = 0;
+  useCompanyHostedCall({}, async () => { called += 1; throw new Error("missing key must not fetch"); });
+  const closed = await handlePayRequest("GET", "/api/core-agent/capabilities", {}, auth, clock);
+  assert.equal(closed.body.capabilities.find((row) => row.id === "company-hosted-chat").actions.find((row) => row.name === "converse").availability, "unavailable");
+  const blocked = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+    capabilityId: "company-hosted-chat", action: "converse",
+  }, auth, clock);
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.availability, "unavailable");
+  assert.equal(blocked.body.performed, false);
+  assert.equal(called, 0);
+  assert.notEqual(blocked.body.task.status, "completed");
+
+  const seen = [];
+  useCompanyHostedCall({ LINGQITU_LK666_KEY: "fixture-lk666-key" }, async (url, init) => {
+    seen.push({ url: String(url), body: JSON.parse(init.body) });
+    return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "只记回复" }] }) };
+  });
+  handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "每周一交周报", sourceType: "user", scope: "user",
+  }, auth, clock);
+  const open = await handlePayRequest("GET", "/api/core-agent/capabilities", {}, auth, clock);
+  assert.equal(open.body.capabilities.find((row) => row.id === "company-hosted-chat").actions.find((row) => row.name === "converse").availability, "available");
+  const chat = addTask(auth, goal.id, "问问公司模型");
+  const answered = await handlePayRequest("POST", `/api/core-agent/tasks/${chat.id}/dispatch`, {
+    capabilityId: "company-hosted-chat", action: "converse",
+  }, auth, clock);
+  assert.equal(answered.status, 200);
+  assert.equal(answered.body.task.status, "verifying");
+  assert.equal(answered.body.performed, false);
+  assert.equal(JSON.stringify(answered.body).includes("只记回复"), false);
+  assert.equal(seen.length, 1);
+  const host = new URL(seen[0].url).hostname;
+  assert.equal(host === "api.lk888.ai" || host === "api.lk666.ai", true);
+  const packed = JSON.stringify(seen[0].body);
+  assert.match(packed, /问问公司模型/);
+  assert.match(packed, /每周一交周报/);
+  assert.equal(packed.includes("api.openai.com"), false);
+  setHostedCall(null);
+});
+
 test("scenario F marks an offline local environment and requires authorization before a cloud migration", async () => {
   reset();
   const owner = signUp("acceptance-f@b.c");
@@ -745,7 +839,7 @@ test("scenario F marks an offline local environment and requires authorization b
   const goal = made.body.goal;
   const task = goal.tasks[0];
   const offline = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
-    capabilityId: "desktop-runtime", action: "read", approvalMode: "full",
+    capabilityId: "desktop-runtime", action: "work", approvalMode: "full",
   }, auth, clock);
   assert.equal(offline.status, 409);
   assert.equal(offline.body.performed, false);

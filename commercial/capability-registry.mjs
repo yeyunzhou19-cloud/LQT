@@ -1,6 +1,8 @@
 /** Commercial capabilities a core agent may discover.
  * Company catalog chat, a paired desktop runtime, skills, and MCP tools.
- * An own engine or a self-hosted server is not a commercial capability. */
+ * An own engine or a self-hosted server is not a commercial capability.
+ * Each action carries the executor dispatch runs. An action with no executor is omitted.
+ * Reading a file the person named is not an executor here, so `read` is not offered. */
 
 import { COMPANY_CATALOG } from "./company-catalog.mjs";
 
@@ -16,17 +18,21 @@ function cleanName(value) {
   return name;
 }
 
-function action(name, risk, permission) {
+const EXECUTORS = new Set(["hosted", "effect", "file", "runtime"]);
+
+function action(name, risk, permission, executor, availability = "available") {
   return {
     name,
     risk,
     input: { brief: "string" },
     output: { evidence: "object" },
     permission,
+    executor,
+    availability,
   };
 }
 
-export function companyHostedChat() {
+export function companyHostedChat(hostedReady = false) {
   return {
     id: "company-hosted-chat",
     kind: "hosted-chat",
@@ -36,43 +42,43 @@ export function companyHostedChat() {
     commercial: true,
     models: COMPANY_CATALOG.map((row) => row.id),
     actions: [
-      action("converse", "R0", { path: "scope" }),
-      action("send", "R2", { path: "nod", nod: "outbound" }),
-      action("spend", "R3", { path: "nod", nod: "spend" }),
+      action("converse", "R0", { path: "scope" }, "hosted", hostedReady ? "available" : "unavailable"),
+      action("send", "R2", { path: "nod", nod: "outbound" }, "effect"),
+      action("spend", "R3", { path: "nod", nod: "spend" }, "effect"),
     ],
   };
 }
 
 function desktopRuntime(paired) {
+  const availability = paired ? "available" : "offline";
   return {
     id: "desktop-runtime",
     kind: "runtime-bot",
     title: "已登录桌面",
     environment: "local",
-    availability: paired ? "available" : "offline",
+    availability,
     commercial: true,
     actions: [
-      action("read", "R0", { path: "scope" }),
-      action("work", "R1", { path: "approval-mode" }),
+      action("work", "R1", { path: "approval-mode" }, "runtime", availability),
     ],
   };
 }
 
 function localComputer(execution) {
   const open = execution?.enabled === true && execution?.confirmed === true;
+  const availability = open ? "available" : "unavailable";
   return {
     id: "local-computer",
     kind: "local-computer",
     title: "操作这台电脑",
     environment: "local",
-    availability: open ? "available" : "unavailable",
+    availability,
     commercial: true,
     actions: [
-      action("read", "R0", { path: "scope" }),
-      action("work", "R1", { path: "approval-mode" }),
-      action("send", "R2", { path: "nod", nod: "outbound" }),
-      action("spend", "R3", { path: "nod", nod: "spend" }),
-      action("delete", "R3", { path: "nod", nod: "delete" }),
+      action("work", "R1", { path: "approval-mode" }, "runtime", availability),
+      action("send", "R2", { path: "nod", nod: "outbound" }, "effect", availability),
+      action("spend", "R3", { path: "nod", nod: "spend" }, "effect", availability),
+      action("delete", "R3", { path: "nod", nod: "delete" }, "file", availability),
     ],
   };
 }
@@ -91,7 +97,7 @@ function skillCapability(skill, paired) {
     environment: "local",
     availability,
     commercial: true,
-    actions: [action("run", "R1", { path: "approval-mode" })],
+    actions: [action("run", "R1", { path: "approval-mode" }, "runtime", availability)],
   };
 }
 
@@ -104,23 +110,34 @@ function mcpCapability(server, paired) {
   let availability = "unavailable";
   if (enabled && (environment === "cloud" || paired)) availability = "available";
   else if (enabled) availability = "offline";
-  const tools = Array.isArray(server.tools) ? server.tools : [{ name: "read" }];
+  const tools = Array.isArray(server.tools) ? server.tools : [];
   const actions = [];
   for (const tool of tools) {
     const toolName = cleanName(tool?.name);
-    if (!toolName || actions.some((row) => row.name === toolName)) continue;
-    actions.push(action(toolName, "R1", { path: "approval-mode" }));
+    if (!toolName || toolName === "read" || actions.some((row) => row.name === toolName)) continue;
+    actions.push(action(toolName, "R1", { path: "approval-mode" }, "runtime", availability));
   }
-  if (!actions.length) actions.push(action("read", "R0", { path: "scope" }));
+  const runnable = actions.length > 0;
   return {
     id: `mcp:${name}`,
     kind: "mcp",
     title: name,
     environment,
-    availability,
+    availability: runnable ? availability : "unavailable",
     commercial: true,
-    actions,
+    actions: runnable ? actions : [],
   };
+}
+
+/** The risk dispatch and approval use for one declared action. Unknown actions are not executable. */
+export function contractRisk(declared) {
+  if (!declared || !EXECUTORS.has(declared.executor)) return { risk: "R1", nod: null, executable: false };
+  if (declared.permission?.path === "nod") {
+    const nod = declared.permission.nod;
+    if (nod !== "spend" && nod !== "outbound" && nod !== "delete") return { risk: "R3", nod: null, executable: false };
+    return { risk: nod === "outbound" ? "R2" : "R3", nod, executable: true };
+  }
+  return { risk: declared.executor === "hosted" ? "R0" : "R1", nod: null, executable: true };
 }
 
 /** Drops secrets, own engines, and self-hosted entries. Names only. */
@@ -152,9 +169,9 @@ export function sanitizeInventory(body) {
   return { skills, mcp };
 }
 
-export function buildRegistry({ desktopPaired = false, localExecution = null, inventory = null } = {}) {
+export function buildRegistry({ desktopPaired = false, localExecution = null, inventory = null, hostedReady = false } = {}) {
   const clean = sanitizeInventory(inventory);
-  const capabilities = [companyHostedChat(), desktopRuntime(desktopPaired), localComputer(localExecution)];
+  const capabilities = [companyHostedChat(hostedReady === true), desktopRuntime(desktopPaired), localComputer(localExecution)];
   for (const skill of clean.skills) {
     const row = skillCapability(skill, desktopPaired);
     if (row) capabilities.push(row);

@@ -1,15 +1,16 @@
 /** Dispatch a core-agent task through the existing runtime.
  * The pay snapshot keeps the dispatch id. The runtime store is the execution record.
  * Model text alone cannot mark the task completed. Spend, send, and delete still nod.
- * After that nod, spend debits one granted quota unit and send mails only the account address. */
+ * After that nod, spend debits one granted quota unit and send mails only the account address.
+ * Work, skill run, and MCP tools use that same dispatch. A turn without tool evidence stays unverified. */
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { debitGrantedQuota, deliverTaskSend } from "./account-effects.mjs";
-import { accountPath, accountRuntimeDir, readAccountFile, removeAccountFile, writeAccountFile } from "./account-runtime.mjs";
-import { actionRisk, createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, retainAccountAudit, revokeGrant, writeAudit } from "./authorization.mjs";
-import { buildRegistry, findCapability, sanitizeInventory } from "./capability-registry.mjs";
+import { accountPath, accountRuntimeDir, removeAccountFile } from "./account-runtime.mjs";
+import { createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, retainAccountAudit, revokeGrant, writeAudit } from "./authorization.mjs";
+import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
@@ -25,15 +26,22 @@ const MIGRATE = "迁到云端要单独授权。";
 const MODES = new Set(["ask", "edits", "auto", "full"]);
 const RANK = { ask: 0, edits: 1, auto: 2, full: 3 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const RUNNABLE = new Set(["read", "delete", "converse", "spend", "send"]);
 
 let port = null;
 let rootDir = "";
 let hostedCall = null;
+let hostedReadyCheck = () => false;
 
 export function setCoreRuntimePort(next) { port = next; }
 export function setRuntimeRoot(dir) { rootDir = typeof dir === "string" ? dir : ""; }
-export function setHostedCall(fn) { hostedCall = typeof fn === "function" ? fn : null; }
+export function setHostedCall(fn, ready) {
+  hostedCall = typeof fn === "function" ? fn : null;
+  hostedReadyCheck = hostedCall && typeof ready === "function" ? ready : () => Boolean(hostedCall);
+}
+
+function hostedReadyNow() {
+  try { return hostedReadyCheck() === true; } catch { return false; }
+}
 
 function runtimeRoot() {
   return rootDir || join(tmpdir(), "lingqitu-pay-runtimes");
@@ -111,6 +119,7 @@ function registryFor(tables, userId) {
     desktopPaired: desktopPaired(tables, userId),
     localExecution: tables.localExecutions?.get(userId) ?? null,
     inventory: tables.coreInventories?.get(userId) ?? null,
+    hostedReady: hostedReadyNow(),
   });
 }
 
@@ -237,25 +246,21 @@ function applyOutcome(task, view) {
   return verified;
 }
 
-async function executeAction(tables, userId, action, relative, task, signal) {
-  if (action === "read") {
-    writeAccountFile(runtimeRoot(), userId, relative, task.brief);
-    const bytes = readAccountFile(runtimeRoot(), userId, relative);
-    if (!bytes || bytes.toString("utf8") !== task.brief) return null;
-    return { text: "", evidence: { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: [relative], summary: "read" } };
-  }
-  if (action === "delete") {
+async function executeAction(tables, userId, action, relative, task, signal, executor) {
+  if (executor === "file" && action === "delete") {
     const removed = removeAccountFile(runtimeRoot(), userId, relative);
     if (!removed) return null;
     return { text: "", evidence: { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: [relative], summary: "delete" } };
   }
-  if (action === "converse") {
+  if (executor === "hosted") {
     if (!hostedCall) return null;
     const memories = memoryContext(tables, userId, task.goalId);
     const reply = await hostedCall({ brief: task.brief, doneWhen: task.doneWhen, memories, signal });
+    if (reply?.unavailable === true) return { unavailable: true };
     const text = reply && typeof reply.text === "string" ? reply.text.slice(0, 2000) : "";
     return { text, evidence: undefined };
   }
+  if (executor === "runtime") return { text: "" };
   return null;
 }
 
@@ -388,14 +393,15 @@ function effectFailed(account, tables, task, capability, action, scope, reason, 
 }
 
 async function runDispatch(account, tables, task, capability, action, scope, level, now, correlationId, options = {}) {
-  if (action === "converse" && !hostedCall) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
+  const executor = options.executor;
+  if (executor === "hosted" && !hostedReadyNow()) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
   const prior = priorEffect(tables, task, action, scope);
   if (storedDone(prior)) {
     task.status = "completed";
     task.updatedAt = stamp(now);
     return { status: 409, body: { ok: false, performed: false, message: NOT_NOW, task: taskBody(tables, account, task, now) } };
   }
-  if (prior?.sideEffect === "pending" && actionRisk(action).nod) {
+  if (prior?.sideEffect === "pending" && (executor === "effect" || executor === "file")) {
     task.status = "blocked";
     task.updatedAt = stamp(now);
     return refusal(account, tables, task, capability.id, action, scope, "blocked", INTERRUPTED, 409, now);
@@ -406,7 +412,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   task.status = "running";
   task.updatedAt = stamp(now);
   let prepared = null;
-  if (action === "spend" || action === "send") {
+  if (executor === "effect" && (action === "spend" || action === "send")) {
     prepared = action === "spend"
       ? debitGrantedQuota(tables, account.user, task.id, now)
       : await deliverTaskSend(tables, account.user, task, options.mailer, now);
@@ -445,8 +451,8 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       execute: async (signal) => {
         const produced = prepared
           ? { text: "", evidence: prepared.evidence }
-          : await executeAction(tables, account.user.id, action, scope, task, signal);
-        if (!produced) throw new Error("no execution");
+          : await executeAction(tables, account.user.id, action, scope, task, signal, executor);
+        if (!produced || produced.unavailable === true) throw new Error("no execution");
         const current = tables.coreTasks.get(task.id);
         const row = tables.coreDispatches.get(dispatch.id);
         if (!current || !row || current.status === "blocked" || current.status === "cancelled" || current.status === "failed" || current.status === "completed" || current.status === "paused") {
@@ -488,7 +494,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   dispatch.runtimeStatus = view.status;
   if (!dispatch.evidence) dispatch.evidence = publicEvidence(view.evidence);
   if (verified) dispatch.sideEffect = "done";
-  if ((action === "spend" || action === "send") && storedDone(dispatch)) {
+  if (executor === "effect" && (action === "spend" || action === "send") && storedDone(dispatch)) {
     current.status = "completed";
     verified = true;
     dispatch.verified = true;
@@ -578,7 +584,11 @@ async function dispatchTask(account, tables, taskId, body, now) {
   if (capability.availability === "offline" || capability.availability === "unavailable") {
     return unavailableResult(account, tables, task, capability, body.action, scope, capability.availability, now);
   }
-  const risk = actionRisk(body.action);
+  if (declared.availability === "offline" || declared.availability === "unavailable") {
+    return unavailableResult(account, tables, task, capability, body.action, scope, declared.availability, now);
+  }
+  const risk = contractRisk(declared);
+  if (!risk.executable) return fail(409, NOT_NOW);
   if (risk.nod) {
     if (latestDecision(tables, task, body.action) === "rejected") {
       return refusal(account, tables, task, capability.id, body.action, scope, "rejected", REJECTED, 403, now);
@@ -602,12 +612,12 @@ async function dispatchTask(account, tables, taskId, body, now) {
     const grant = matchingGrant(tables.coreGrants, account.user.id, capability.id, body.action, scope, now);
     if (body.migrate !== true || !grant) return refusal(account, tables, task, capability.id, body.action, scope, "refused", MIGRATE, 403, now);
   }
-  if (body.action === "converse" && !hostedCall) return unavailableResult(account, tables, task, capability, body.action, scope, "unavailable", now);
   const parent = "full";
   const requested = MODES.has(body.approvalMode) ? body.approvalMode : parent;
   const grant = matchingGrant(tables.coreGrants, account.user.id, capability.id, body.action, scope, now);
   const policy = evaluatePolicy({
     action: body.action,
+    risk,
     parentLevel: parent,
     requestedLevel: requested,
     confirm: body.confirm === true,
@@ -619,8 +629,7 @@ async function dispatchTask(account, tables, taskId, body, now) {
   if (!policy.allowed) {
     return refusal(account, tables, task, capability.id, body.action, scope, "refused", policy.reason || NOT_NOW, 403, now);
   }
-  if (!RUNNABLE.has(body.action)) return fail(409, NOT_NOW);
-  return runDispatch(account, tables, task, capability, body.action, scope, policy.approvalMode, now, crypto.randomUUID());
+  return runDispatch(account, tables, task, capability, body.action, scope, policy.approvalMode, now, crypto.randomUUID(), { executor: declared.executor });
 }
 
 async function approveTask(account, tables, taskId, body, now, options = {}) {
@@ -648,17 +657,23 @@ async function approveTask(account, tables, taskId, body, now, options = {}) {
   }
   const list = registryFor(tables, account.user.id);
   const capability = findCapability(list, hold.capabilityId);
+  const declared = capability?.actions.find((row) => row.name === hold.action);
   if (!capability || capability.availability === "offline" || capability.availability === "unavailable") {
     return unavailableResult(account, tables, task, capability, hold.action, hold.resourceScope, capability?.availability === "offline" ? "offline" : "unavailable", now);
   }
+  if (!declared || declared.availability === "offline" || declared.availability === "unavailable") {
+    return unavailableResult(account, tables, task, capability, hold.action, hold.resourceScope, declared?.availability === "offline" ? "offline" : "unavailable", now);
+  }
+  const risk = contractRisk(declared);
+  if (!risk.executable) return { status: 409, body: { ok: false, performed: false, message: NOT_NOW, task: taskBody(tables, account, task, now) } };
   if (grantRevoked(tables.coreGrants, account.user.id, hold.capabilityId, hold.action, hold.resourceScope, now)) {
     return refusal(account, tables, task, hold.capabilityId, hold.action, hold.resourceScope, "refused", REVOKED, 403, now);
   }
-  if (!RUNNABLE.has(hold.action)) return { status: 409, body: { ok: false, performed: false, message: NOT_NOW, task: taskBody(tables, account, task, now) } };
   const adapter = await runtimePort();
   if (!adapter) return fail(503, NETWORK);
   const policy = evaluatePolicy({
     action: hold.action,
+    risk,
     parentLevel: "full",
     requestedLevel: "full",
     confirm: true,
@@ -669,7 +684,7 @@ async function approveTask(account, tables, taskId, body, now, options = {}) {
   }, adapter.tightenHandoff);
   if (!policy.allowed) return { status: 403, body: { ok: false, performed: false, message: policy.reason || NOT_NOW, task: taskBody(tables, account, task, now) } };
   tables.coreHolds.delete(task.id);
-  return runDispatch(account, tables, task, capability, hold.action, hold.resourceScope, policy.approvalMode, now, crypto.randomUUID(), options);
+  return runDispatch(account, tables, task, capability, hold.action, hold.resourceScope, policy.approvalMode, now, crypto.randomUUID(), { ...options, executor: declared.executor });
 }
 
 async function cancelTask(account, tables, taskId, now) {
@@ -753,9 +768,10 @@ function grantBody(account, tables, body, now) {
   const agent = agentFor(tables, account.user.id);
   if (!agent) return fail(404, "还没有主助理。");
   const list = registryFor(tables, account.user.id);
-  if (!findCapability(list, body.capability)) return fail(400, "没有这项能力。");
-  const risk = actionRisk(body.action);
-  if (!risk.executable) return fail(400, "这一步不能由助理执行。");
+  const capability = findCapability(list, body.capability);
+  if (!capability) return fail(400, "没有这项能力。");
+  const declared = capability.actions.find((row) => row.name === body.action);
+  if (!contractRisk(declared).executable) return fail(400, "这一步不能由助理执行。");
   return createGrant(tables, account.user.id, {
     capability: body.capability,
     action: body.action,
