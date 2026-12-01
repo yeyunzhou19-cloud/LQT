@@ -8,6 +8,8 @@ export function noteRuntimeEvent(threadId: string, event: object): void;
 
 export function noteRuntimeFiles(threadId: string, files: readonly string[]): void;
 
+export function observedToolFiles(name: string, args: unknown): string[];
+
 export function evidenceFromObservation(observation: unknown): {
   toolCalls: number;
   okToolCalls: number;

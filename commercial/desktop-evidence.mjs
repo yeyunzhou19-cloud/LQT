@@ -25,16 +25,21 @@ const KNOWN = new Set([
 ]);
 const ATTEMPTS = 3;
 
+const FILE_TAIL = /(?:^|_)(?:write|write_file|create_file|edit|multi_edit|notebook_edit|str_replace|replace|apply_patch)$/i;
+const PATH_FIELDS = ["file_path", "notebook_path", "path", "filePath", "file"];
+
 const bindings = new Map();
 const buffers = new Map();
 const ledger = new Map();
 const flying = new Map();
+const quiet = new Map();
 
 export function resetDesktopEvidence() {
   bindings.clear();
   buffers.clear();
   ledger.clear();
   flying.clear();
+  quiet.clear();
 }
 
 export function desktopSessionToken(value) {
@@ -81,9 +86,40 @@ export function bindDesktopRuntimeTask(threadId, task) {
   if (typeof threadId !== "string" || !threadId || threadId.length > 200) return false;
   const taskId = uuidOf(task?.taskId);
   const action = typeof task?.action === "string" ? task.action.trim() : "";
-  if (!taskId || !action || action.length > 80 || SKIP.has(action)) return false;
+  if (action && action.length <= 80 && SKIP.has(action)) {
+    quiet.set(threadId, NOD.has(action) ? "这一步要单独点头。" : "这一步现在不能做。");
+    return false;
+  }
+  if (!taskId || !action || action.length > 80) return false;
+  quiet.delete(threadId);
   bindings.set(threadId, { taskId, action });
   return true;
+}
+
+function argumentRecord(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value;
+}
+
+/** Paths a write or edit tool was given. A command string and a model reply are not paths. */
+export function observedToolFiles(name, args) {
+  if (typeof name !== "string" || !FILE_TAIL.test(name.trim().replace(/^mcp__[\w-]+?__/, ""))) return [];
+  const record = argumentRecord(args);
+  if (!record) return [];
+  const direct = PATH_FIELDS.some((key) => typeof record[key] === "string") || Array.isArray(record.changes);
+  const source = direct ? record : argumentRecord(record.arguments) ?? record;
+  const files = [];
+  const push = (value) => {
+    if (files.length >= 40 || typeof value !== "string") return;
+    files.push(value);
+  };
+  for (const key of PATH_FIELDS) push(source[key]);
+  if (Array.isArray(source.changes)) {
+    for (const change of source.changes) {
+      if (change && typeof change === "object") push(change.path);
+    }
+  }
+  return files;
 }
 
 /** One runtime event. Counts come from completed tool rows, not from a number on the event. */
@@ -295,6 +331,12 @@ async function onlyAwaitingTask(transport) {
 
 /** After the runtime turn finishes, send what that turn actually observed. */
 export async function flushDesktopTurn(threadId, transport) {
+  const silenced = typeof threadId === "string" ? quiet.get(threadId) : undefined;
+  if (silenced) {
+    quiet.delete(threadId);
+    buffers.delete(threadId);
+    return { ok: false, sent: false, reason: "nod", message: silenced };
+  }
   const bound = typeof threadId === "string" ? bindings.get(threadId) : undefined;
   const bucket = typeof threadId === "string" ? buffers.get(threadId) : undefined;
   if (typeof threadId === "string") buffers.delete(threadId);

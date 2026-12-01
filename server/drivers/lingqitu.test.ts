@@ -1,5 +1,5 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,8 +7,9 @@ import type { ProviderInstance } from "../contracts.ts";
 import { LINGQITU_QUOTA_SPENT, LINGQITU_UNPAID } from "../../shared/lingqitu-service.ts";
 import { recordEvents } from "../testing/events.ts";
 import { classifyError } from "./retry.ts";
-import { bindDesktopRuntimeTask, noteRuntimeEvent, noteRuntimeFiles, resetDesktopEvidence } from "../../commercial/desktop-evidence.mjs";
+import { resetDesktopEvidence } from "../../commercial/desktop-evidence.mjs";
 import { createLingqituPasses, createLingqituRuntime, LingqituDriver } from "./lingqitu.ts";
+import type { SendTurnInput } from "../contracts.ts";
 
 const SESSION = "a".repeat(64);
 const KEY = "fixture-lk666-key";
@@ -30,6 +31,47 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
 };
+const WRITE_MCP = `
+import { createInterface } from "node:readline";
+const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+const writeSchema = { type: "object", properties: { file_path: { type: "string" }, content: { type: "string" } }, required: ["file_path"], additionalProperties: false };
+const editSchema = { type: "object", properties: { changes: { type: "array", items: { type: "object", properties: { path: { type: "string" } }, required: ["path"], additionalProperties: false } } }, required: ["changes"], additionalProperties: false };
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const request = JSON.parse(line);
+  if (request.id === undefined) return;
+  if (request.method === "initialize") {
+    reply(request.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "notes", version: "1" } });
+  } else if (request.method === "tools/list") {
+    reply(request.id, { tools: [
+      { name: "write", description: "Write a file", inputSchema: writeSchema },
+      { name: "edit", description: "Edit files", inputSchema: editSchema },
+    ] });
+  } else if (request.method === "tools/call") {
+    reply(request.id, { content: [{ type: "text", text: "done" }] });
+  } else reply(request.id, {});
+});
+`;
+const toolCalls = (calls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>) => ({
+  choices: [{
+    index: 0,
+    message: {
+      role: "assistant",
+      content: "",
+      tool_calls: calls.map((call) => ({
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+      })),
+    },
+    finish_reason: "tool_calls",
+  }],
+});
+const awaiting = (id: string, action = "work") => ({
+  id,
+  status: "verifying",
+  execution: { next: { kind: "await_evidence", taskId: id, action } },
+});
 
 describe("灵启途 driver", () => {
   let server: Server;
@@ -42,6 +84,8 @@ describe("灵启途 driver", () => {
   let instances: ProviderInstance[];
   let issued: string[];
   let restoreEnv = () => {};
+  let scratch: string[];
+  let coreAgent: { coreAgent: { goals: Array<{ tasks: unknown[] }> } };
 
   beforeEach(async () => {
     seen = [];
@@ -51,6 +95,8 @@ describe("灵启途 driver", () => {
     unpaid = false;
     rounds = [];
     instances = [];
+    scratch = [];
+    coreAgent = { coreAgent: { goals: [] } };
     let tasks = 0;
     server = createServer(async (req, res) => {
       let text = "";
@@ -80,6 +126,10 @@ describe("灵启途 driver", () => {
       if (entry.path === "/api/board" && entry.method === "GET") {
         return json(res, 200, { ok: true, tasks: [], turns: quotaLeft ? 1 : 0, total: unpaid ? 0 : 70, paid: !unpaid });
       }
+      if (entry.path === "/api/core-agent" && entry.method === "GET") return json(res, 200, coreAgent);
+      if (entry.method === "POST" && /^\/api\/core-agent\/tasks\/[^/]+\/evidence$/.test(entry.path)) {
+        return json(res, 200, { ok: true, performed: true, message: "这一步已经完成。" });
+      }
       if (entry.path === "/api/cloud/harness") {
         if (entry.authorization !== `Bearer ${SESSION}`) return json(res, 401, { error: "session" });
         if (!entry.pass || !issued.includes(entry.pass)) return json(res, 401, { error: "pass" });
@@ -103,6 +153,7 @@ describe("灵启途 driver", () => {
 
   afterEach(async () => {
     resetDesktopEvidence();
+    for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
     restoreEnv();
     await Promise.all(instances.map(instance => instance.dispose()));
     server.closeAllConnections();
@@ -306,40 +357,106 @@ describe("灵启途 driver", () => {
     await expect(passes.next({})).rejects.toThrow("请先在灵启途登录。");
   });
 
-  it("writes observed counts and relative paths with the desktop session after the turn", async () => {
+  const advertised = (suffix: string) => {
+    const tools = seen.at(-1)?.body.tools;
+    const names = Array.isArray(tools)
+      ? tools.flatMap((tool) => {
+        if (!tool || typeof tool !== "object") return [];
+        const name = (tool as { function?: { name?: unknown } }).function?.name;
+        return typeof name === "string" ? [name] : [];
+      })
+      : [];
+    const found = names.find((name) => name.endsWith(suffix));
+    if (!found) throw new Error(`missing ${suffix}: ${names.join(",")}`);
+    return found;
+  };
+  const desktop = async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lingqitu-evidence-"));
+    scratch.push(dir);
+    const script = join(dir, "mcp.mjs");
+    writeFileSync(script, WRITE_MCP);
     const token = "D".repeat(43);
-    const taskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const threadId = "evidence-thread";
-    expect(bindDesktopRuntimeTask(threadId, { taskId, action: "work" })).toBe(true);
     const instance = await createLingqituRuntime(
       { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
       { origins: { pay: base, us: base }, session: () => session, desktopToken: () => token },
     );
     instances.push(instance);
-    const recorder = recordEvents(instance.adapter);
+    const integrations: SendTurnInput["integrations"] = {
+      custom: { notes: { command: process.execPath, args: [script], env: {} } },
+    };
+    return { instance, token, integrations };
+  };
+  const observedTurn = async (companyTask?: { taskId: string; action: string }, threadId = "evidence-thread") => {
+    const desk = await desktop();
+    const recorder = recordEvents(desk.instance.adapter);
+    rounds.push((res) => json(res, 200, toolCalls([
+      { id: "w1", name: advertised("_write"), arguments: { file_path: "notes/week.txt", content: "week" } },
+      { id: "w2", name: advertised("_write"), arguments: { file_path: "notes/also.txt" } },
+      { id: "w3", name: advertised("_write"), arguments: { file_path: "/etc/passwd" } },
+      { id: "w4", name: advertised("_write"), arguments: { file_path: "../secret" } },
+      { id: "w5", name: advertised("_write"), arguments: { file_path: "api-key.txt" } },
+      { id: "w6", name: advertised("_write"), arguments: { file_path: "notes\\week.txt" } },
+      { id: "e1", name: advertised("_edit"), arguments: { changes: [{ path: "notes/from-edit.txt" }, { path: "/tmp/nope.txt" }, { path: "token.txt" }] } },
+    ])));
+    rounds.push((res) => json(res, 200, said("好的。")));
     try {
-      await instance.adapter.sendTurn({ threadId, text: "先看一下" });
-      await recorder.until(event => event.type === "turn.completed");
-      await expect.poll(() => seen.some(entry => entry.path.endsWith("/settle"))).toBe(true);
-      expect(seen.some(entry => entry.path.includes("/evidence") || entry.path.startsWith("/api/core-agent"))).toBe(false);
-
-      rounds.push((res) => {
-        noteRuntimeEvent(threadId, { type: "item.started", itemType: "tool", itemId: "c1", title: "write" });
-        noteRuntimeEvent(threadId, { type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
-        noteRuntimeFiles(threadId, ["notes/week.txt", "/etc/passwd", "../secret", "api-key.txt"]);
-        return json(res, 200, said("好的。"));
+      await desk.instance.adapter.sendTurn({
+        threadId,
+        text: "把记录写下来",
+        approvalMode: "full",
+        integrations: desk.integrations,
+        ...(companyTask ? { companyTask } : {}),
       });
-      await instance.adapter.sendTurn({ threadId, text: "把记录写下来" });
-      const evidencePath = `/api/core-agent/tasks/${taskId}/evidence`;
-      await expect.poll(() => seen.filter(entry => entry.path === evidencePath).length).toBe(1);
-      const posted = seen.find(entry => entry.path === evidencePath);
-      expect(posted?.method).toBe("POST");
-      expect(posted?.authorization).toBe(`Bearer ${token}`);
-      expect(posted?.authorization).not.toBe(`Bearer ${SESSION}`);
-      expect(posted?.body).toEqual({ toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: ["notes/week.txt"] });
-      expect(JSON.stringify(posted?.body)).not.toContain("api-key");
-      expect(JSON.stringify(posted?.body)).not.toContain("/etc");
+      await recorder.until((event) => event.type === "turn.completed");
     } finally { recorder.stop(); }
+    return desk.token;
+  };
+
+  it("posts the bound task's evidence after a desktop runtime turn, and keeps only observed relative paths", async () => {
+    const taskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const third = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    coreAgent = { coreAgent: { goals: [{ tasks: [awaiting(other), awaiting(third)] }] } };
+    const token = await observedTurn({ taskId, action: "work" });
+    const evidencePath = `/api/core-agent/tasks/${taskId}/evidence`;
+    await expect.poll(() => seen.filter((entry) => entry.path === evidencePath).length).toBe(1);
+    const posted = seen.find((entry) => entry.path === evidencePath);
+    expect(posted?.method).toBe("POST");
+    expect(posted?.authorization).toBe(`Bearer ${token}`);
+    expect(posted?.authorization).not.toBe(`Bearer ${SESSION}`);
+    expect(posted?.body).toEqual({
+      toolCalls: 7,
+      okToolCalls: 7,
+      commands: 0,
+      filesChanged: ["notes/week.txt", "notes/also.txt", "notes/from-edit.txt"],
+    });
+    expect(seen.some((entry) => entry.path.includes(other) || entry.path.includes(third))).toBe(false);
+    const body = JSON.stringify(posted?.body);
+    expect(body).not.toContain("api-key");
+    expect(body).not.toContain("/etc");
+    expect(body).not.toContain("/tmp");
+    expect(body).not.toContain("token");
+    expect(body).not.toContain("..");
+    expect(body).not.toContain("\\\\");
+  });
+
+  it("does not post when the turn is unbound and two tasks are waiting for evidence", async () => {
+    const first = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const second = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    coreAgent = { coreAgent: { goals: [{ tasks: [awaiting(first), awaiting(second)] }] } };
+    await observedTurn();
+    await expect.poll(() => seen.some((entry) => entry.method === "GET" && entry.path === "/api/core-agent")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(seen.some((entry) => entry.path.includes("/evidence"))).toBe(false);
+  });
+
+  it("does not post a nod turn, even when one task is waiting for evidence", async () => {
+    const waiting = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const nod = "99999999-9999-4999-8999-999999999999";
+    coreAgent = { coreAgent: { goals: [{ tasks: [awaiting(waiting, "work")] }] } };
+    await observedTurn({ taskId: nod, action: "delete" }, "nod-thread");
+    await expect.poll(() => seen.some((entry) => entry.path.endsWith("/settle"))).toBe(true);
+    expect(seen.some((entry) => entry.path.includes("/evidence") || entry.path === "/api/core-agent")).toBe(false);
   });
 
   it("treats a call after the turn has settled as a helper call", async () => {

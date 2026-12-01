@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
 import { COMPANY_CATALOG, companyCatalogId } from "../../commercial/company-catalog.mjs";
-import { flushDesktopTurn, noteRuntimeEvent } from "../../commercial/desktop-evidence.mjs";
+import { bindDesktopRuntimeTask, flushDesktopTurn, noteRuntimeEvent, noteRuntimeFiles, observedToolFiles } from "../../commercial/desktop-evidence.mjs";
 import {
   LINGQITU_LOCAL_PAY_ORIGIN,
   LINGQITU_LOCAL_US_ORIGIN,
@@ -200,6 +200,10 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
       }
       return null;
     },
+    onObservedFiles: (threadId, name, args) => {
+      const files = observedToolFiles(name, args);
+      if (files.length) noteRuntimeFiles(threadId, files);
+    },
     timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
     nativeLog: {
       source: "lingqitu.domestic",
@@ -234,6 +238,7 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
         const task: TurnTask = {};
         const previous = byThread.get(turn.threadId);
         byThread.set(turn.threadId, task);
+        if (turn.companyTask) bindDesktopRuntimeTask(turn.threadId, turn.companyTask);
         try {
           return await current.run(task, () => sendTurn(turn));
         } catch (error) {
