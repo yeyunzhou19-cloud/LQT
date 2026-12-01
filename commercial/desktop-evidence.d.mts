@@ -2,6 +2,12 @@ export function resetDesktopEvidence(): void;
 
 export function desktopSessionToken(value: unknown): string;
 
+export function companyPayOrigin(value: unknown): string;
+
+export function companyTaskTurnAllowed(action: unknown): boolean;
+
+export function boundDesktopTask(threadId: string): { taskId: string; action: string } | null;
+
 export function bindDesktopRuntimeTask(threadId: string, task: { taskId?: unknown; action?: unknown }): boolean;
 
 export function noteRuntimeEvent(threadId: string, event: object): void;

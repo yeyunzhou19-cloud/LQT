@@ -9,7 +9,7 @@
 
 import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
-import { listAccountActivity, publicStep } from "./authorization.mjs";
+import { listAccountActivity, publicStep, taskTurnRecords } from "./authorization.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
 import { isRetained, retainOwned } from "./retention.mjs";
 
@@ -318,6 +318,8 @@ function taskView(tables, row) {
   };
   const step = publicStep(issued.next);
   if (step) execution.next = step;
+  const records = taskTurnRecords(tables, row.id);
+  if (records.length) execution.records = records;
   return { ...view, execution };
 }
 

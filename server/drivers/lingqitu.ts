@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
 import { COMPANY_CATALOG, companyCatalogId } from "../../commercial/company-catalog.mjs";
-import { bindDesktopRuntimeTask, flushDesktopTurn, noteRuntimeEvent, noteRuntimeFiles, observedToolFiles } from "../../commercial/desktop-evidence.mjs";
+import { bindDesktopRuntimeTask, boundDesktopTask, flushDesktopTurn, noteRuntimeEvent, noteRuntimeFiles, observedToolFiles } from "../../commercial/desktop-evidence.mjs";
 import {
   LINGQITU_LOCAL_PAY_ORIGIN,
   LINGQITU_LOCAL_US_ORIGIN,
@@ -13,7 +13,9 @@ import {
   LINGQITU_US_ORIGIN,
   lingqituTaskUrl,
 } from "../../shared/lingqitu-service.ts";
-import type { DriverCreateInput, ModelCatalog, ProviderDriver, ProviderInstance } from "../contracts.ts";
+import type { DriverCreateInput, ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
+import { customMcpServers, loadConfig } from "../config.ts";
+import { installDesktopRuntimeTurns, reportDesktopTurn } from "../desktop-runtime-turns.ts";
 import { lingqituDesktopSession } from "../lingqitu-desktop.ts";
 import { lingqituSession } from "../lingqitu-session.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
@@ -221,11 +223,13 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
       void passes.settle(task);
     }
     if (!deps.desktopToken) return;
-    void flushDesktopTurn(event.threadId, {
-      token: deps.desktopToken(),
-      payOrigin: deps.origins.pay,
-      fetchImpl: network,
-    });
+    const transport = { token: deps.desktopToken(), payOrigin: deps.origins.pay, fetchImpl: network };
+    if ("ok" in event && event.ok === false) {
+      const bound = boundDesktopTask(event.threadId);
+      if (bound) void reportDesktopTurn(transport, bound.taskId, "failed");
+      return;
+    }
+    void flushDesktopTurn(event.threadId, transport);
   });
   const sendTurn = adapter.sendTurn.bind(adapter);
   const generateText = runtime.generateText?.bind(runtime);
@@ -251,6 +255,43 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
   };
 }
 
+function configuredDesktopIntegrations(): SendTurnInput["integrations"] | undefined {
+  try {
+    const custom = customMcpServers(loadConfig());
+    return Object.keys(custom).length ? { custom } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The desktop driver: the same runtime as a chat turn, plus a watch for dispatched company tasks. */
+export async function startPairedDesktopRuntime(
+  input: DriverCreateInput<unknown>,
+  deps: LingqituRuntimeDeps & {
+    integrations?: () => SendTurnInput["integrations"] | undefined;
+    observeTurn?: (turn: SendTurnInput) => void;
+    intervalMs?: number;
+  },
+): Promise<{ instance: ProviderInstance; started: Promise<void>; stop: () => void }> {
+  const runtime = await createLingqituRuntime(input, deps);
+  const installed = installDesktopRuntimeTurns({
+    token: () => deps.desktopToken?.() ?? "",
+    payOrigin: deps.origins.pay,
+    fetchImpl: deps.fetch,
+    integrations: deps.integrations,
+    sendTurn: (turn) => {
+      deps.observeTurn?.(turn);
+      return runtime.adapter.sendTurn(turn);
+    },
+  }, deps.intervalMs);
+  const dispose = runtime.dispose.bind(runtime);
+  runtime.dispose = async () => {
+    installed.stop();
+    await dispose();
+  };
+  return { instance: runtime, started: installed.started, stop: installed.stop };
+}
+
 export const LingqituDriver: ProviderDriver<LingqituConfig> = {
   driverKind: "lingqitu",
   metadata: { displayName: LINGQITU_PRODUCT_NAME, supportsMultipleInstances: false, access: "api" },
@@ -262,9 +303,13 @@ export const LingqituDriver: ProviderDriver<LingqituConfig> = {
   },
   decodeConfig: (raw) => configSchema.parse(raw ?? {}),
   defaultConfig: () => configSchema.parse({}),
-  create: (input) => createLingqituRuntime(input, {
-    origins: ORIGINS[configSchema.parse(input.config ?? {}).endpoints],
-    session: lingqituSession,
-    desktopToken: lingqituDesktopSession,
-  }),
+  create: (input) => {
+    const endpoints = configSchema.parse(input.config ?? {}).endpoints;
+    return startPairedDesktopRuntime(input, {
+      origins: ORIGINS[endpoints],
+      session: lingqituSession,
+      desktopToken: lingqituDesktopSession,
+      integrations: configuredDesktopIntegrations,
+    }).then((opened) => opened.instance);
+  },
 };
