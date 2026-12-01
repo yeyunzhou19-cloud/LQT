@@ -5,18 +5,20 @@
  * A new task is ready, not running. A model reply cannot complete a goal or a task.
  * Completing a goal or a task records an email notice on that account.
  * Client-supplied assignee and runtime ids are dropped. A dispatch row is the only
- * source of a runtime assignment id. */
+ * source of a runtime assignment id.
+ * Optional criteria sit beside doneWhen. They are not parsed from that sentence. */
 
 import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
 import { listAccountActivity, publicStep, taskTurnRecords } from "./authorization.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
 import { isRetained, retainOwned } from "./retention.mjs";
+import { applyCriteria, criteriaWatermark, readCriteriaInput, storedCriteria } from "./task-criteria.mjs";
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_ACTIONS = new Set(["edit", "pause", "resume", "complete", "archive"]);
 const PRIORITIES = new Set(["low", "normal", "high"]);
-const TASK_KEYS = new Set(["id", "goalId", "ownerUserId", "parentTaskId", "title", "brief", "doneWhen", "status", "assigneeRef", "runtimeAssignmentId", "createdAt", "updatedAt"]);
+const TASK_KEYS = new Set(["id", "goalId", "ownerUserId", "parentTaskId", "title", "brief", "doneWhen", "criteria", "criteriaWatermark", "status", "assigneeRef", "runtimeAssignmentId", "createdAt", "updatedAt"]);
 const NAME_MAX = 40;
 const TITLE_MAX = 80;
 const TEXT_MAX = 4000;
@@ -243,9 +245,27 @@ function readTasks(value) {
       }
       parentIndex = item.parentIndex;
     }
-    items.push({ title: title.value, brief: brief.value, doneWhen: doneWhen.value, parentIndex });
+    const criteria = criteriaForCreate(item);
+    if (criteria.status) return criteria;
+    items.push({
+      title: title.value,
+      brief: brief.value,
+      doneWhen: doneWhen.value,
+      parentIndex,
+      criteria: criteria.value,
+      criteriaWatermark: criteria.watermark,
+    });
   }
   return { items };
+}
+
+function criteriaForCreate(item) {
+  if (!Object.hasOwn(item, "criteria") || item.criteria == null) return { value: null, watermark: 0 };
+  const read = readCriteriaInput(item.criteria);
+  if (read.status) return read;
+  const applied = applyCriteria(null, read, 0);
+  if (applied.status) return applied;
+  return { value: applied.criteria ?? null, watermark: applied.watermark ?? 0 };
 }
 
 function agentView(agent) {
@@ -278,6 +298,12 @@ function blankExecutor(row) {
   row.assigneeRef = "";
   row.runtimeAssignmentId = "";
   if (row.status === "active") row.status = "ready";
+  const criteria = storedCriteria(row.criteria);
+  if (criteria) row.criteria = criteria;
+  else delete row.criteria;
+  const watermark = criteriaWatermark(row.criteriaWatermark, row.criteria);
+  if (watermark) row.criteriaWatermark = watermark;
+  else delete row.criteriaWatermark;
 }
 
 function issuedDispatch(tables, task) {
@@ -296,6 +322,7 @@ function issuedDispatch(tables, task) {
 function taskView(tables, row) {
   const issued = issuedDispatch(tables, row);
   const status = row.status === "active" && !issued ? "ready" : row.status;
+  const criteria = storedCriteria(row.criteria);
   const view = {
     id: row.id,
     goalId: row.goalId,
@@ -303,6 +330,7 @@ function taskView(tables, row) {
     title: row.title,
     brief: row.brief,
     doneWhen: row.doneWhen,
+    ...(criteria ? { criteria } : {}),
     status,
     assigneeRef: issued ? String(issued.capabilityId || "") : "",
     runtimeAssignmentId: issued ? issued.runtimeAssignmentId : "",
@@ -493,6 +521,8 @@ function postGoal(tables, userId, input, now) {
       title: item.title,
       brief: item.brief,
       doneWhen: item.doneWhen,
+      ...(item.criteria ? { criteria: item.criteria } : {}),
+      ...(item.criteriaWatermark ? { criteriaWatermark: item.criteriaWatermark } : {}),
       status: "ready",
       assigneeRef: "",
       runtimeAssignmentId: "",
@@ -592,6 +622,8 @@ function postTask(tables, userId, goalId, input, now) {
   if (brief.status) return brief;
   const doneWhen = requiredText(input.doneWhen, TEXT_MAX, "先写完成条件。");
   if (doneWhen.status) return doneWhen;
+  const criteria = criteriaForCreate(input);
+  if (criteria.status) return criteria;
   const parent = readParent(tables, userId, opened.goal.id, "", input);
   if (parent.status) return parent;
   if (countWhere(tables.coreTasks, (row) => row?.goalId === opened.goal.id && row?.ownerUserId === userId) >= MAX_TASKS) {
@@ -606,6 +638,8 @@ function postTask(tables, userId, goalId, input, now) {
     title: title.value,
     brief: brief.value,
     doneWhen: doneWhen.value,
+    ...(criteria.value ? { criteria: criteria.value } : {}),
+    ...(criteria.watermark ? { criteriaWatermark: criteria.watermark } : {}),
     status: "ready",
     assigneeRef: "",
     runtimeAssignmentId: "",
@@ -672,8 +706,22 @@ function editTask(tables, task, input, now) {
     if (parent.status) return parent;
     next.parentTaskId = parent.id;
   }
+  let criteriaUpdate;
+  if (Object.hasOwn(input, "criteria")) {
+    const read = readCriteriaInput(input.criteria);
+    if (read.status) return read;
+    if (!read.absent) {
+      any = true;
+      const applied = applyCriteria(task.criteria, read, task.criteriaWatermark);
+      if (applied.status) return applied;
+      criteriaUpdate = applied;
+    }
+  }
   if (!any) return fail(400, NO_FIELDS);
   Object.assign(task, next, { assigneeRef: "", runtimeAssignmentId: "" });
+  if (criteriaUpdate?.clear) delete task.criteria;
+  else if (criteriaUpdate?.criteria) task.criteria = criteriaUpdate.criteria;
+  if (criteriaUpdate && criteriaUpdate.watermark) task.criteriaWatermark = criteriaUpdate.watermark;
   task.updatedAt = stamp(now);
   const goal = tables.goals.get(task.goalId);
   return { status: 200, body: { ok: true, task: taskView(tables, task), goal: goalView(tables, goal) } };

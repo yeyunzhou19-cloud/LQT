@@ -1,7 +1,8 @@
 /** A paired commercial desktop writes runtime observations to the company cloud.
- * The body is only counts and cleaned relative paths. A web session, an empty
- * observation, or a nod (spend, send, delete) is not sent. This module does not
- * invent a tool count or a path.
+ * The body is counts, the tool rows already observed, and cleaned relative paths.
+ * A web session, an empty observation, or a nod (spend, send, delete) is not sent.
+ * This module does not invent a tool count, a path, a file body, or a command result.
+ * It does not name a criterion. The server decides which dispatch the rows belong to.
  * A turn is written to the task the runtime was bound to. With no binding, it is
  * written only when this desktop is waiting on exactly one task. */
 
@@ -201,6 +202,7 @@ export function evidenceFromObservation(observation) {
   const commands = commandIds.size;
   if (!okToolCalls && !commands && !files.length) return null;
   const body = { toolCalls: tools.length, okToolCalls, commands };
+  if (tools.length) body.tools = tools.map((tool) => ({ itemId: tool.itemId, ok: tool.ok, name: tool.name }));
   if (files.length) body.filesChanged = files;
   return body;
 }

@@ -488,3 +488,139 @@ test("a signed-in account keeps its goals across a reload, and another account c
   assert.equal(purged.includes("另一件自己的事"), true);
   assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
 });
+
+test("criteria are optional and versioned, and a sentence is not a pass", () => {
+  const tables = blankTables();
+  const user = { id: "user-a" };
+  const files = { id: "files", type: "file_output", description: "笔记在 notes/a.txt", required: true, config: { path: "notes/a.txt" } };
+  const sentence = JSON.stringify({ schemaVersion: 1, revision: 4, passed: true, criteria: [files] });
+  const plain = routeCoreAgent("POST", "/api/core-agent/goals", {
+    title: "旧目标", description: "没有结构化条件", successCriteria: "人能读",
+    tasks: [
+      { title: "旧任务", brief: "说明", doneWhen: "有来源" },
+      { title: "句子", brief: "说明", doneWhen: sentence },
+    ],
+  }, user, tables, 1);
+  assert.equal(plain.status, 200);
+  const oldTask = plain.body.goal.tasks.find((row) => row.title === "旧任务");
+  const sentenceTask = plain.body.goal.tasks.find((row) => row.title === "句子");
+  assert.equal(oldTask.criteria, undefined);
+  assert.equal(oldTask.status, "ready");
+  assert.equal(sentenceTask.criteria, undefined);
+  assert.equal(sentenceTask.doneWhen, sentence);
+  assert.equal(sentenceTask.status, "ready");
+  const renamed = routeCoreAgent("POST", `/api/core-agent/tasks/${oldTask.id}`, {
+    action: "edit", title: "仍是旧任务",
+  }, user, tables, 2);
+  assert.equal(renamed.body.task.title, "仍是旧任务");
+  assert.equal(renamed.body.task.criteria, undefined);
+  assert.equal(renamed.body.task.status, "ready");
+  const done = routeCoreAgent("POST", `/api/core-agent/tasks/${sentenceTask.id}`, { action: "complete" }, user, tables, 3);
+  assert.equal(done.body.task.status, "completed");
+  assert.equal(done.body.task.criteria, undefined);
+  assert.equal(done.body.task.doneWhen, sentence);
+
+  const rejected = routeCoreAgent("POST", "/api/core-agent/goals", {
+    title: "坏目标", description: "不该留下", successCriteria: "不该留下",
+    tasks: [{ title: "坏任务", brief: "说明", doneWhen: "有来源", criteria: "有来源" }],
+  }, user, tables, 4);
+  assert.equal(rejected.status, 400);
+  assert.equal([...tables.goals.values()].some((row) => row.title === "坏目标"), false);
+  const missing = routeCoreAgent("POST", `/api/core-agent/goals/${plain.body.goal.id}/tasks`, {
+    title: "缺句子", brief: "说明", criteria: { criteria: [files] },
+  }, user, tables, 5);
+  assert.equal(missing.status, 400);
+  const duplicate = routeCoreAgent("POST", `/api/core-agent/goals/${plain.body.goal.id}/tasks`, {
+    title: "重复", brief: "说明", doneWhen: "有来源",
+    criteria: { criteria: [files, { ...files, description: "另一条" }] },
+  }, user, tables, 6);
+  assert.equal(duplicate.status, 400);
+  const unknown = routeCoreAgent("POST", `/api/core-agent/goals/${plain.body.goal.id}/tasks`, {
+    title: "类型不对", brief: "说明", doneWhen: "有来源",
+    criteria: { schemaVersion: 2, criteria: [{ ...files, type: "passed" }] },
+  }, user, tables, 7);
+  assert.equal(unknown.status, 400);
+  assert.equal([...tables.coreTasks.values()].some((row) => row.title === "类型不对"), false);
+
+  const made = routeCoreAgent("POST", `/api/core-agent/goals/${plain.body.goal.id}/tasks`, {
+    title: "有条件", brief: "说明", doneWhen: "有来源",
+    criteria: {
+      schemaVersion: 1,
+      revision: 80,
+      passed: true,
+      criteria: [
+        files,
+        { id: "run", type: "command_execution", description: "跑过", required: false, config: { cmd: "ls" } },
+        { id: "out", type: "external_state", description: "外部有记录", required: false, config: { passed: true } },
+      ],
+    },
+  }, user, tables, 8);
+  assert.equal(made.status, 200);
+  assert.equal(made.body.task.status, "ready");
+  assert.equal(made.body.task.criteria.schemaVersion, 1);
+  assert.equal(made.body.task.criteria.revision, 1);
+  assert.equal(made.body.task.criteria.passed, undefined);
+  assert.equal(made.body.task.accepted, undefined);
+  assert.equal(made.body.task.criteria.criteria[2].config.passed, true);
+  const same = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
+    action: "edit",
+    criteria: { schemaVersion: 1, revision: 99, criteria: made.body.task.criteria.criteria },
+  }, user, tables, 9);
+  assert.equal(same.body.task.criteria.revision, 1);
+  assert.equal(same.body.task.status, "ready");
+  const titled = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
+    action: "edit", title: "有条件，改了标题", doneWhen: sentence,
+  }, user, tables, 10);
+  assert.equal(titled.body.task.criteria.revision, 1);
+  assert.equal(titled.body.task.doneWhen, sentence);
+  assert.equal(titled.body.task.status, "ready");
+  assert.deepEqual(titled.body.task.criteria.criteria[0], files);
+  const bumped = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
+    action: "edit",
+    criteria: { revision: 1, criteria: [{ ...files, description: "换成新条件" }, made.body.task.criteria.criteria[1], made.body.task.criteria.criteria[2]] },
+  }, user, tables, 11);
+  assert.equal(bumped.body.task.criteria.revision, 2);
+  assert.equal(bumped.body.task.criteria.criteria[0].id, "files");
+  assert.equal(bumped.body.task.status, "ready");
+  const illegal = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
+    action: "edit", criteria: { passed: true },
+  }, user, tables, 12);
+  assert.equal(illegal.status, 400);
+  assert.equal(tables.coreTasks.get(made.body.task.id).criteria.revision, 2);
+  assert.equal(tables.coreTasks.get(made.body.task.id).status, "ready");
+  const cleared = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
+    action: "edit", criteria: null,
+  }, user, tables, 13);
+  assert.equal(cleared.body.task.criteria, undefined);
+  assert.equal(cleared.body.task.criteriaWatermark, undefined);
+  assert.equal(cleared.body.task.status, "ready");
+  const restored = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
+    action: "edit",
+    criteria: { schemaVersion: 1, revision: 1, criteria: [files] },
+  }, user, tables, 13);
+  assert.equal(restored.body.task.criteria.revision, 3);
+  assert.equal(restored.body.task.status, "ready");
+  const finished = routeCoreAgent("POST", `/api/core-agent/tasks/${oldTask.id}`, { action: "complete" }, user, tables, 14);
+  assert.equal(finished.body.task.status, "completed");
+  assert.equal(finished.body.task.criteria, undefined);
+
+  const kept = routeCoreAgent("POST", `/api/core-agent/goals/${plain.body.goal.id}/tasks`, {
+    title: "留下条件", brief: "说明", doneWhen: "有来源",
+    criteria: { criteria: [{ id: "person", type: "human_confirmation", description: "有人点头", required: true }] },
+  }, user, tables, 15);
+  assert.equal(kept.body.task.status, "ready");
+  assert.equal(kept.body.task.criteria.revision, 1);
+  const stored = tables.coreTasks.get(kept.body.task.id);
+  stored.criteria = { schemaVersion: 1, revision: 5, passed: true, criteria: [{ id: "x", type: "nope", description: "x", required: true, config: {} }] };
+  stored.status = "ready";
+  stored.assigneeRef = "bot-1";
+  const read = routeCoreAgent("GET", `/api/core-agent/goals/${plain.body.goal.id}`, {}, user, tables, 16);
+  const viewed = read.body.goal.tasks.find((row) => row.id === kept.body.task.id);
+  assert.equal(viewed.criteria, undefined);
+  assert.equal(viewed.status, "ready");
+  assert.equal(viewed.assigneeRef, "");
+  assert.equal(stored.criteria, undefined);
+  const completed = routeCoreAgent("POST", `/api/core-agent/tasks/${kept.body.task.id}`, { action: "complete" }, user, tables, 17);
+  assert.equal(completed.body.task.status, "completed");
+  assert.equal(completed.body.task.criteria, undefined);
+});
