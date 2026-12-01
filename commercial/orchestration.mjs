@@ -4,6 +4,8 @@
  * After that nod, spend debits one granted quota unit and send mails only the account address.
  * Work, skill run, and MCP tools use that same dispatch.
  * A paired desktop or a runtime tool host writes the execution evidence. This process does not invent it.
+ * A dispatch row keeps a copy of the task criteria from that moment.
+ * Desktop observations added beside the counts are filtered here. The counts still decide completion.
  * After a step, the next decision is another dispatch, a nod, or a blocked reason. */
 
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import { createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, 
 import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
+import { attachObservations, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation } from "./task-criteria.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
 
@@ -153,17 +156,15 @@ function evidenceOk(view) {
 }
 
 function safeFiles(list) {
-  if (!Array.isArray(list)) return [];
-  const files = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const text = item.trim();
-    if (!text || text.length > 200 || text.startsWith("/") || text.includes("..") || text.includes("\\") || text.includes("\0")) continue;
-    if (/token|secret|password|authorization|bearer|api[-_]?key/i.test(text)) continue;
-    files.push(text);
-    if (files.length >= 20) break;
-  }
-  return files;
+  return cleanRelativePaths(list);
+}
+
+function preserveEvidence(evidence, prior) {
+  const counts = publicEvidence(evidence);
+  if (!counts) return null;
+  const attached = attachObservations(counts, evidence);
+  if (attached?.observations) return attached;
+  return attachObservations(counts, prior);
 }
 
 function publicEvidence(evidence) {
@@ -233,6 +234,20 @@ function latestDispatch(tables, task) {
     if (laterWritten(row, found, "createdAt")) found = row;
   }
   return found;
+}
+
+const TURN_KIND = new Set(["dispatched", "turn_opened", "turn_failed"]);
+
+function dispatchTurn(tables, task, issued) {
+  const target = `task:${task.id}`;
+  let found = null;
+  for (const row of tables.coreAudit?.values?.() ?? []) {
+    if (!row || row.retainUntil || row.targetRef !== target || row.correlationId !== issued.correlationId) continue;
+    if (!TURN_KIND.has(row.decision)) continue;
+    if (!found || String(row.timestamp) >= String(found.timestamp)) found = row;
+  }
+  if (!found || typeof found.timestamp !== "string") return null;
+  return { kind: found.decision, at: found.timestamp };
 }
 
 function homeOf(userId) {
@@ -378,7 +393,7 @@ function unavailableResult(account, tables, task, capability, action, scope, ava
   const correlationId = crypto.randomUUID();
   const dispatchId = crypto.randomUUID();
   if (offline) {
-    tables.coreDispatches.set(dispatchId, {
+    const refused = {
       id: dispatchId,
       taskId: task.id,
       ownerUserId: account.user.id,
@@ -393,7 +408,10 @@ function unavailableResult(account, tables, task, capability, action, scope, ava
       sideEffect: "none",
       createdAt: stamp(now),
       correlationId,
-    });
+    };
+    const snapshot = criteriaSnapshot(task.criteria);
+    if (snapshot) refused.criteriaSnapshot = snapshot;
+    tables.coreDispatches.set(dispatchId, refused);
   }
   const row = audit(tables, account, {
     targetRef: `task:${task.id}`,
@@ -498,6 +516,8 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
     createdAt: stamp(now),
     correlationId,
   };
+  const snapshot = criteriaSnapshot(task.criteria);
+  if (snapshot) dispatch.criteriaSnapshot = snapshot;
   tables.coreDispatches.set(dispatch.id, dispatch);
   let view;
   try {
@@ -610,7 +630,9 @@ function resultBody(account, tables, task, view, verified, now, correlationId, c
   const row = audit(tables, account, {
     targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision, correlationId,
   }, now);
-  const evidence = publicEvidence(view?.evidence) || (tables.coreDispatches && [...tables.coreDispatches.values()].find((item) => item?.correlationId === correlationId)?.evidence) || null;
+  const storedEvidence = tables.coreDispatches && [...tables.coreDispatches.values()].find((item) => item?.correlationId === correlationId)?.evidence;
+  const counted = publicEvidence(view?.evidence);
+  const evidence = counted ? attachObservations(counted, view?.evidence?.observations ? view.evidence : storedEvidence) : (storedEvidence || null);
   const next = publicStep(step);
   return {
     status: 200,
@@ -958,7 +980,7 @@ async function executionOf(account, tables, taskId) {
       task.status = "completed";
       issued.sideEffect = "done";
       issued.verified = true;
-      issued.evidence = publicEvidence(live.evidence);
+      issued.evidence = preserveEvidence(live.evidence, issued.evidence);
     }
   } else issued.verified = false;
   const read = routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, nowSafe());
@@ -974,7 +996,7 @@ async function executionOf(account, tables, taskId) {
         verified: issued.verified === true,
         status: issued.runtimeStatus,
         events: live?.events ?? [],
-        evidence: publicEvidence(live?.evidence),
+        evidence: attachObservations(publicEvidence(live?.evidence), issued.evidence),
         records: taskTurnRecords(tables, task.id),
         ...(step ? { next: step } : {}),
       },
@@ -996,14 +1018,23 @@ async function reportEvidence(account, tables, taskId, body, now) {
   const declared = capability?.actions.find((row) => row.name === issued.action);
   const risk = contractRisk(declared);
   if (!capability || !declared || declared.executor !== "runtime" || risk.nod) return fail(409, NOT_NOW);
-  const clean = hostEvidence(body);
+  const counts = hostEvidence(body);
   const adapter = await runtimePort();
   const home = homeOf(account.user.id);
   if (!adapter?.recordAssignmentEvidence || !home) return fail(503, NETWORK);
   const location = issued.location === "cloud" ? "cloud" : "local";
-  const view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, clean, location);
+  const view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location);
   if (!view) return fail(409, NOT_NOW);
-  const verified = view.status === "completed" && evidenceOk({ status: "completed", evidence: clean });
+  const verified = view.status === "completed" && evidenceOk({ status: "completed", evidence: counts });
+  const observation = desktopObservation(body, {
+    surface: account.surface,
+    dispatchId: issued.id,
+    runtimeAssignmentId: issued.runtimeAssignmentId,
+    criteriaSnapshot: issued.criteriaSnapshot,
+    desktopId: account.desktopId,
+    turn: dispatchTurn(tables, task, issued),
+  });
+  const clean = combineEvidence(counts, observation);
   issued.evidence = clean;
   issued.runtimeStatus = view.status;
   issued.verified = verified;
@@ -1052,7 +1083,7 @@ function adoptCompleted(task, issued, evidence) {
   issued.sideEffect = "done";
   issued.verified = true;
   issued.runtimeStatus = "completed";
-  if (evidence) issued.evidence = publicEvidence(evidence);
+  if (evidence) issued.evidence = preserveEvidence(evidence, issued.evidence);
 }
 
 /** A restarted snapshot keeps a finished side effect and does not run it again.

@@ -445,6 +445,7 @@ test("real evidence completes a task, thin evidence does not, and a reply still 
     assert.equal(done.body.task.status, "completed");
     assert.equal(done.body.execution.verified, true);
     assert.equal(done.body.execution.evidence.okToolCalls, 2);
+    assert.equal(done.body.execution.evidence.observations, undefined);
     assert.deepEqual(done.body.execution.evidence.filesChanged, ["notes/week.txt"]);
     assert.equal(done.body.next.taskId, second.id);
     assert.equal(tables.coreTasks.get(second.id).status, "verifying");
@@ -494,6 +495,9 @@ test("real evidence completes a task, thin evidence does not, and a reply still 
     assert.equal(spent.body.performed, true);
     assert.equal(spent.body.task.status, "completed");
     assert.ok(spent.body.execution.evidence.okToolCalls >= 1);
+    const spendRow = [...tables.coreDispatches.values()].find((row) => row.taskId === spendTask.id && row.action === "spend");
+    assert.equal(spendRow.evidence.observations, undefined);
+    assert.deepEqual(Object.keys(spendRow.evidence).sort(), ["commands", "filesChanged", "okToolCalls", "toolCalls"]);
 
     const chat = routeCoreAgent("POST", `/api/core-agent/goals/${task.goalId}/tasks`, {
       title: "问问", brief: "只是问一句", doneWhen: "有一句回复",
@@ -525,6 +529,273 @@ test("real evidence completes a task, thin evidence does not, and a reply still 
     assert.equal(confirmed.body.next.taskId, later.id);
     assert.equal(tables.coreTasks.get(later.id).status, "verifying");
     assert.notEqual(tables.coreTasks.get(later.id).status, "completed");
+  } finally {
+    setHostedCall(null);
+    setRuntimeToolHost(null);
+    coreDispatch.closeDispatchRuntimes();
+  }
+});
+
+test("criteria stay on the dispatch that saw them, and desktop observations drop client links", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-criteria-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setHostedCall(null);
+  setRuntimeToolHost(null);
+  const { user, tables, goal, task } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  tables.localExecutions.set(user.id, { enabled: true, confirmed: true });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  const files = {
+    id: "files",
+    type: "file_output",
+    description: "笔记在 notes/a.txt",
+    required: true,
+    config: { path: "notes/a.txt" },
+  };
+
+  async function allow(target, now) {
+    const granted = await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${target.id}.txt`,
+      decisionMode: "ask",
+    }, account, tables, now);
+    assert.equal(granted.status, 200);
+  }
+
+  function runtimeRow(taskId) {
+    let found = null;
+    for (const row of tables.coreDispatches.values()) {
+      if (!row || row.taskId !== taskId || row.issuedBy !== "runtime") continue;
+      if (!found || String(row.createdAt) >= String(found.createdAt)) found = row;
+    }
+    return found;
+  }
+
+  try {
+    await allow(task, 2);
+    const waited = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 3);
+    assert.equal(waited.body.task.status, "verifying");
+    assert.equal(waited.body.performed, false);
+    assert.equal(waited.body.task.criteria, undefined);
+    assert.equal(runtimeRow(task.id).criteriaSnapshot, undefined);
+    const fromWeb = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 1, commands: 1, filesChanged: ["notes/a.txt"],
+      tools: [{ itemId: "t1", ok: true, name: "write" }],
+    }, account, tables, 4);
+    assert.equal(fromWeb.status, 403);
+    assert.equal(tables.coreTasks.get(task.id).status, "verifying");
+    const shaped = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 1, tools: [{ itemId: "t1", ok: true, name: "write" }], assistantText: "任务已经完成",
+    }, desktop, tables, 5);
+    assert.equal(shaped.status, 400);
+    assert.equal(runtimeRow(task.id).evidence, null);
+    const counted = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 1, commands: 2,
+    }, desktop, tables, 6);
+    assert.equal(counted.body.performed, true);
+    assert.equal(counted.body.task.status, "completed");
+    assert.deepEqual(counted.body.execution.evidence, {
+      toolCalls: 0, okToolCalls: 1, commands: 2, filesChanged: [],
+    });
+
+    const early = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+      title: "先改条件", brief: "写出笔记", doneWhen: "笔记里有来源",
+      criteria: { schemaVersion: 1, revision: 9, passed: true, criteria: [files] },
+    }, user, tables, 7);
+    assert.equal(early.body.task.criteria.revision, 1);
+    assert.equal(early.body.task.status, "ready");
+    const editedEarly = routeCoreAgent("POST", `/api/core-agent/tasks/${early.body.task.id}`, {
+      action: "edit",
+      criteria: { schemaVersion: 1, revision: 1, criteria: [{ ...files, description: "笔记已改" }] },
+    }, user, tables, 8);
+    assert.equal(editedEarly.body.task.criteria.revision, 2);
+    await allow(early.body.task, 9);
+    const earlyRun = await routeOrchestration("POST", `/api/core-agent/tasks/${early.body.task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 10);
+    assert.equal(earlyRun.body.performed, false);
+    assert.equal(earlyRun.body.task.status, "verifying");
+    assert.equal(runtimeRow(early.body.task.id).criteriaSnapshot.revision, 2);
+    assert.equal(runtimeRow(early.body.task.id).criteriaSnapshot.criteria[0].description, "笔记已改");
+
+    const linked = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+      title: "按条件", brief: "写出笔记", doneWhen: "笔记里有来源",
+      criteria: { schemaVersion: 1, revision: 50, passed: true, accepted: true, criteria: [files] },
+    }, user, tables, 11);
+    assert.equal(linked.body.task.status, "ready");
+    assert.equal(linked.body.task.criteria.revision, 1);
+    assert.equal(JSON.stringify(linked.body.task).includes("passed"), false);
+    assert.equal(JSON.stringify(linked.body.task).includes("accepted"), false);
+    await allow(linked.body.task, 12);
+    const linkedRun = await routeOrchestration("POST", `/api/core-agent/tasks/${linked.body.task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 13);
+    assert.equal(linkedRun.body.task.status, "verifying");
+    assert.notEqual(linkedRun.body.task.status, "completed");
+    const snapshot = structuredClone(runtimeRow(linked.body.task.id).criteriaSnapshot);
+    assert.equal(snapshot.revision, 1);
+    assert.deepEqual(snapshot.criteria[0], files);
+    const moved = routeCoreAgent("POST", `/api/core-agent/tasks/${linked.body.task.id}`, {
+      action: "edit",
+      criteria: { schemaVersion: 1, revision: 1, criteria: [{ ...files, description: "换成新条件" }] },
+    }, user, tables, 14);
+    assert.equal(moved.body.task.criteria.revision, 2);
+    assert.equal(moved.body.task.status, "verifying");
+    assert.deepEqual(runtimeRow(linked.body.task.id).criteriaSnapshot, snapshot);
+
+    const opened = await routeOrchestration("POST", `/api/core-agent/tasks/${linked.body.task.id}/desktop-turn`, {
+      event: "opened", turnId: "forged-turn", source: "model",
+    }, desktop, tables, 15);
+    assert.equal(opened.status, 200);
+    assert.equal(opened.body.event, "turn_opened");
+    const reported = await routeOrchestration("POST", `/api/core-agent/tasks/${linked.body.task.id}/evidence`, {
+      okToolCalls: 1,
+      commands: 1,
+      filesChanged: ["notes/a.txt", "/etc/passwd", "../secret", "api-key.txt"],
+      tools: [{ itemId: "t1", ok: true, name: "write", criterionId: "files", stdout: "secret-output" }],
+      criterionId: "files",
+      criteriaId: "files",
+      runtimeId: "forged-runtime",
+      turnId: "forged-turn",
+      source: "model",
+      runtimeAssignmentId: "99999999-9999-4999-8999-999999999999",
+      dispatchId: "88888888-8888-4888-8888-888888888888",
+      observations: [{ criterionId: "files", source: "web", passed: true, tools: [{ itemId: "x", ok: true, name: "fake" }], filesChanged: ["notes/forged.txt"] }],
+      passed: true,
+      accepted: true,
+    }, desktop, tables, 16);
+    assert.equal(reported.body.performed, true);
+    assert.equal(reported.body.task.status, "completed");
+    assert.equal(reported.body.criteriaStatus, undefined);
+    assert.equal(reported.body.accepted, undefined);
+    assert.equal(reported.body.execution.evidence.okToolCalls, 1);
+    assert.equal(reported.body.execution.evidence.commands, 1);
+    assert.deepEqual(reported.body.execution.evidence.filesChanged, ["notes/a.txt"]);
+    const issued = runtimeRow(linked.body.task.id);
+    assert.deepEqual(issued.criteriaSnapshot, snapshot);
+    const observation = issued.evidence.observations[0];
+    const turn = [...tables.coreAudit.values()].find((row) => row.decision === "turn_opened" && row.targetRef === `task:${linked.body.task.id}`);
+    assert.deepEqual(observation, {
+      tools: [{ itemId: "t1", ok: true, name: "write" }],
+      filesChanged: ["notes/a.txt"],
+      dispatchId: issued.id,
+      runtimeAssignmentId: issued.runtimeAssignmentId,
+      source: "desktop",
+      criteriaRevision: 1,
+      criteriaSchemaVersion: 1,
+      desktopId: "desk-1",
+      turn: { kind: "turn_opened", at: turn.timestamp },
+    });
+    assert.equal(JSON.stringify(issued.evidence).includes("criterionId"), false);
+    assert.equal(JSON.stringify(issued.evidence).includes("forged"), false);
+    assert.equal(JSON.stringify(issued.evidence).includes("secret-output"), false);
+    assert.equal(JSON.stringify(issued.evidence).includes("passed"), false);
+    assert.equal(JSON.stringify(issued.evidence).includes("fake"), false);
+    assert.notEqual(observation.runtimeAssignmentId, "99999999-9999-4999-8999-999999999999");
+    assert.equal(tables.coreTasks.get(linked.body.task.id).criteria.revision, 2);
+
+    const oldShape = await routeOrchestration("POST", `/api/core-agent/tasks/${early.body.task.id}/evidence`, {
+      okToolCalls: 1, commands: 0, filesChanged: ["notes/a.txt", "/etc/passwd"],
+    }, desktop, tables, 17);
+    assert.equal(oldShape.body.task.status, "completed");
+    assert.equal(oldShape.body.execution.evidence.okToolCalls, 1);
+    assert.deepEqual(oldShape.body.execution.evidence.filesChanged, ["notes/a.txt"]);
+    assert.equal(oldShape.body.execution.evidence.observations[0].criteriaRevision, 2);
+    assert.deepEqual(oldShape.body.execution.evidence.observations[0].tools, []);
+    assert.deepEqual(oldShape.body.execution.evidence.observations[0].filesChanged, ["notes/a.txt"]);
+    assert.equal(runtimeRow(early.body.task.id).criteriaSnapshot.criteria[0].description, "笔记已改");
+
+    user.total = 0;
+    user.turns = 0;
+    grantCredit(user, 1, 18);
+    const spendTask = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+      title: "花一点", brief: "只扣一次", doneWhen: "额度少了一点",
+      criteria: { criteria: [{ ...files, id: "paid", description: "额度有记录" }] },
+    }, user, tables, 19).body.task;
+    const held = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, account, tables, 20);
+    assert.equal(held.body.task.status, "waiting_approval");
+    const spent = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, {
+      confirm: true,
+    }, account, tables, 21);
+    assert.equal(spent.body.task.status, "completed");
+    const paid = [...tables.coreDispatches.values()].find((row) => row.taskId === spendTask.id && row.action === "spend");
+    assert.equal(paid.criteriaSnapshot.revision, 1);
+    assert.equal(paid.evidence.observations, undefined);
+    assert.ok(paid.evidence.okToolCalls >= 1);
+    assert.equal(JSON.stringify(paid.evidence).includes("desktop"), false);
+
+    const hosted = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+      title: "主机回报", brief: "由主机写次数", doneWhen: "有次数",
+      criteria: { criteria: [files] },
+    }, user, tables, 22).body.task;
+    await allow(hosted, 23);
+    setRuntimeToolHost(async () => ({
+      evidence: {
+        okToolCalls: 1,
+        commands: 0,
+        filesChanged: ["notes/host.txt"],
+        tools: [{ itemId: "h", ok: true, name: "write", criterionId: "files" }],
+        observations: [{
+          source: "desktop", criterionId: "files", passed: true,
+          dispatchId: hosted.id, runtimeAssignmentId: hosted.id,
+          tools: [{ itemId: "h", ok: true, name: "write" }], filesChanged: ["notes/host.txt"], criteriaRevision: 1,
+        }],
+        criterionId: "files",
+        source: "desktop",
+        runtimeId: "forged-host",
+      },
+    }));
+    const hostedRun = await routeOrchestration("POST", `/api/core-agent/tasks/${hosted.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work", approvalMode: "full",
+    }, account, tables, 24);
+    assert.equal(hostedRun.body.task.status, "completed");
+    assert.equal(hostedRun.body.execution.evidence.observations, undefined);
+    assert.equal(JSON.stringify(runtimeRow(hosted.id).evidence).includes("criterionId"), false);
+    assert.equal(JSON.stringify(runtimeRow(hosted.id).evidence).includes("forged-host"), false);
+    assert.equal(runtimeRow(hosted.id).criteriaSnapshot.revision, 1);
+    assert.deepEqual(runtimeRow(hosted.id).evidence.filesChanged, ["notes/host.txt"]);
+
+    setRuntimeToolHost(null);
+    const sentence = JSON.stringify({ schemaVersion: 1, revision: 1, criteria: [files] });
+    const unmet = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+      title: "句子不是条件", brief: "只写一句话", doneWhen: sentence,
+      criteria: { criteria: [{ id: "person", type: "human_confirmation", description: "有人点头", required: true, config: {} }] },
+    }, user, tables, 25).body.task;
+    assert.equal(unmet.criteria.criteria[0].type, "human_confirmation");
+    assert.equal(unmet.doneWhen, sentence);
+    assert.equal(unmet.status, "ready");
+    await allow(unmet, 26);
+    const unmetRun = await routeOrchestration("POST", `/api/core-agent/tasks/${unmet.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 27);
+    assert.equal(unmetRun.body.performed, false);
+    assert.equal(unmetRun.body.task.status, "verifying");
+    const thin = await routeOrchestration("POST", `/api/core-agent/tasks/${unmet.id}/evidence`, {
+      okToolCalls: 0,
+      commands: 0,
+      filesChanged: ["/etc/passwd"],
+      tools: [{ itemId: "bad", ok: false, name: "write", criterionId: "person" }],
+      criterionId: "person",
+      passed: true,
+      source: "model",
+    }, desktop, tables, 28);
+    assert.equal(thin.status, 200);
+    assert.equal(thin.body.performed, false);
+    assert.equal(thin.body.task.status, "blocked");
+    assert.notEqual(thin.body.task.status, "completed");
+    const unmetRow = runtimeRow(unmet.id);
+    assert.equal(unmetRow.evidence.observations[0].criteriaRevision, 1);
+    assert.deepEqual(unmetRow.evidence.observations[0].tools, [{ itemId: "bad", ok: false, name: "write" }]);
+    assert.equal(JSON.stringify(unmetRow.evidence).includes("criterionId"), false);
+    assert.equal(JSON.stringify(unmetRow.evidence).includes("passed"), false);
+    assert.equal(unmetRow.evidence.okToolCalls, 0);
   } finally {
     setHostedCall(null);
     setRuntimeToolHost(null);

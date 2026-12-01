@@ -41,7 +41,13 @@ test("counts come from tool rows, and a raw number or a secret path is not evide
     tools: [tool("s", true, "bash"), tool("s", false, "bash")],
     commands: 5,
     files: ["notes/a.txt", "/etc/passwd", "../secret", "api-key.txt", "notes\\week.txt"],
-  }), { toolCalls: 1, okToolCalls: 1, commands: 1, filesChanged: ["notes/a.txt"] });
+  }), { toolCalls: 1, okToolCalls: 1, commands: 1, filesChanged: ["notes/a.txt"], tools: [tool("s", true, "bash")] });
+  const linked = evidenceFromObservation({
+    tools: [{ itemId: "s", ok: true, name: "bash", criterionId: "files", stdout: "no" }],
+    files: ["notes/a.txt"],
+  });
+  assert.equal(JSON.stringify(linked).includes("criterionId"), false);
+  assert.equal(JSON.stringify(linked).includes("stdout"), false);
   assert.equal(companyTaskTurnAllowed("work"), true);
   assert.equal(companyTaskTurnAllowed("run"), true);
   assert.equal(companyTaskTurnAllowed("search"), true);
@@ -69,7 +75,7 @@ test("file paths come from write and edit arguments, not from a command or a rep
       ...observedToolFiles("mcp__files__edit", { changes: [{ path: "notes/from-edit.txt" }, { path: "../secret" }, { path: "api-key.txt" }] }),
       ...observedToolFiles("bash", { command: "cat notes/from-the-command.txt" }),
     ],
-  }), { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: ["notes/week.txt", "notes/from-edit.txt"] });
+  }), { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: ["notes/week.txt", "notes/from-edit.txt"], tools: [tool("w", true, "notes_write")] });
 });
 
 test("a nod, converse, or read turn is not written back", async () => {
@@ -368,11 +374,15 @@ test("a paired desktop writes a real observation back, and nothing else complete
     assert.equal(posted[0].method, "POST");
     assert.equal(posted[0].authorization, desktop);
     assert.equal(posted[0].path, `/api/core-agent/tasks/${first.id}/evidence`);
-    assert.deepEqual(posted[0].body, { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: ["notes/week.txt"] });
+    assert.deepEqual(posted[0].body, {
+      toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: ["notes/week.txt"],
+      tools: [tool("c1", true, "write")],
+    });
     assert.equal(JSON.stringify(posted[0].body).includes("/etc"), false);
     assert.equal(JSON.stringify(posted[0].body).includes("api-key"), false);
     assert.equal(JSON.stringify(posted[0].body).includes(desktopToken), false);
-    assert.equal(JSON.stringify(posted[0].body).includes("write"), false);
+    assert.equal(JSON.stringify(posted[0].body).includes("criterionId"), false);
+    assert.equal(posted[0].body.filesChanged.includes("write"), false);
     assert.equal((await taskOf(first.id)).status, "completed");
 
     calls.length = 0;
