@@ -6,13 +6,15 @@
  * Completing a goal or a task records an email notice on that account.
  * Client-supplied assignee and runtime ids are dropped. A dispatch row is the only
  * source of a runtime assignment id.
- * Optional criteria sit beside doneWhen. They are not parsed from that sentence. */
+ * Optional criteria sit beside doneWhen. They are not parsed from that sentence.
+ * A task view includes a calculated acceptance. That calculation is not the task status. */
 
 import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
 import { listAccountActivity, publicStep, taskTurnRecords } from "./authorization.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
 import { isRetained, retainOwned } from "./retention.mjs";
+import { taskAcceptance } from "./task-acceptance.mjs";
 import { applyCriteria, criteriaWatermark, readCriteriaInput, storedCriteria } from "./task-criteria.mjs";
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -298,10 +300,10 @@ function blankExecutor(row) {
   row.assigneeRef = "";
   row.runtimeAssignmentId = "";
   if (row.status === "active") row.status = "ready";
+  const watermark = criteriaWatermark(row.criteriaWatermark, row.criteria);
   const criteria = storedCriteria(row.criteria);
   if (criteria) row.criteria = criteria;
   else delete row.criteria;
-  const watermark = criteriaWatermark(row.criteriaWatermark, row.criteria);
   if (watermark) row.criteriaWatermark = watermark;
   else delete row.criteriaWatermark;
 }
@@ -332,6 +334,7 @@ function taskView(tables, row) {
     doneWhen: row.doneWhen,
     ...(criteria ? { criteria } : {}),
     status,
+    acceptance: taskAcceptance(tables, row),
     assigneeRef: issued ? String(issued.capabilityId || "") : "",
     runtimeAssignmentId: issued ? issued.runtimeAssignmentId : "",
     createdAt: row.createdAt,

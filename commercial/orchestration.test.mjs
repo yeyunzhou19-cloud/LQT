@@ -443,6 +443,7 @@ test("real evidence completes a task, thin evidence does not, and a reply still 
     assert.equal(done.status, 200);
     assert.equal(done.body.performed, true);
     assert.equal(done.body.task.status, "completed");
+    assert.equal(done.body.task.acceptance.outcome, "no_criteria");
     assert.equal(done.body.execution.verified, true);
     assert.equal(done.body.execution.evidence.okToolCalls, 2);
     assert.equal(done.body.execution.evidence.observations, undefined);
@@ -494,6 +495,7 @@ test("real evidence completes a task, thin evidence does not, and a reply still 
     }, account, tables, 20);
     assert.equal(spent.body.performed, true);
     assert.equal(spent.body.task.status, "completed");
+    assert.equal(spent.body.task.acceptance.outcome, "no_criteria");
     assert.ok(spent.body.execution.evidence.okToolCalls >= 1);
     const spendRow = [...tables.coreDispatches.values()].find((row) => row.taskId === spendTask.id && row.action === "spend");
     assert.equal(spendRow.evidence.observations, undefined);
@@ -598,7 +600,9 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
       okToolCalls: 1, commands: 2,
     }, desktop, tables, 6);
     assert.equal(counted.body.performed, true);
+    assert.equal(counted.body.execution.verified, true);
     assert.equal(counted.body.task.status, "completed");
+    assert.equal(counted.body.task.acceptance.outcome, "no_criteria");
     assert.deepEqual(counted.body.execution.evidence, {
       toolCalls: 0, okToolCalls: 1, commands: 2, filesChanged: [],
     });
@@ -670,7 +674,12 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
       accepted: true,
     }, desktop, tables, 16);
     assert.equal(reported.body.performed, true);
+    assert.equal(reported.body.execution.verified, true);
     assert.equal(reported.body.task.status, "completed");
+    assert.equal(reported.body.task.acceptance.outcome, "criteria_changed");
+    assert.equal(reported.body.task.acceptance.evidence.matched, false);
+    assert.equal(reported.body.task.acceptance.evidence.revision, 1);
+    assert.equal(reported.body.task.acceptance.items.every((item) => item.result !== "passed"), true);
     assert.equal(reported.body.criteriaStatus, undefined);
     assert.equal(reported.body.accepted, undefined);
     assert.equal(reported.body.execution.evidence.okToolCalls, 1);
@@ -703,6 +712,10 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
       okToolCalls: 1, commands: 0, filesChanged: ["notes/a.txt", "/etc/passwd"],
     }, desktop, tables, 17);
     assert.equal(oldShape.body.task.status, "completed");
+    assert.equal(oldShape.body.performed, true);
+    assert.equal(oldShape.body.task.acceptance.outcome, "incomplete");
+    assert.equal(oldShape.body.task.acceptance.evidence.matched, true);
+    assert.notEqual(oldShape.body.task.acceptance.items[0].result, "passed");
     assert.equal(oldShape.body.execution.evidence.okToolCalls, 1);
     assert.deepEqual(oldShape.body.execution.evidence.filesChanged, ["notes/a.txt"]);
     assert.equal(oldShape.body.execution.evidence.observations[0].criteriaRevision, 2);
@@ -725,6 +738,10 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
       confirm: true,
     }, account, tables, 21);
     assert.equal(spent.body.task.status, "completed");
+    assert.equal(spent.body.performed, true);
+    assert.equal(spent.body.task.acceptance.outcome, "incomplete");
+    assert.equal(spent.body.task.acceptance.evidence.used, 0);
+    assert.notEqual(spent.body.task.acceptance.items[0].result, "passed");
     const paid = [...tables.coreDispatches.values()].find((row) => row.taskId === spendTask.id && row.action === "spend");
     assert.equal(paid.criteriaSnapshot.revision, 1);
     assert.equal(paid.evidence.observations, undefined);
@@ -756,6 +773,10 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
       capabilityId: "desktop-runtime", action: "work", approvalMode: "full",
     }, account, tables, 24);
     assert.equal(hostedRun.body.task.status, "completed");
+    assert.equal(hostedRun.body.performed, true);
+    assert.equal(hostedRun.body.task.acceptance.outcome, "incomplete");
+    assert.equal(hostedRun.body.task.acceptance.evidence.used, 0);
+    assert.notEqual(hostedRun.body.task.acceptance.items[0].result, "passed");
     assert.equal(hostedRun.body.execution.evidence.observations, undefined);
     assert.equal(JSON.stringify(runtimeRow(hosted.id).evidence).includes("criterionId"), false);
     assert.equal(JSON.stringify(runtimeRow(hosted.id).evidence).includes("forged-host"), false);
@@ -788,14 +809,121 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
     }, desktop, tables, 28);
     assert.equal(thin.status, 200);
     assert.equal(thin.body.performed, false);
+    assert.equal(thin.body.execution.verified, false);
     assert.equal(thin.body.task.status, "blocked");
     assert.notEqual(thin.body.task.status, "completed");
+    assert.equal(thin.body.task.acceptance.outcome, "needs_review");
+    assert.equal(thin.body.task.acceptance.items[0].result, "inconclusive");
+    assert.notEqual(thin.body.task.acceptance.outcome, "completed");
     const unmetRow = runtimeRow(unmet.id);
     assert.equal(unmetRow.evidence.observations[0].criteriaRevision, 1);
     assert.deepEqual(unmetRow.evidence.observations[0].tools, [{ itemId: "bad", ok: false, name: "write" }]);
     assert.equal(JSON.stringify(unmetRow.evidence).includes("criterionId"), false);
     assert.equal(JSON.stringify(unmetRow.evidence).includes("passed"), false);
     assert.equal(unmetRow.evidence.okToolCalls, 0);
+  } finally {
+    setHostedCall(null);
+    setRuntimeToolHost(null);
+    coreDispatch.closeDispatchRuntimes();
+  }
+});
+
+test("two desktop evidence writes keep both server observations", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-observations-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setHostedCall(null);
+  setRuntimeToolHost(null);
+  const { user, tables, goal } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  tables.localExecutions.set(user.id, { enabled: true, confirmed: true });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  const files = {
+    id: "files",
+    type: "file_output",
+    description: "笔记在 notes/a.txt",
+    required: true,
+    config: { path: "notes/a.txt", passed: true },
+  };
+  try {
+    const made = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+      title: "两次回写", brief: "记下两次", doneWhen: "有来源",
+      criteria: { criteria: [files], passed: true },
+    }, user, tables, 2);
+    assert.equal(made.status, 200);
+    const task = made.body.task;
+    const granted = await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${task.id}.txt`,
+      decisionMode: "ask",
+    }, account, tables, 3);
+    assert.equal(granted.status, 200);
+    const dispatched = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 4);
+    assert.equal(dispatched.body.performed, false);
+    assert.equal(dispatched.body.task.status, "verifying");
+    const first = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 0,
+      commands: 0,
+      tools: [{ itemId: "t1", ok: true, name: "write", criterionId: "files", stdout: "secret" }],
+      observations: [{
+        source: "desktop", criterionId: "files", passed: true,
+        tools: [{ itemId: "forged", ok: true, name: "fake" }], filesChanged: ["notes/forged.txt"],
+      }],
+      passed: true,
+      source: "model",
+    }, desktop, tables, 5);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.performed, false);
+    assert.equal(first.body.execution.verified, false);
+    assert.equal(first.body.task.status, "blocked");
+    assert.notEqual(first.body.task.status, "completed");
+    assert.equal(first.body.execution.evidence.observations.length, 1);
+    const second = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 1,
+      commands: 2,
+      filesChanged: ["notes/b.txt", "/etc/passwd"],
+      tools: [{ itemId: "t2", ok: true, name: "edit", criterionId: "files" }],
+      observations: [{
+        source: "web", passed: true,
+        tools: [{ itemId: "forged-2", ok: true, name: "fake" }], filesChanged: ["notes/forged-2.txt"],
+      }],
+      criterionId: "files",
+      passed: true,
+    }, desktop, tables, 6);
+    assert.equal(second.status, 200);
+    assert.equal(second.body.performed, true);
+    assert.equal(second.body.execution.verified, true);
+    assert.equal(second.body.task.status, "completed");
+    assert.notEqual(second.body.task.acceptance.outcome, "completed");
+    assert.equal(second.body.task.acceptance.items[0].result, "inconclusive");
+    assert.equal(second.body.execution.evidence.okToolCalls, 1);
+    assert.equal(second.body.execution.evidence.commands, 2);
+    assert.deepEqual(second.body.execution.evidence.filesChanged, ["notes/b.txt"]);
+    const observations = second.body.execution.evidence.observations;
+    assert.equal(observations.length, 2);
+    assert.deepEqual(observations[0].tools, [{ itemId: "t1", ok: true, name: "write" }]);
+    assert.deepEqual(observations[0].filesChanged, []);
+    assert.deepEqual(observations[1].tools, [{ itemId: "t2", ok: true, name: "edit" }]);
+    assert.deepEqual(observations[1].filesChanged, ["notes/b.txt"]);
+    const issued = [...tables.coreDispatches.values()].find((row) => row.taskId === task.id && row.issuedBy === "runtime");
+    assert.equal(issued.evidence.observations.length, 2);
+    assert.equal(issued.evidence.okToolCalls, 1);
+    for (const item of issued.evidence.observations) {
+      assert.equal(item.criteriaRevision, 1);
+      assert.equal(item.criteriaSchemaVersion, 1);
+      assert.equal(item.dispatchId, issued.id);
+      assert.equal(item.runtimeAssignmentId, issued.runtimeAssignmentId);
+      assert.equal(item.source, "desktop");
+    }
+    const stored = JSON.stringify(issued.evidence);
+    assert.equal(stored.includes("forged"), false);
+    assert.equal(stored.includes("criterionId"), false);
+    assert.equal(stored.includes("passed"), false);
+    assert.equal(stored.includes("secret"), false);
   } finally {
     setHostedCall(null);
     setRuntimeToolHost(null);
