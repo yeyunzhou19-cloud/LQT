@@ -9,6 +9,7 @@ import { credit, handlePay, handlePayRequest, loadPayState } from "./pay/server.
 import * as coreDispatch from "../server/core-dispatch.ts";
 import {
   bindDesktopRuntimeTask,
+  companyTaskTurnAllowed,
   evidenceFromObservation,
   flushDesktopTurn,
   noteRuntimeEvent,
@@ -41,6 +42,12 @@ test("counts come from tool rows, and a raw number or a secret path is not evide
     commands: 5,
     files: ["notes/a.txt", "/etc/passwd", "../secret", "api-key.txt", "notes\\week.txt"],
   }), { toolCalls: 1, okToolCalls: 1, commands: 1, filesChanged: ["notes/a.txt"] });
+  assert.equal(companyTaskTurnAllowed("work"), true);
+  assert.equal(companyTaskTurnAllowed("run"), true);
+  assert.equal(companyTaskTurnAllowed("search"), true);
+  assert.equal(companyTaskTurnAllowed("delete"), false);
+  assert.equal(companyTaskTurnAllowed("converse"), false);
+  assert.equal(companyTaskTurnAllowed("read"), false);
   assert.equal(bindDesktopRuntimeTask("nod", { taskId: crypto.randomUUID(), action: "delete" }), false);
   assert.equal(bindDesktopRuntimeTask("nod", { taskId: crypto.randomUUID(), action: "spend" }), false);
   assert.equal(bindDesktopRuntimeTask("nod", { taskId: crypto.randomUUID(), action: "send" }), false);

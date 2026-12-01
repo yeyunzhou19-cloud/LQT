@@ -222,6 +222,20 @@ export function writeAudit(tables, event) {
   return row;
 }
 
+const TURN_RECORD = new Set(["dispatched", "turn_opened", "turn_failed"]);
+
+/** Dispatch, a desktop turn opening, and a desktop turn failing. Acceptance is not one of these. */
+export function taskTurnRecords(tables, taskId) {
+  const target = `task:${taskId}`;
+  const rows = [];
+  for (const row of tables?.coreAudit?.values?.() ?? []) {
+    if (!row || row.retainUntil || row.targetRef !== target || !TURN_RECORD.has(row.decision)) continue;
+    rows.push({ kind: row.decision, at: row.timestamp });
+  }
+  rows.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return rows;
+}
+
 function clipText(value, max) {
   if (typeof value !== "string") return "";
   const text = value.trim();

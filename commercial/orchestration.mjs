@@ -11,8 +11,9 @@ import { join } from "node:path";
 
 import { debitGrantedQuota, deliverTaskSend } from "./account-effects.mjs";
 import { accountPath, accountRuntimeDir, removeAccountFile } from "./account-runtime.mjs";
-import { createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, publicStep, retainAccountAudit, revokeGrant, writeAudit } from "./authorization.mjs";
+import { createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, publicStep, retainAccountAudit, revokeGrant, taskTurnRecords, writeAudit } from "./authorization.mjs";
 import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "./capability-registry.mjs";
+import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
@@ -583,7 +584,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       dispatch.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
     } else if (desktopPaired(tables, account.user.id)) {
       current.status = "verifying";
-      dispatch.next = { kind: "await_evidence", reason: AWAIT_EVIDENCE, taskId: task.id };
+      dispatch.next = { kind: "await_evidence", reason: AWAIT_EVIDENCE, taskId: task.id, action };
     } else {
       current.status = "blocked";
       dispatch.next = { kind: "blocked", reason: NO_EVIDENCE, taskId: task.id };
@@ -605,7 +606,7 @@ function viewFromDispatch(row) {
 }
 
 function resultBody(account, tables, task, view, verified, now, correlationId, capability, action, scope, step) {
-  const decision = task.status === "completed" ? "completed" : task.status === "failed" ? "failed" : task.status === "blocked" ? "blocked" : task.status === "waiting_approval" ? "needs_approval" : task.status === "running" ? "running" : "verifying";
+  const decision = task.status === "completed" ? "completed" : task.status === "failed" ? "failed" : task.status === "blocked" ? "blocked" : task.status === "waiting_approval" ? "needs_approval" : task.status === "running" ? "running" : step?.kind === "await_evidence" ? "dispatched" : "verifying";
   const row = audit(tables, account, {
     targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision, correlationId,
   }, now);
@@ -625,6 +626,7 @@ function resultBody(account, tables, task, view, verified, now, correlationId, c
         status: view?.status || task.status,
         events: view?.events || [],
         evidence,
+        records: taskTurnRecords(tables, task.id),
         ...(next ? { next } : {}),
       },
       ...(next ? { next } : {}),
@@ -973,6 +975,7 @@ async function executionOf(account, tables, taskId) {
         status: issued.runtimeStatus,
         events: live?.events ?? [],
         evidence: publicEvidence(live?.evidence),
+        records: taskTurnRecords(tables, task.id),
         ...(step ? { next: step } : {}),
       },
       ...(step ? { next: step } : {}),
@@ -1097,12 +1100,38 @@ export function recoverInterrupted(tables, now = Date.now()) {
   }
 }
 
+function noteDesktopTurn(account, tables, taskId, body, now) {
+  if (account.surface !== "desktop") return fail(403, DESKTOP_ONLY);
+  const event = body?.event === "opened" ? "turn_opened" : body?.event === "failed" ? "turn_failed" : "";
+  if (!event) return fail(400, NOT_NOW);
+  const task = taskOf(tables, account.user.id, taskId);
+  if (!task) return fail(404, "没有这个任务。");
+  if (task.status !== "verifying") return fail(409, NOT_NOW);
+  const issued = latestDispatch(tables, task);
+  if (!issued?.runtimeAssignmentId) return fail(409, NOT_NOW);
+  const capability = findCapability(registryFor(tables, account.user.id), issued.capabilityId);
+  const declared = capability?.actions.find((row) => row.name === issued.action);
+  if (!declared || declared.executor !== "runtime" || !companyTaskTurnAllowed(issued.action)) return fail(409, NOT_NOW);
+  audit(tables, account, {
+    targetRef: `task:${task.id}`,
+    capability: issued.capabilityId,
+    action: issued.action,
+    resourceScope: issued.resourceScope,
+    decision: event,
+    correlationId: issued.correlationId || crypto.randomUUID(),
+  }, now);
+  return {
+    status: 200,
+    body: { ok: true, performed: false, event, task: taskBody(tables, account, task, now) },
+  };
+}
+
 /** Null when `path` is not a dispatch, grant, or capability route. */
 export async function routeOrchestration(method, path, body, account, tables, now = Date.now(), options = {}) {
   if (typeof path !== "string") return null;
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
-    || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence)$/.test(path);
+    || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/.test(path);
   if (!handled) return null;
   ensureMaps(tables);
   if (!account?.user?.id) return fail(401, NETWORK);
@@ -1122,7 +1151,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "POST" && path === "/api/core-agent/grants") return grantBody(account, tables, input, now);
   const revoke = path.match(/^\/api\/core-agent\/grants\/([^/]+)\/revoke$/);
   if (method === "POST" && revoke) return revokeGrant(tables, account.user.id, pathId(revoke[1]), now);
-  const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence)$/);
+  const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/);
   if (!taskRoute) return fail(404, NETWORK);
   const taskId = pathId(taskRoute[1]);
   const leaf = taskRoute[2];
@@ -1131,6 +1160,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "POST" && leaf === "cancel") return cancelTask(account, tables, taskId, now);
   if (method === "POST" && leaf === "approve") return approveTask(account, tables, taskId, input, now, options);
   if (method === "POST" && leaf === "evidence") return reportEvidence(account, tables, taskId, input, now);
+  if (method === "POST" && leaf === "desktop-turn") return noteDesktopTurn(account, tables, taskId, input, now);
   return fail(404, NETWORK);
 }
 

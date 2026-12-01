@@ -129,6 +129,7 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
   tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
   tables.localExecutions.set(user.id, { enabled: true, confirmed: true });
   const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
   await routeOrchestration("POST", "/api/core-agent/inventory", {
     skills: [{ name: "weekly", enabled: true }],
     mcp: [
@@ -193,6 +194,29 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
   assert.equal(worked.body.execution.events.map((event) => event.kind).includes("settled"), true);
   assert.equal(worked.body.execution.evidence, null);
   assert.equal(worked.body.next.kind, "await_evidence");
+  assert.equal(worked.body.next.action, "work");
+  assert.deepEqual(worked.body.execution.records.map((row) => row.kind), ["dispatched"]);
+  const opened = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/desktop-turn`, {
+    event: "opened",
+  }, desktop, tables, 7);
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.performed, false);
+  assert.equal(opened.body.event, "turn_opened");
+  assert.equal(opened.body.task.status, "verifying");
+  assert.equal(opened.body.task.execution.verified, false);
+  const failedTurn = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/desktop-turn`, {
+    event: "failed",
+  }, desktop, tables, 7);
+  assert.equal(failedTurn.status, 200);
+  assert.equal(failedTurn.body.performed, false);
+  assert.equal(failedTurn.body.event, "turn_failed");
+  assert.equal(tables.coreTasks.get(task.id).status, "verifying");
+  assert.equal(failedTurn.body.task.execution.verified, false);
+  const fromWeb = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/desktop-turn`, {
+    event: "opened",
+  }, account, tables, 7);
+  assert.equal(fromWeb.status, 403);
+  assert.equal(tables.coreTasks.get(task.id).status, "verifying");
   assert.match(worked.body.next.reason, /回写执行证据/);
   assert.equal(readAccountFile(root, user.id, `tasks/${task.id}.txt`), null);
 
@@ -207,6 +231,7 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
   assert.equal(ran.status, 200);
   assert.equal(ran.body.task.status, "verifying");
   assert.equal(ran.body.performed, false);
+  assert.equal(ran.body.next.action, "run");
   assert.match(ran.body.execution.runtimeAssignmentId, /^[0-9a-f-]{36}$/i);
   assert.equal(readAccountFile(root, user.id, `tasks/${skillTask.id}.txt`), null);
 
@@ -223,7 +248,13 @@ test("work, skill run, and an MCP tool enter the runtime, and an unconnected rea
   }, account, tables, 13);
   assert.equal(tool.status, 200);
   assert.equal(tool.body.task.status, "verifying");
+  assert.equal(tool.body.next.action, "delete");
   assert.notEqual(tool.body.task.status, "waiting_approval");
+  const nodTurn = await routeOrchestration("POST", `/api/core-agent/tasks/${toolTask.id}/desktop-turn`, {
+    event: "opened",
+  }, desktop, tables, 13);
+  assert.equal(nodTurn.status, 409);
+  assert.equal(tables.coreTasks.get(toolTask.id).status, "verifying");
   assert.equal(tool.body.execution.location, "cloud");
   assert.equal(readAccountFile(root, user.id, `tasks/${toolTask.id}.txt`).toString("utf8"), "keep-me");
 

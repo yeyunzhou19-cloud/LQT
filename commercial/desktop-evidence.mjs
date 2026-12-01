@@ -51,7 +51,7 @@ function uuidOf(value) {
   return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : "";
 }
 
-function companyPayOrigin(value) {
+export function companyPayOrigin(value) {
   if (typeof value !== "string" || !value) return "";
   let url;
   try { url = new URL(value); } catch { return ""; }
@@ -79,6 +79,18 @@ function bufferOf(threadId) {
   const created = freshBuffer();
   buffers.set(threadId, created);
   return created;
+}
+
+/** A desktop turn may carry this action. A nod, converse, or read may not. */
+export function companyTaskTurnAllowed(action) {
+  if (typeof action !== "string") return false;
+  const name = action.trim();
+  return Boolean(name) && name.length <= 80 && !SKIP.has(name);
+}
+
+export function boundDesktopTask(threadId) {
+  const bound = typeof threadId === "string" ? bindings.get(threadId) : undefined;
+  return bound ? { taskId: bound.taskId, action: bound.action } : null;
 }
 
 /** Remember which company-cloud task this runtime thread is finishing. A nod is not bound. */
@@ -305,8 +317,7 @@ function waitingTasks(payload) {
   return waiting;
 }
 
-/** The one task this desktop is waiting to report, or null when there is not exactly one. */
-async function onlyAwaitingTask(transport) {
+async function readCoreAgent(transport) {
   const token = desktopSessionToken(transport?.token);
   const origin = companyPayOrigin(transport?.payOrigin);
   if (!token || !origin || typeof transport.fetchImpl !== "function") return null;
@@ -325,7 +336,26 @@ async function onlyAwaitingTask(transport) {
   if (!response.ok) return null;
   let payload = null;
   try { payload = await response.json(); } catch { payload = null; }
-  const waiting = waitingTasks(payload);
+  return { payload };
+}
+
+function taskAwaiting(payload, taskId) {
+  const goals = Array.isArray(payload?.coreAgent?.goals) ? payload.coreAgent.goals : [];
+  for (const goal of goals) {
+    for (const task of Array.isArray(goal?.tasks) ? goal.tasks : []) {
+      if (uuidOf(task?.id) !== taskId) continue;
+      const next = task?.execution?.next;
+      return task.status === "verifying" && next?.kind === "await_evidence";
+    }
+  }
+  return null;
+}
+
+/** The one task this desktop is waiting to report, or null when there is not exactly one. */
+async function onlyAwaitingTask(transport) {
+  const listed = await readCoreAgent(transport);
+  if (!listed || listed.network) return listed;
+  const waiting = waitingTasks(listed.payload);
   return waiting.length === 1 ? waiting[0] : null;
 }
 
@@ -352,6 +382,12 @@ export async function flushDesktopTurn(threadId, transport) {
     return held?.network
       ? { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" }
       : { ok: false, sent: false, reason: "task" };
+  }
+  if (bound?.taskId) {
+    const listed = await readCoreAgent(transport);
+    if (listed?.payload && taskAwaiting(listed.payload, bound.taskId) === false) {
+      return { ok: false, sent: false, reason: "cancelled" };
+    }
   }
   return reportRuntimeEvidence({ ...transport, taskId: held.taskId, action: held.action, observation });
 }

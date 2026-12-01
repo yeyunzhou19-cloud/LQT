@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { desktopSessionToken, resetDesktopEvidence } from "../commercial/desktop-evidence.mjs";
 import { DATA_DIR } from "./config.ts";
 
+const listeners = new Set<() => void>();
 let cached: string | undefined;
 
 const desktopFile = () => join(DATA_DIR, "lingqitu", "desktop-session");
@@ -22,6 +23,12 @@ function changed(next: string): void {
   if (next === cached) return;
   cached = next;
   resetDesktopEvidence();
+  for (const listener of listeners) listener();
+}
+
+export function onLingqituDesktopSessionChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 /** False for anything that is not a paired desktop token. A web session is refused. */

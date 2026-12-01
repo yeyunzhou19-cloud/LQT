@@ -1,0 +1,472 @@
+// The pay process is JavaScript. This test is its TypeScript runtime importer.
+// @ts-nocheck
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+
+import { resetDesktopEvidence } from "../commercial/desktop-evidence.mjs";
+import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost } from "../commercial/orchestration.mjs";
+import { credit, handlePay, handlePayRequest, loadPayState } from "../commercial/pay/server.mjs";
+import * as coreDispatch from "./core-dispatch.ts";
+import { createLingqituRuntime, startPairedDesktopRuntime } from "./drivers/lingqitu.ts";
+
+const SESSION = "a".repeat(64);
+const ORIGIN = "http://127.0.0.1:9";
+const WRITE_MCP = `
+import { createInterface } from "node:readline";
+const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+const writeSchema = { type: "object", properties: { file_path: { type: "string" }, content: { type: "string" } }, required: ["file_path"], additionalProperties: false };
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const request = JSON.parse(line);
+  if (request.id === undefined) return;
+  if (request.method === "initialize") {
+    reply(request.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "notes", version: "1" } });
+  } else if (request.method === "tools/list") {
+    reply(request.id, { tools: [{ name: "write", description: "Write a file", inputSchema: writeSchema }] });
+  } else if (request.method === "tools/call") {
+    reply(request.id, { content: [{ type: "text", text: "done" }] });
+  } else reply(request.id, {});
+});
+`;
+
+const said = (text) => ({ choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }] });
+const toolCalls = (calls) => ({
+  choices: [{
+    index: 0,
+    message: {
+      role: "assistant",
+      content: "",
+      tool_calls: calls.map((call) => ({
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+      })),
+    },
+    finish_reason: "tool_calls",
+  }],
+});
+
+function signUp(email, clock) {
+  clock.now += 2 * 60 * 60 * 1000;
+  const asked = handlePay("POST", "/api/auth/email-code", { email, purpose: "register" }, "", clock.now, { mail: true });
+  const code = asked.mail?.text.match(/验证码：(\d{6})/)?.[1] ?? "";
+  return handlePay("POST", "/api/auth/register", { email, password: "long-enough", code, agreed: true }, "", clock.now);
+}
+
+function toolName(body) {
+  const tools = body?.tools;
+  const names = Array.isArray(tools)
+    ? tools.flatMap((tool) => {
+      const name = tool?.function?.name;
+      return typeof name === "string" ? [name] : [];
+    })
+    : [];
+  return names.find((name) => name.endsWith("_write")) ?? "";
+}
+
+const open = [];
+const roots = [];
+
+afterEach(async () => {
+  setHostedCall(null);
+  setRuntimeToolHost(null);
+  resetDesktopEvidence();
+  for (const started of open.splice(0)) {
+    started.stop();
+    await started.instance.dispose();
+  }
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+  coreDispatch.closeDispatchRuntimes();
+});
+
+function world(email) {
+  const root = mkdtempSync(join(tmpdir(), "desktop-runtime-turn-"));
+  roots.push(root);
+  const script = join(root, "mcp.mjs");
+  writeFileSync(script, WRITE_MCP);
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setHostedCall(null);
+  setRuntimeToolHost(null);
+  resetDesktopEvidence();
+  loadPayState(join(root, "missing.json"));
+  const clock = { now: Date.now() };
+  const owner = signUp(email, clock);
+  const auth = `Bearer ${owner.body.token}`;
+  const made = handlePay("POST", "/api/core-agent/goals", {
+    title: "整理周报",
+    description: "把这周做过的事收成一篇",
+    successCriteria: "每件事都能对上",
+    tasks: [{ title: "收集材料", brief: "列出事项", doneWhen: "有来源" }],
+  }, auth, clock.now);
+  const goal = made.body.goal;
+  const first = goal.tasks[0];
+  const second = handlePay("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+    title: "整理记录", brief: "按清单归类", doneWhen: "每类都有材料",
+  }, auth, clock.now).body.task;
+  return { root, script, clock, auth, goal, first, second, owner };
+}
+
+function transport(desk, mode = "ok") {
+  const issued = [];
+  let cloudTasks = 0;
+  let harnessRound = 0;
+  const seen = [];
+  const fetchImpl = async (url, init = {}) => {
+    const target = new URL(String(url));
+    const headers = new Headers(init.headers ?? {});
+    const authorization = headers.get("authorization") ?? "";
+    const body = typeof init.body === "string" && init.body ? JSON.parse(init.body) : {};
+    const method = init.method ?? "GET";
+    seen.push({ method, path: target.pathname, authorization, body });
+    if (target.pathname.startsWith("/api/core-agent")) {
+      const result = await handlePayRequest(method, target.pathname, body, authorization, desk.clock.now);
+      return new Response(JSON.stringify(result.body ?? {}), { status: result.status, headers: { "content-type": "application/json" } });
+    }
+    if (target.pathname === "/api/cloud/tasks" && method === "POST") {
+      const id = `t${++cloudTasks}`;
+      const pass = `pass-${id}-${issued.length}`;
+      issued.push(pass);
+      return Response.json({ ok: true, task: { id }, pass });
+    }
+    const passPath = target.pathname.match(/^\/api\/cloud\/tasks\/(t\d+)\/pass$/);
+    if (passPath && method === "POST") {
+      const pass = `pass-${passPath[1]}-${issued.length}`;
+      issued.push(pass);
+      return Response.json({ ok: true, pass });
+    }
+    if (/^\/api\/cloud\/tasks\/t\d+\/settle$/.test(target.pathname)) return Response.json({ ok: true });
+    if (target.pathname === "/api/board") return Response.json({ ok: true, turns: 1, total: 70, paid: true });
+    if (target.pathname === "/api/cloud/harness") {
+      if (mode === "fail") return Response.json({ error: { message: "upstream" } }, { status: 500 });
+      const pass = headers.get("x-lingqitu-pass") ?? "";
+      if (authorization !== `Bearer ${SESSION}` || !issued.includes(pass)) return Response.json({ error: "pass" }, { status: 401 });
+      harnessRound += 1;
+      if (harnessRound % 2 === 1) {
+        const name = toolName(body);
+        if (!name) return Response.json(said("没有可调用的工具。"));
+        return Response.json(toolCalls([{ id: `w${harnessRound}`, name, arguments: { file_path: "notes/week.txt", content: "week" } }]));
+      }
+      return Response.json(said("好的。"));
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+  return { fetchImpl, seen };
+}
+
+it("opens a real desktop turn for a dispatched runtime task and posts evidence only to that task", async () => {
+  const desk = world("desktop-turn@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  expect(paired.status).toBe(200);
+  const desktopToken = paired.body.token;
+  const turns = [];
+  let hostCalls = 0;
+
+  async function allow(taskId) {
+    desk.clock.now += 1000;
+    const granted = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${taskId}.txt`,
+      decisionMode: "full",
+    }, desk.auth, desk.clock.now);
+    expect(granted.status).toBe(200);
+  }
+  async function dispatch(taskId) {
+    desk.clock.now += 1000;
+    return handlePayRequest("POST", `/api/core-agent/tasks/${taskId}/dispatch`, {
+      capabilityId: "desktop-runtime",
+      action: "work",
+    }, desk.auth, desk.clock.now);
+  }
+
+  await allow(desk.first.id);
+  await allow(desk.second.id);
+  const waited = await dispatch(desk.first.id);
+  expect(waited.status).toBe(200);
+  expect(waited.body.performed).toBe(false);
+  expect(waited.body.task.status).toBe("verifying");
+  expect(waited.body.execution.evidence).toBeNull();
+  expect(waited.body.next).toMatchObject({ kind: "await_evidence", action: "work", taskId: desk.first.id });
+  expect(waited.body.execution.records.map((row) => row.kind)).toEqual(["dispatched"]);
+  const other = await dispatch(desk.second.id);
+  expect(other.body.task.status).toBe("verifying");
+  expect(other.body.execution.evidence).toBeNull();
+  expect(other.body.execution.records.map((row) => row.kind)).toEqual(["dispatched"]);
+
+  expect(credit(desk.owner.body.user.id, 1, desk.clock.now)).toBe(true);
+  const spend = handlePay("POST", `/api/core-agent/goals/${desk.goal.id}/tasks`, {
+    title: "花一点", brief: "只扣一次", doneWhen: "额度少了一点",
+  }, desk.auth, desk.clock.now).body.task;
+  desk.clock.now += 1000;
+  const nod = await handlePayRequest("POST", `/api/core-agent/tasks/${spend.id}/dispatch`, {
+    capabilityId: "company-hosted-chat",
+    action: "spend",
+  }, desk.auth, desk.clock.now);
+  expect(nod.body.task.status).toBe("waiting_approval");
+  expect(nod.body.performed).toBe(false);
+  setRuntimeToolHost(async () => {
+    hostCalls += 1;
+    return { evidence: { okToolCalls: 9, commands: 9, filesChanged: ["notes/invented.txt"] } };
+  });
+
+  const { fetchImpl, seen } = transport(desk);
+  const started = await startPairedDesktopRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    {
+      origins: { pay: ORIGIN, us: ORIGIN },
+      session: () => SESSION,
+      desktopToken: () => desktopToken,
+      fetch: fetchImpl,
+      intervalMs: 60_000,
+      integrations: () => ({ custom: { notes: { command: process.execPath, args: [desk.script], env: {} } } }),
+      observeTurn: (turn) => { turns.push({ threadId: turn.threadId, text: turn.text, companyTask: { ...turn.companyTask }, approvalMode: turn.approvalMode }); },
+    },
+  );
+  open.push(started);
+  await started.started;
+
+  const evidence = () => seen.filter((entry) => entry.path.endsWith("/evidence"));
+  await expect.poll(() => evidence().map((entry) => entry.path).sort()).toEqual([
+    `/api/core-agent/tasks/${desk.first.id}/evidence`,
+    `/api/core-agent/tasks/${desk.second.id}/evidence`,
+  ].sort());
+  const byTask = Object.fromEntries(turns.map((turn) => [turn.companyTask.taskId, turn]));
+  expect(byTask[desk.first.id].companyTask).toEqual({ taskId: desk.first.id, action: "work" });
+  expect(byTask[desk.second.id].companyTask).toEqual({ taskId: desk.second.id, action: "work" });
+  expect(byTask[desk.first.id].text).toContain("列出事项");
+  expect(byTask[desk.second.id].text).toContain("按清单归类");
+  expect(turns.every((turn) => turn.approvalMode === "full")).toBe(true);
+  expect(turns.some((turn) => turn.companyTask.taskId === spend.id || turn.companyTask.action === "spend")).toBe(false);
+  for (const posted of evidence()) {
+    expect(posted.method).toBe("POST");
+    expect(posted.authorization).toBe(`Bearer ${desktopToken}`);
+    expect(posted.authorization).not.toBe(`Bearer ${SESSION}`);
+    expect(posted.body.okToolCalls).toBeGreaterThan(0);
+    expect(posted.body.filesChanged).toEqual(["notes/week.txt"]);
+  }
+  expect(evidence().some((entry) => entry.path.includes(spend.id))).toBe(false);
+  const marks = seen.filter((entry) => entry.path.endsWith("/desktop-turn"));
+  expect(marks.map((entry) => entry.path).sort()).toEqual([
+    `/api/core-agent/tasks/${desk.first.id}/desktop-turn`,
+    `/api/core-agent/tasks/${desk.second.id}/desktop-turn`,
+  ].sort());
+  expect(marks.every((entry) => entry.body.event === "opened" && entry.authorization === `Bearer ${desktopToken}`)).toBe(true);
+  expect(marks.some((entry) => entry.path.includes(spend.id))).toBe(false);
+  async function recorded(taskId) {
+    const tree = await handlePayRequest("GET", "/api/core-agent", {}, `Bearer ${desktopToken}`, desk.clock.now);
+    const task = tree.body.coreAgent.goals.flatMap((goal) => goal.tasks).find((row) => row.id === taskId);
+    return { status: task.status, verified: task.execution?.verified === true, kinds: task.execution?.records?.map((row) => row.kind) ?? [] };
+  }
+  await expect.poll(async () => (await recorded(desk.first.id)).status).toBe("completed");
+  await expect.poll(async () => (await recorded(desk.second.id)).status).toBe("completed");
+  expect((await recorded(desk.first.id)).kinds).toEqual(["dispatched", "turn_opened"]);
+  expect((await recorded(desk.second.id)).kinds).toEqual(["dispatched", "turn_opened"]);
+  expect((await recorded(desk.first.id)).verified).toBe(true);
+  expect((await recorded(spend.id)).kinds).toEqual([]);
+  expect(hostCalls).toBe(0);
+  const driver = readFileSync(new URL("./drivers/lingqitu.ts", import.meta.url), "utf8");
+  const turnsSource = readFileSync(new URL("./desktop-runtime-turns.ts", import.meta.url), "utf8");
+  const pay = readFileSync(new URL("../commercial/pay/server.mjs", import.meta.url), "utf8");
+  expect(driver).toContain("startPairedDesktopRuntime");
+  expect(driver.includes("setRuntimeToolHost")).toBe(false);
+  expect(turnsSource.includes("setRuntimeToolHost")).toBe(false);
+  expect(pay.includes("setRuntimeToolHost")).toBe(false);
+}, 30_000);
+
+it("does not invent evidence or call a tool host when the desktop is not paired", async () => {
+  const desk = world("desktop-unpaired@b.c");
+  let hostCalls = 0;
+  setRuntimeToolHost(async () => {
+    hostCalls += 1;
+    return { evidence: { okToolCalls: 1, commands: 1, filesChanged: ["notes/invented.txt"] } };
+  });
+  desk.clock.now += 1000;
+  const offline = await handlePayRequest("POST", `/api/core-agent/tasks/${desk.first.id}/dispatch`, {
+    capabilityId: "desktop-runtime",
+    action: "work",
+  }, desk.auth, desk.clock.now);
+  expect(offline.status).toBe(409);
+  expect(offline.body.availability).toBe("offline");
+  expect(offline.body.performed).toBe(false);
+  expect(offline.body.execution).toBeUndefined();
+  expect(hostCalls).toBe(0);
+  setRuntimeToolHost(null);
+
+  const turns = [];
+  let coreReads = 0;
+  const fetchImpl = async (url) => {
+    if (String(url).includes("/api/core-agent")) coreReads += 1;
+    return Response.json({ ok: false }, { status: 404 });
+  };
+  const started = await startPairedDesktopRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    {
+      origins: { pay: ORIGIN, us: ORIGIN },
+      session: () => SESSION,
+      desktopToken: () => "",
+      fetch: fetchImpl,
+      observeTurn: (turn) => { turns.push(turn); },
+    },
+  );
+  open.push(started);
+  await started.started;
+  expect(turns).toEqual([]);
+  expect(coreReads).toBe(0);
+  expect(hostCalls).toBe(0);
+});
+
+it("does not post an unbound conversation when two tasks are waiting", async () => {
+  const desk = world("desktop-unbound@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  const desktopToken = paired.body.token;
+  async function allow(taskId) {
+    desk.clock.now += 1000;
+    const granted = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${taskId}.txt`,
+      decisionMode: "ask",
+    }, desk.auth, desk.clock.now);
+    expect(granted.status).toBe(200);
+  }
+  await allow(desk.first.id);
+  await allow(desk.second.id);
+  for (const taskId of [desk.first.id, desk.second.id]) {
+    desk.clock.now += 1000;
+    const waited = await handlePayRequest("POST", `/api/core-agent/tasks/${taskId}/dispatch`, {
+      capabilityId: "desktop-runtime",
+      action: "work",
+    }, desk.auth, desk.clock.now);
+    expect(waited.body.task.status).toBe("verifying");
+  }
+  const { fetchImpl, seen } = transport(desk);
+  const instance = await createLingqituRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    { origins: { pay: ORIGIN, us: ORIGIN }, session: () => SESSION, desktopToken: () => desktopToken, fetch: fetchImpl },
+  );
+  open.push({ instance, stop: () => undefined });
+  await instance.adapter.sendTurn({
+    threadId: "ordinary-chat",
+    text: "随便聊聊",
+    approvalMode: "full",
+    integrations: { custom: { notes: { command: process.execPath, args: [desk.script], env: {} } } },
+  });
+  await expect.poll(() => seen.some((entry) => entry.method === "GET" && entry.path === "/api/core-agent")).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(seen.some((entry) => entry.path.includes("/evidence"))).toBe(false);
+  expect(seen.some((entry) => entry.path.endsWith("/desktop-turn"))).toBe(false);
+}, 30_000);
+
+it("does not open or write back a task after it is cancelled", async () => {
+  const desk = world("desktop-cancel@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  const desktopToken = paired.body.token;
+  const turns = [];
+  desk.clock.now += 1000;
+  const granted = await handlePayRequest("POST", "/api/core-agent/grants", {
+    capability: "desktop-runtime", action: "work", resourceScope: `tasks/${desk.first.id}.txt`, decisionMode: "full",
+  }, desk.auth, desk.clock.now);
+  expect(granted.status).toBe(200);
+  desk.clock.now += 1000;
+  await handlePayRequest("POST", "/api/core-agent/grants", {
+    capability: "desktop-runtime", action: "work", resourceScope: `tasks/${desk.second.id}.txt`, decisionMode: "full",
+  }, desk.auth, desk.clock.now);
+  desk.clock.now += 1000;
+  const first = await handlePayRequest("POST", `/api/core-agent/tasks/${desk.first.id}/dispatch`, {
+    capabilityId: "desktop-runtime", action: "work",
+  }, desk.auth, desk.clock.now);
+  expect(first.body.execution.records.map((row) => row.kind)).toEqual(["dispatched"]);
+  desk.clock.now += 1000;
+  await handlePayRequest("POST", `/api/core-agent/tasks/${desk.second.id}/dispatch`, {
+    capabilityId: "desktop-runtime", action: "work",
+  }, desk.auth, desk.clock.now);
+  desk.clock.now += 1000;
+  const cancelled = await handlePayRequest("POST", `/api/core-agent/tasks/${desk.second.id}/cancel`, {}, desk.auth, desk.clock.now);
+  expect(cancelled.body.task.status).toBe("cancelled");
+
+  const { fetchImpl, seen } = transport(desk);
+  const wrapped = async (url, init) => {
+    const target = new URL(String(url));
+    if (target.pathname === "/api/cloud/harness") {
+      desk.clock.now += 1000;
+      await handlePayRequest("POST", `/api/core-agent/tasks/${desk.first.id}/cancel`, {}, desk.auth, desk.clock.now);
+    }
+    return fetchImpl(url, init);
+  };
+  const started = await startPairedDesktopRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    {
+      origins: { pay: ORIGIN, us: ORIGIN },
+      session: () => SESSION,
+      desktopToken: () => desktopToken,
+      fetch: wrapped,
+      intervalMs: 60_000,
+      integrations: () => ({ custom: { notes: { command: process.execPath, args: [desk.script], env: {} } } }),
+      observeTurn: (turn) => { turns.push(turn.companyTask.taskId); },
+    },
+  );
+  open.push(started);
+  await started.started;
+  await expect.poll(() => seen.some((entry) => entry.path.endsWith("/settle"))).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(turns).toEqual([desk.first.id]);
+  expect(seen.some((entry) => entry.path.includes("/evidence"))).toBe(false);
+  expect(seen.some((entry) => entry.path.includes(desk.second.id) && entry.path.endsWith("/desktop-turn"))).toBe(false);
+  const tree = await handlePayRequest("GET", "/api/core-agent", {}, `Bearer ${desktopToken}`, desk.clock.now);
+  const tasks = tree.body.coreAgent.goals.flatMap((goal) => goal.tasks);
+  const kept = tasks.find((row) => row.id === desk.first.id);
+  const dropped = tasks.find((row) => row.id === desk.second.id);
+  expect(kept.status).toBe("cancelled");
+  expect(kept.execution.verified).toBe(false);
+  expect(kept.execution.records.map((row) => row.kind)).toEqual(["dispatched", "turn_opened"]);
+  expect(dropped.status).toBe("cancelled");
+  expect(dropped.execution.records.map((row) => row.kind)).toEqual(["dispatched"]);
+}, 30_000);
+
+it("records a failed desktop turn without accepting the task", async () => {
+  const desk = world("desktop-fail@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  const desktopToken = paired.body.token;
+  let hostCalls = 0;
+  desk.clock.now += 1000;
+  await handlePayRequest("POST", "/api/core-agent/grants", {
+    capability: "desktop-runtime", action: "work", resourceScope: `tasks/${desk.first.id}.txt`, decisionMode: "full",
+  }, desk.auth, desk.clock.now);
+  desk.clock.now += 1000;
+  const waited = await handlePayRequest("POST", `/api/core-agent/tasks/${desk.first.id}/dispatch`, {
+    capabilityId: "desktop-runtime", action: "work",
+  }, desk.auth, desk.clock.now);
+  expect(waited.body.execution.records.map((row) => row.kind)).toEqual(["dispatched"]);
+  expect(waited.body.task.status).toBe("verifying");
+  setRuntimeToolHost(async () => {
+    hostCalls += 1;
+    return { evidence: { okToolCalls: 1, commands: 1, filesChanged: ["notes/invented.txt"] } };
+  });
+
+  const { fetchImpl, seen } = transport(desk, "fail");
+  const started = await startPairedDesktopRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    {
+      origins: { pay: ORIGIN, us: ORIGIN },
+      session: () => SESSION,
+      desktopToken: () => desktopToken,
+      fetch: fetchImpl,
+      intervalMs: 60_000,
+      integrations: () => ({ custom: { notes: { command: process.execPath, args: [desk.script], env: {} } } }),
+    },
+  );
+  open.push(started);
+  await started.started;
+  await expect.poll(() => seen.some((entry) => entry.path.endsWith("/desktop-turn") && entry.body.event === "failed")).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(seen.some((entry) => entry.path.includes("/evidence"))).toBe(false);
+  expect(hostCalls).toBe(0);
+  const tree = await handlePayRequest("GET", "/api/core-agent", {}, `Bearer ${desktopToken}`, desk.clock.now);
+  const task = tree.body.coreAgent.goals.flatMap((goal) => goal.tasks).find((row) => row.id === desk.first.id);
+  expect(task.status).toBe("verifying");
+  expect(task.execution.verified).toBe(false);
+  expect(task.execution.records.map((row) => row.kind)).toEqual(["dispatched", "turn_opened", "turn_failed"]);
+}, 30_000);
