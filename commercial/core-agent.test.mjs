@@ -519,6 +519,8 @@ test("criteria are optional and versioned, and a sentence is not a pass", () => 
   assert.equal(done.body.task.status, "completed");
   assert.equal(done.body.task.criteria, undefined);
   assert.equal(done.body.task.doneWhen, sentence);
+  assert.equal(done.body.task.acceptance.outcome, "no_criteria");
+  assert.equal(done.body.task.acceptance.items.length, 0);
 
   const rejected = routeCoreAgent("POST", "/api/core-agent/goals", {
     title: "坏目标", description: "不该留下", successCriteria: "不该留下",
@@ -562,6 +564,9 @@ test("criteria are optional and versioned, and a sentence is not a pass", () => 
   assert.equal(made.body.task.criteria.passed, undefined);
   assert.equal(made.body.task.accepted, undefined);
   assert.equal(made.body.task.criteria.criteria[2].config.passed, true);
+  assert.equal(made.body.task.acceptance.computed, true);
+  assert.equal(made.body.task.acceptance.outcome, "incomplete");
+  assert.equal(made.body.task.acceptance.items.every((item) => item.result !== "passed"), true);
   const same = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
     action: "edit",
     criteria: { schemaVersion: 1, revision: 99, criteria: made.body.task.criteria.criteria },
@@ -574,6 +579,8 @@ test("criteria are optional and versioned, and a sentence is not a pass", () => 
   assert.equal(titled.body.task.criteria.revision, 1);
   assert.equal(titled.body.task.doneWhen, sentence);
   assert.equal(titled.body.task.status, "ready");
+  assert.notEqual(titled.body.task.acceptance.outcome, "completed");
+  assert.equal(titled.body.task.acceptance.items.every((item) => item.result !== "passed"), true);
   assert.deepEqual(titled.body.task.criteria.criteria[0], files);
   const bumped = routeCoreAgent("POST", `/api/core-agent/tasks/${made.body.task.id}`, {
     action: "edit",
@@ -603,6 +610,7 @@ test("criteria are optional and versioned, and a sentence is not a pass", () => 
   const finished = routeCoreAgent("POST", `/api/core-agent/tasks/${oldTask.id}`, { action: "complete" }, user, tables, 14);
   assert.equal(finished.body.task.status, "completed");
   assert.equal(finished.body.task.criteria, undefined);
+  assert.equal(finished.body.task.acceptance.outcome, "no_criteria");
 
   const kept = routeCoreAgent("POST", `/api/core-agent/goals/${plain.body.goal.id}/tasks`, {
     title: "留下条件", brief: "说明", doneWhen: "有来源",
@@ -610,6 +618,8 @@ test("criteria are optional and versioned, and a sentence is not a pass", () => 
   }, user, tables, 15);
   assert.equal(kept.body.task.status, "ready");
   assert.equal(kept.body.task.criteria.revision, 1);
+  assert.equal(kept.body.task.acceptance.outcome, "needs_review");
+  assert.equal(kept.body.task.acceptance.items[0].result, "inconclusive");
   const stored = tables.coreTasks.get(kept.body.task.id);
   stored.criteria = { schemaVersion: 1, revision: 5, passed: true, criteria: [{ id: "x", type: "nope", description: "x", required: true, config: {} }] };
   stored.status = "ready";
@@ -623,4 +633,5 @@ test("criteria are optional and versioned, and a sentence is not a pass", () => 
   const completed = routeCoreAgent("POST", `/api/core-agent/tasks/${kept.body.task.id}`, { action: "complete" }, user, tables, 17);
   assert.equal(completed.body.task.status, "completed");
   assert.equal(completed.body.task.criteria, undefined);
+  assert.equal(completed.body.task.acceptance.outcome, "no_criteria");
 });

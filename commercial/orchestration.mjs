@@ -1034,7 +1034,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
     desktopId: account.desktopId,
     turn: dispatchTurn(tables, task, issued),
   });
-  const clean = combineEvidence(counts, observation);
+  const clean = combineEvidence(counts, observation, issued.evidence);
   issued.evidence = clean;
   issued.runtimeStatus = view.status;
   issued.verified = verified;

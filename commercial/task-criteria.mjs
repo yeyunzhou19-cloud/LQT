@@ -1,5 +1,5 @@
 /** Versioned task criteria, the dispatch snapshot, and desktop observations beside evidence counts.
- * Criteria are optional. A missing or illegal value is no structured criteria, not a pass.
+ * Criteria are optional. A missing, empty, or illegal value is no structured criteria, not a pass.
  * `doneWhen` is not read here. Revision is assigned on write. A client cannot choose it.
  * An observation keeps tool rows `{ itemId, ok, name }` and cleaned relative paths.
  * Client criterion, runtime, turn, and source fields are dropped. Source is the paired desktop. */
@@ -93,6 +93,7 @@ export function readCriteriaInput(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return FAIL;
   if (Object.hasOwn(value, "schemaVersion") && value.schemaVersion !== 1) return FAIL;
   if (!Array.isArray(value.criteria)) return FAIL;
+  if (value.criteria.length === 0) return FAIL;
   if (value.criteria.length > MAX_CRITERIA) return TOO_MANY;
   const criteria = [];
   const seen = new Set();
@@ -121,9 +122,15 @@ function watermarkOf(value) {
   return Number.isInteger(value) && value > 0 ? value : 0;
 }
 
+function carriedRevision(criteria) {
+  if (!criteria || typeof criteria !== "object" || Array.isArray(criteria)) return 0;
+  if (criteria.schemaVersion !== 1) return 0;
+  return watermarkOf(criteria.revision);
+}
+
 /** The highest revision this task has already assigned, including one kept after criteria were cleared. */
 export function criteriaWatermark(value, criteria) {
-  return Math.max(watermarkOf(value), storedCriteria(criteria)?.revision ?? 0);
+  return Math.max(watermarkOf(value), storedCriteria(criteria)?.revision ?? 0, carriedRevision(criteria));
 }
 
 /** Keep the stored revision when the list is unchanged. Otherwise assign the next revision.
@@ -131,7 +138,7 @@ export function criteriaWatermark(value, criteria) {
 export function applyCriteria(existing, read, watermark = 0) {
   if (read.status) return read;
   const prior = storedCriteria(existing);
-  const floor = Math.max(prior?.revision ?? 0, watermarkOf(watermark));
+  const floor = Math.max(prior?.revision ?? 0, watermarkOf(watermark), carriedRevision(existing));
   if (read.absent) return { absent: true, watermark: floor };
   if (read.clear) return { clear: true, watermark: floor };
   if (prior && contentKey(prior.criteria) === contentKey(read.criteria)) {
@@ -245,12 +252,21 @@ export function desktopObservation(body, context) {
   return record;
 }
 
-/** Counts stay as `hostEvidence` returned them. An observation is added only when the desktop had one. */
-export function combineEvidence(counts, observation) {
-  const clean = observation ? serverObservations([observation]) : [];
-  if (!clean.length) return counts ?? null;
-  if (!counts) return { toolCalls: 0, okToolCalls: 0, commands: 0, filesChanged: [], observations: clean };
-  return { ...counts, observations: clean };
+const OBSERVATION_CAP = 20;
+
+function keptObservations(prior, observation) {
+  const rows = serverObservations(prior?.observations);
+  const added = observation ? serverObservations([observation]) : [];
+  const all = rows.concat(added);
+  return all.length > OBSERVATION_CAP ? all.slice(all.length - OBSERVATION_CAP) : all;
+}
+
+/** Counts stay as `hostEvidence` returned them. Server observations append; a later write does not drop an earlier one. */
+export function combineEvidence(counts, observation, prior) {
+  const observations = keptObservations(prior, observation);
+  if (!observations.length) return counts ?? null;
+  if (!counts) return { toolCalls: 0, okToolCalls: 0, commands: 0, filesChanged: [], observations };
+  return { ...counts, observations };
 }
 
 /** Count view unchanged when the stored evidence has no server observation. */

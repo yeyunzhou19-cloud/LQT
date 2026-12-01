@@ -36,7 +36,13 @@ test("a client revision is ignored, and illegal criteria are not stored as a pas
   assert.equal(readCriteriaInput({ schemaVersion: 2, criteria: [files] }).status, 400);
   assert.equal(readCriteriaInput({ criteria: [files, files] }).status, 400);
   assert.equal(readCriteriaInput({ criteria: [{ ...files, type: "passed" }] }).status, 400);
+  assert.equal(readCriteriaInput({ criteria: [] }).status, 400);
+  assert.equal(readCriteriaInput({ schemaVersion: 1, passed: true, criteria: [] }).status, 400);
   assert.equal(storedCriteria({ schemaVersion: 1, revision: 3, passed: true, criteria: [{ ...files, type: "nope" }] }), null);
+  assert.equal(storedCriteria({ schemaVersion: 1, revision: 4, criteria: [] }), null);
+  const emptied = { schemaVersion: 1, revision: 4, criteria: [] };
+  assert.equal(applyCriteria(emptied, readCriteriaInput({ criteria: [files] })).criteria.revision, 5);
+  assert.equal(applyCriteria(created.criteria, readCriteriaInput({ criteria: [] }), created.watermark).status, 400);
   assert.equal(storedCriteria(undefined), null);
 });
 
@@ -80,6 +86,42 @@ test("a desktop observation keeps server identity and drops client links", () =>
   const counts = { toolCalls: 0, okToolCalls: 1, commands: 2, filesChanged: [] };
   assert.equal(combineEvidence(counts, null), counts);
   assert.deepEqual(combineEvidence(counts, observation).observations, [observation]);
+  const again = { ...observation, tools: [{ itemId: "t2", ok: false, name: "edit" }], filesChanged: ["notes/b.txt"] };
+  const planted = {
+    source: "desktop",
+    criterionId: "files",
+    passed: true,
+    tools: [{ itemId: "forged", ok: true, name: "fake" }],
+    filesChanged: ["notes/forged.txt"],
+  };
+  const kept = combineEvidence(
+    { toolCalls: 1, okToolCalls: 3, commands: 0, filesChanged: ["notes/b.txt"] },
+    again,
+    { ...counts, observations: [observation, planted] },
+  );
+  assert.equal(kept.okToolCalls, 3);
+  assert.deepEqual(kept.filesChanged, ["notes/b.txt"]);
+  assert.deepEqual(kept.observations.map((item) => item.tools[0].itemId), ["t1", "t2"]);
+  assert.equal(kept.observations[0].criteriaRevision, observation.criteriaRevision);
+  assert.equal(kept.observations[1].dispatchId, observation.dispatchId);
+  assert.equal(kept.observations[1].runtimeAssignmentId, observation.runtimeAssignmentId);
+  assert.equal(kept.observations[1].source, "desktop");
+  assert.equal(JSON.stringify(kept).includes("forged"), false);
+  assert.equal(JSON.stringify(kept).includes("criterionId"), false);
+  const countedOnly = combineEvidence(
+    { toolCalls: 0, okToolCalls: 1, commands: 0, filesChanged: [] },
+    null,
+    { observations: [observation] },
+  );
+  assert.equal(countedOnly.okToolCalls, 1);
+  assert.equal(countedOnly.observations.length, 1);
+  let prior = null;
+  for (let index = 0; index < 21; index += 1) {
+    prior = combineEvidence(counts, { ...observation, tools: [{ itemId: `n${index}`, ok: true, name: "write" }] }, prior);
+  }
+  assert.equal(prior.observations.length, 20);
+  assert.equal(prior.observations[0].tools[0].itemId, "n1");
+  assert.equal(prior.observations[19].tools[0].itemId, "n20");
   assert.equal(attachObservations(null, { observations: [observation] }), null);
   assert.equal(serverObservations([{ ...observation, source: "model", criterionId: "files" }]).length, 0);
 });
