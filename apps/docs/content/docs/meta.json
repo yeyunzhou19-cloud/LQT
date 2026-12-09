@@ -1,0 +1,17 @@
+{
+  "title": "lingqitu",
+  "root": true,
+  "pages": [
+    "index",
+    "getting-started",
+    "features",
+    "providers",
+    "computers",
+    "connected-apps",
+    "mobile",
+    "self-hosting",
+    "security",
+    "troubleshooting",
+    "contributing"
+  ]
+}

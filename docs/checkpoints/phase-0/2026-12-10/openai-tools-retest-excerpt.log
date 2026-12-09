@@ -1,0 +1,8 @@
+ ✓ server/openai-tools.e2e.test.ts (3 tests) 26111ms
+   ✓ openaiCompat runs structured MCP calls through real harness approval and continuation, preserving text and cancellation 9065ms
+   ✓ groq runs structured MCP calls through real harness approval and continuation, preserving text and cancellation 8467ms
+   ✓ meta runs structured MCP calls through real harness approval and continuation, preserving text and cancellation 8577ms
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Duration  27.99s (transform 989ms, setup 640ms, import 1.03s, tests 26.11s, environment 0ms)

@@ -1,0 +1,43 @@
+{
+  "head": "b1d111fb9b3a1f9d62c8d77a608a5b9510e50d2a",
+  "auditedAt": "2026-12-09T17:23:18.537Z",
+  "trackedCount": 7567,
+  "matchingCount": 7565,
+  "missingCount": 0,
+  "differentCount": 2,
+  "missing": [],
+  "different": [
+    {
+      "path": "server/desktop-runtime-turns.test.ts",
+      "expectedBlob": "909382c94293565f39e2a75da271f05fd862c38b",
+      "actualBlob": "5f15dc6cdbb054fcc7b2a00b8bbaba777327708a",
+      "bytes": 22451
+    },
+    {
+      "path": "server/drivers/lingqitu.test.ts",
+      "expectedBlob": "45b48bea45db7db936a1e49b02020d15206b0783",
+      "actualBlob": "86c41e6252336f63c21323b572b48f262913b943",
+      "bytes": 23444
+    }
+  ],
+  "untrackedByHeadCount": 0,
+  "untrackedByHead": [],
+  "protectedResults": {
+    "server/drivers/lingqitu.test.ts": {
+      "expected": "86c41e6252336f63c21323b572b48f262913b943",
+      "actual": "86c41e6252336f63c21323b572b48f262913b943",
+      "unchanged": true
+    },
+    "server/desktop-runtime-turns.test.ts": {
+      "expected": "5f15dc6cdbb054fcc7b2a00b8bbaba777327708a",
+      "actual": "5f15dc6cdbb054fcc7b2a00b8bbaba777327708a",
+      "unchanged": true
+    },
+    "pnpm-lock.yaml": {
+      "expected": "30fc148b41c691ba486b2b6c36eb3a66e2d5a6ce",
+      "actual": "30fc148b41c691ba486b2b6c36eb3a66e2d5a6ce",
+      "unchanged": true
+    }
+  },
+  "comparisonMethod": "Direct Git Blob SHA-1 comparison between the fixed HEAD tree and actual files; Git metadata and installed dependencies excluded from extra-file enumeration."
+}

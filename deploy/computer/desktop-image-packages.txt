@@ -1,0 +1,11 @@
+xorg
+xfce4
+xfce4-session
+dbus-x11
+scrot
+xdotool
+ffmpeg
+novnc
+websockify
+firefox
+aliyun-assist

@@ -1,0 +1,39 @@
+export function resetDesktopEvidence(): void;
+
+export function desktopSessionToken(value: unknown): string;
+
+export function companyPayOrigin(value: unknown): string;
+
+export function companyTaskTurnAllowed(action: unknown): boolean;
+
+export function boundDesktopTask(threadId: string): { taskId: string; action: string } | null;
+
+export function bindDesktopRuntimeTask(threadId: string, task: { taskId?: unknown; action?: unknown }): boolean;
+
+export function noteRuntimeEvent(threadId: string, event: object): void;
+
+export function noteRuntimeFiles(threadId: string, files: readonly string[]): void;
+
+export function observedToolFiles(name: string, args: unknown): string[];
+
+export function evidenceFromObservation(observation: unknown): {
+  toolCalls: number;
+  okToolCalls: number;
+  commands: number;
+  filesChanged?: string[];
+} | null;
+
+export function reportRuntimeEvidence(input: {
+  token?: unknown;
+  payOrigin?: unknown;
+  fetchImpl?: typeof fetch;
+  taskId?: unknown;
+  action?: unknown;
+  observation?: unknown;
+}): Promise<{ ok: boolean; sent: boolean; status?: number; reason?: string; message?: string }>;
+
+export function flushDesktopTurn(threadId: string, transport: {
+  token?: unknown;
+  payOrigin?: unknown;
+  fetchImpl?: typeof fetch;
+}): Promise<{ ok: boolean; sent: boolean; status?: number; reason?: string; message?: string }>;

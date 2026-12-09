@@ -1,0 +1,58 @@
+{
+  "algorithm": "SHA-256",
+  "note": "Hashes identify original evidence retained only in the local backup. The referenced originals are not published in this checkpoint.",
+  "files": {
+    "source-recovery-retest/openai-tools-retest.log": {
+      "bytes": 1883,
+      "sha256": "52be2597fdd4dfe7a852bd066c0f068d157fd052ae2c546d1ee2eb3c7b733941"
+    },
+    "source-recovery-retest/test-evidence/groq-server.log": {
+      "bytes": 2326,
+      "sha256": "4d4e7fc1804cf0db821930f4828d419d7624172e81682dc9d66317d925ad419e"
+    },
+    "source-recovery-retest/test-evidence/groq-tools.json": {
+      "bytes": 114402,
+      "sha256": "eb372a59be492ef5c5df537b7e1aef096628e8d0638c42f24fc9f67da7482ba5"
+    },
+    "source-recovery-retest/test-evidence/meta-server.log": {
+      "bytes": 2326,
+      "sha256": "7ca0a5b7e19afad5f9e43ea2870405a8e8cf3e8cc67c9b25b7264359da1a54d1"
+    },
+    "source-recovery-retest/test-evidence/meta-tools.json": {
+      "bytes": 114390,
+      "sha256": "ad7afe444c3b02cfba8b9fa632edcd67b3f9faeed796e756d20531c045885474"
+    },
+    "source-recovery-retest/test-evidence/openaiCompat-server.log": {
+      "bytes": 2525,
+      "sha256": "a99ef5da4bee560ad02da856ab2af039a1bab883f03e6a70bec8363c1ac57174"
+    },
+    "source-recovery-retest/test-evidence/openaiCompat-tools.json": {
+      "bytes": 131208,
+      "sha256": "db267e33e66a7c951ecd118b71685f14205ed9533ef14c2952eed63e6d0d344c"
+    },
+    "source-recovery-retest/tool-execution-summary.json": {
+      "bytes": 5380,
+      "sha256": "5e0bd54fb0f1c1b1c62669b80837ecbb9f83d0018d761f592fb8b362af55dd4a"
+    },
+    "source-recovery-retest/vitest-results.json": {
+      "bytes": 1778,
+      "sha256": "40dcd1af1ddf59485c7902fe814cf1683671743ae9928facf28b5d842b8985dd"
+    },
+    "source-recovery-retest/worktree-audit.json": {
+      "bytes": 700859,
+      "sha256": "cec9f0e89428d1c90fa9dc3736458e0182821c9877d9fb7a0cb9f0ea0a01ae56"
+    },
+    "offline-startup-diagnosis/REPORT.md": {
+      "sha256": "d6f15b29f730850f9b4d5afdbdbbad70b1d35bd71a403acce205c9d9f713ae35",
+      "bytes": 6094
+    },
+    "offline-startup-diagnosis/missing-tracked-files.json": {
+      "sha256": "86eb30332b98de89436572edba874f8500cc826cf67d46afe87daa714a63c3e4",
+      "bytes": 93282
+    },
+    "offline-startup-diagnosis/openai-tools-original-rerun.log": {
+      "sha256": "6894df5f92b7e90460ca198c4822c3ec8669003b33f8dd0afaf708c42f71d3b9",
+      "bytes": 3209
+    }
+  }
+}

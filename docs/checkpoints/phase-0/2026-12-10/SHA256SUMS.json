@@ -1,0 +1,42 @@
+{
+  "algorithm": "SHA-256",
+  "files": {
+    "missing-files.json": {
+      "bytes": 93283,
+      "sha256": "6b6b8f96278a961ad2e321f9b6c5b893aee265278b31a945a0e250b3eecf1ae7"
+    },
+    "node-runtime.md": {
+      "bytes": 676,
+      "sha256": "e14ce94d82e35620017da9806c27b235aa93aebd95277746ea5fdbde2d6910f1"
+    },
+    "openai-tools-retest-excerpt.log": {
+      "bytes": 590,
+      "sha256": "74f7d27ce18bcfe31e69ae37c2c0549b2d192a9343c081965c262073f5d7a607"
+    },
+    "original-evidence-sha256.json": {
+      "bytes": 2425,
+      "sha256": "831b28cc6697a001d3987faee0b47c4b35d5aaa76d4a0ab2ce4d56cff4f8aa95"
+    },
+    "provider-tests.md": {
+      "bytes": 1004,
+      "sha256": "0d33d33c9861bb8bf6991b93454d5b043e75ec827338635c15596c476e12d106"
+    },
+    "README.md": {
+      "bytes": 1070,
+      "sha256": "ad9392d8b669511b9b51a2c078433393a3ba9324d919d12e3baf5f20a38517bf"
+    },
+    "recovery-report.md": {
+      "bytes": 1334,
+      "sha256": "6d84b216bb7ba821ad22cdb7251ddb41e0ec407bcde218152db7786baffc4832"
+    },
+    "SECURITY_REVIEW.md": {
+      "bytes": 811,
+      "sha256": "6b702e795b0e958a3ec4c78d564e139f672be91e8abd6e965332c38185a8ab6b"
+    },
+    "worktree-differences.json": {
+      "bytes": 1496,
+      "sha256": "a41d314ee03aa057276c3599aa25cf8fdb42a0aa161813f2bbd61ee353903339"
+    }
+  },
+  "fileCount": 9
+}

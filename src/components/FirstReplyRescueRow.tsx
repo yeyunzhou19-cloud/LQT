@@ -1,0 +1,32 @@
+import { Info } from "lucide-react";
+import { useAiSwitchRow } from "@/lib/ai-switch";
+import { t } from "@/lib/i18n";
+import { useLiveTurn } from "@/lib/stop-turn";
+import { useStore } from "@/state/store";
+import type { FirstReplyRescue } from "../../shared/first-reply-rescue";
+
+/** A first reply that has not come: who is waiting on which AI, and two ways out. A quiet notice, never an error; it
+ * goes once the AI starts answering, and keeps no live buttons once its own turn is no longer the one running.
+ * `text` is the row's stored sentence, for a bot this client no longer has; `at` is when the row was posted. */
+export function FirstReplyRescueRow({ rescue, text, at }: { rescue: FirstReplyRescue; text: string; at: number }) {
+  const { state } = useStore();
+  const seen = useLiveTurn(rescue.threadId);
+  const bot = state.bots.find((candidate) => candidate.id === rescue.botId);
+  const task = bot?.tasks?.find((candidate) => candidate.threadId === rescue.threadId);
+  const group = rescue.groupId ? state.groups.find((candidate) => candidate.id === rescue.groupId) : undefined;
+  const busy = rescue.groupId ? group?.busyBotId === rescue.botId : Boolean(task ? task.busy : bot?.threadId === rescue.threadId && bot.busy);
+  const startedAt = rescue.groupId ? group?.turnStartedAt : task?.turnStartedAt;
+  // The row's own turn: the one this client saw start, or (it saw none, as after a reload) one running since before the row.
+  const live = !rescue.settled && !rescue.over && busy && (seen !== undefined ? seen === rescue.turnId : startedAt == null || startedAt <= at);
+  useAiSwitchRow({ threadId: rescue.threadId, turnId: rescue.turnId, live });
+  if (rescue.settled) return null;
+  const ai = state.instances.find((instance) => instance.instanceId === rescue.instanceId)?.displayName || rescue.ai;
+  return (
+    <div role="status" data-first-reply-rescue className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">
+      <span className="flex min-w-0 items-start gap-2">
+        <Info size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+        <span className="min-w-0 break-words">{bot ? t(rescue.over ? "chat.rescue.over" : "chat.rescue.waiting", { bot: bot.name, ai }) : text}</span>
+      </span>
+    </div>
+  );
+}

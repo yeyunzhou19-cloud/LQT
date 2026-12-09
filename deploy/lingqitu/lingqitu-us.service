@@ -1,0 +1,28 @@
+# US runtime. The us.vgyryo.com site in Caddy reverse-proxies to 127.0.0.1:${LINGQITU_US_PORT}.
+[Unit]
+Description=灵启途 US runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lingqitu
+Group=lingqitu
+EnvironmentFile=/etc/lingqitu/us.env
+ExecStart=/usr/bin/node /opt/lingqitu/current/commercial/us/server.mjs
+Restart=on-failure
+RestartSec=2
+StateDirectory=lingqitu
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
