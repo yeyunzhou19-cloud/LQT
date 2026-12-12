@@ -175,6 +175,31 @@
 
 交付物：一组允许、拒绝、撤销的审计样本。样本不含密钥和对话正文。
 
+#### 2026-12-13 授权内自主决定实施记录
+
+本次对照分支是 `feat/stage5-autonomous-decisions`，基于阶段 4 的 PR #77（head `82a52e5c2fa911e424544673f238a30413a85827`），环境为 Node `24.24.0`、pnpm `10.33.0`。PR #74、#75、#76、#77 均未合并，本分支没有修改 `main`。
+
+动手前在 GitHub 检索了 agent 授权策略引擎与 human-in-the-loop 审批组件两个方向。检索结果多为小规模概念验证项目、其他语言实现，或会整体替换 LQT 现有 `authorization.mjs`／`nod.mjs`／审批模式模型的框架，按复用约定评估许可证与适配性后均未引入。本次复用仓库已有的 `evaluatePolicy`、`decideNod`、`matchingGrant`、`grantRevoked`、`writeAudit`、`runDispatch` 与运行时 `tightenHandoff`，只新增自主决定这一层。
+
+实现范围：
+
+- `POST /api/core-agent/goals/:goalId/decide`：Core Agent 在一个 active 或 paused 目标上自主选下一步。它只从该任务 scope 上仍然有效的授权中选择能力与动作（同 scope 最新一条 live grant），没有授权、授权过期、能力不可用或离线时停下；任务保持 ready，不产生派发，也不建审批 hold。
+- 授权内的一步经 `evaluatePolicy` 校验后复用 `runDispatch` 派发，审批级别经 `tightenHandoff` 收紧、从不放宽；决定与派发共用同一 correlationId。一次 decide 只推进一步，`follow` 关闭。
+- 花钱、对外发送和删除三类高风险动作，即使授权 decisionMode 为 full 也停下等人点头：不执行、不改任务状态、不产生派发；审计 decision 为 `needs_approval` 并按既有规则产生邮件通知。完全访问不被当成这三类动作的点头。
+- 撤销后的重放不执行：没有更新的 live grant 时，revoked grant 使 decide 返回 403，审计 decision 为 `revoked`；重新授权后才可再次决定并派发。过期授权按「还没有授权」停下。模型回复形状不能替 Core Agent 做决定，decide 与 dispatch 一样拒绝模型请求体。
+- 每个决定写一条 actorRef 为 `core-agent:<agentId>` 的审计行，decision 为 `allowed`／`needs_approval`／`blocked`／`refused`／`revoked`。`GET /api/core-agent/decisions` 返回该账户的允许、拒绝、撤销与停止样本；样本只含既有审计字段，不含密钥和对话正文，账户之间隔离。
+- 决定只在 ready 任务上发生；goal 不可变或没有可决定的下一步时返回 done，不写审计行。
+
+检查记录：
+
+- `node --test commercial/core-decide.test.mjs`：4 项全部通过。覆盖授权内派发与 allowed 样本、三类高风险动作 full 授权仍停下、撤销后重放在多个后续时间点持续拒绝且重新授权后恢复、过期授权重新要求授权、无授权要求授权、离线能力不报完成、模型回复拒绝、账户隔离与样本字段不含任务正文。
+- 聚焦回归：`node --test commercial/orchestration.test.mjs commercial/authorization.test.mjs commercial/core-agent.test.mjs commercial/core-plan.test.mjs commercial/memory.test.mjs commercial/task-criteria.test.mjs commercial/task-acceptance.test.mjs commercial/task-state.test.mjs commercial/core-export.test.mjs commercial/acceptance-1.0.test.mjs`：45 项全部通过。
+- 既定 Runtime 生命周期回归（`server/core-dispatch.test.ts`、`server/runtime/store.test.ts`、`server/desktop-runtime-turns.test.ts`、`server/runtime/runtime.test.ts`、`server/runtime/scenarios.test.ts`）：130 项全部通过。
+- `pnpm test:site`：214 项中 213 通过、0 失败、1 项因 PostgreSQL 不可达跳过；`core-decide.test.mjs` 已加入该固定入口。入口无失败不等于真实 Runtime、桌面／云联动或 1.0 产品场景已客观验收。
+- `pnpm lint`：0 warnings、0 errors。
+
+明确未做项：本次没有跨能力的自主规划（只从已授权动作中选择，不替用户选定能力），没有主动触发（decide 由 API 调用驱动，没有新增任何对外主动动作或定时跟进），没有实现阶段 6 的持续跟进与阶段 7 的 1.0 产品验收；失败经验粒度、Thread 目标上下文共享等未决问题仍按 OPEN_QUESTIONS.md 保持未决。本记录只证明授权内自主决定、停止与审计样本的局部检查，不把阶段 5 写成完整产品链已经验收。
+
 ### 阶段 6：长期持续跟进
 
 **【1.0 要求】** 任务：长期目标在单次任务之后继续被负责。失败、阻塞和需要用户决定的点会再次出现在用户面前。主动跟进的触发仍按未决问题处理，没有答案之前不增加新的对外主动动作。
