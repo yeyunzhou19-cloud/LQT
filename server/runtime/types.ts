@@ -23,7 +23,7 @@ export interface Requester {
   kind: RequesterKind;
   /** The bot whose turn or run asked (absent for a person or an external runtime). */
   botId?: string;
-  /** The conversation the result returns to (absent for a person or an external runtime). */
+  /** The conversation the result returns to (absent for an external runtime). */
   threadId?: string;
   /** The routine run or the external runtime's own reference. */
   runId?: string;
@@ -362,6 +362,7 @@ export interface LiveEdge {
   sourceBotId: string;
   targetBotId: string;
   state: "queued" | "running" | "needs_input" | "waiting";
+  threadId: string;
   groupId?: string;
 }
 
