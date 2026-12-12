@@ -138,6 +138,30 @@
 
 交付物：记忆种类对照表，标明哪些已在代码里、哪些仍是研究项，以及一组纠正和过期的检查记录。
 
+#### 2026-12-13 长期记忆接入新对话实施记录
+
+本次对照分支是 `feat/stage4-memory-continuity`，基于阶段 3 最终树 `55c79aac48bb46c91c0a4e9732faa8f49ad8312f`，环境为 Node `24.24.0`、pnpm `10.33.0`。PR #74、#75、#76 均未合并，本分支没有修改 `main`。
+
+动手前扩大了 GitHub 复用检索，查看了 TypeScript agent memory 项目以及 DeepChat 的记忆类型和更新测试。外部项目包含向量检索、嵌入式存储、生命周期和派生关系等更大架构，不能直接套进 LQT 的账户隔离、goal 范围和 pay 快照；本次没有引入新记忆框架。实际复用的是仓库已有的 `memoryContext`、`memories` 路由和 hosted converse 记忆格式，只把已有格式函数抽出复用。
+
+实现范围：
+
+- 普通 `POST /api/chat` 原来只发送当前 Thread 的消息。现在调用现有 `memoryContext`，把该账户当前可用的用户级记忆临时拼入最新用户消息，再发送给现有 lk666 路由。记忆不作为新的指令，不写入 `conversations` 的用户／助手消息记录，不改变计费、模型路由或 Core Agent 创建逻辑。
+- 普通新对话使用空 goal 范围，因此项目记忆仍只由带明确 goalId 的任务型 hosted converse 召回。本次没有决定不同 Thread 是否共享同一目标上下文，也没有给聊天 API 新增 goal 绑定。
+- 新对话继续使用账户已有的 Core Agent，不因 conversationId 改变而创建第二个身份。纠正后的内容进入后续模型请求，旧文本只留在 invalid 历史；过期、直接否定冲突中被 blocked、已停用、其他 goal 项目范围和其他账户的记忆不进入该请求。密钥形态内容仍由现有路由拒绝。
+- 目标任务完成后，项目 progress 记忆继续挂在原 goal；完成 goal 的用户动作不删除该记忆。没有把聊天日志当成长期记忆，也没有把次数型「已核对」改称能力记忆或结构化验收。
+- [MEMORY_AND_CONTINUITY.md](../product/MEMORY_AND_CONTINUITY.md) 新增记忆种类对照表，区分代码已实现、只有能力目录和仍属研究项的内容；同时按当前 `core-export.mjs` 更正了 schemaVersion 2 已携带 criteria 和清洗后桌面观察的旧文档描述。Bot Markdown 记忆与商业层记忆仍未合并。
+
+隔离检查记录：
+
+- `node --test commercial/memory.test.mjs commercial/hosted-converse.test.mjs commercial/pay/server.test.mjs`：51 项全部通过。新对话验收使用两个不同 conversationId、一次新登录 token、同一 coreAgentId 和 mock fetch；第一次请求含旧推断，纠正后第二次请求只含新内容，不含旧文本、过期、冲突、停用、项目级、其他账户和密钥测试文本。读取第二次对话存档只有用户原话与助手回复，没有注入的记忆。
+- 目标完成保留检查使用独立内存表：由 completed 任务和 verified runtime dispatch 形成项目记忆后，执行 goal complete，记忆仍存在，并只在原 goal 的 `memoryContext` 中可用。该检查与既有真实命令验收测试分别证明各自环节，不合并写成完整产品验收。
+- Core Agent／计划／验收／导出／Runtime 接入／记忆等聚焦回归：38 项全部通过。既定 Runtime 生命周期 5 个 Vitest 文件共 130 项全部通过。
+- `pnpm test:site`：210 项中 207 通过、2 失败、1 项因 PostgreSQL 不可达跳过。失败仍是 `commercial/acceptance-1.0.test.mjs` scenario A 第 263 行和 scenario B 第 499 行，均为期望 `verified=true`、实际 `false`，与阶段 2／3 已记录的基线失败一致；本次没有声称全站测试通过。
+- `pnpm lint`：0 warnings、0 errors。
+
+明确未做项：没有合并 Bot 文件记忆，没有回答无日期信息变旧、失败经验粒度或 Thread 目标上下文共享问题，没有实现能力与工具长期记忆类型，也没有实现阶段 5—7。这里证明的是普通 hosted 新对话的限定召回链路和上述局部检查，不等于所有 Thread、Runtime 和真实产品场景已经客观验收。
+
 ### 阶段 5：授权内的自主决定
 
 **【1.0 要求】** 任务：在已经授予的范围内，Core Agent 可以选择下一步。范围外、高风险和被撤销的动作停下来。

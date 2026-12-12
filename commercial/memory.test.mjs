@@ -8,7 +8,7 @@ import { writeAudit } from "./authorization.mjs";
 import { forgetCoreAgent, routeCoreAgent } from "./core-agent.mjs";
 import { listUsableMemories, memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { forgetOrchestration } from "./orchestration.mjs";
-import { handlePay, handlePayRequest, savePayState } from "./pay/server.mjs";
+import { credit, handleDomesticChat, handlePay, handlePayRequest, savePayState } from "./pay/server.mjs";
 import { purgeRetained } from "./retention.mjs";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -454,4 +454,104 @@ test("deleting an account keeps audit, task history, and the backup for seven da
   assert.equal(tables.coreAudit.has("audit-gone"), false);
   assert.equal(tables.coreBackups.has(backup.id), false);
   assert.equal(routeCoreAgent("GET", "/api/core-agent", {}, other, tables, 23).body.coreAgent.goals[0].title, "别人的目标");
+});
+
+test("a new hosted conversation recalls only the corrected user memory on the same core agent", async () => {
+  const owner = signUp("memory-new-chat@b.c");
+  const other = signUp("memory-new-chat-other@b.c");
+  const auth = `Bearer ${owner.body.token}`;
+  const otherAuth = `Bearer ${other.body.token}`;
+  credit(owner.body.user.id, 2, clock);
+
+  const original = handlePay("POST", "/api/core-agent/memories", {
+    type: "preference", content: "喜欢深夜工作", sourceType: "inference", scope: "user",
+  }, auth, clock);
+  const expired = handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "这个季度在上海", sourceType: "user", scope: "user", validUntil: new Date(clock - 1).toISOString(),
+  }, auth, clock);
+  const disabled = handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "已停用的背景", sourceType: "user", scope: "user",
+  }, auth, clock);
+  handlePay("POST", `/api/core-agent/memories/${disabled.body.memory.id}`, { action: "disable" }, auth, clock);
+  const conflictA = handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "喜欢茶", sourceType: "inference", scope: "user",
+  }, auth, clock);
+  const conflictB = handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "不喜欢茶", sourceType: "inference", scope: "user",
+  }, auth, clock);
+  const managed = handlePay("GET", "/api/core-agent/memories", {}, auth, clock).body.memories;
+  assert.equal(managed.find((row) => row.id === conflictA.body.memory.id).blocked, true);
+  assert.equal(managed.find((row) => row.id === conflictB.body.memory.id).blocked, true);
+  const goal = handlePay("POST", "/api/core-agent/goals", goalInput(), auth, clock);
+  handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "项目截止周五", sourceType: "user", scope: "project", scopeRef: goal.body.goal.id,
+  }, auth, clock);
+  handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "别人喜欢咖啡", sourceType: "user", scope: "user",
+  }, otherAuth, clock);
+  const agentId = handlePay("GET", "/api/core-agent", {}, auth, clock).body.coreAgent.id;
+  assert.equal(original.body.memory.coreAgentId, agentId);
+  assert.equal(expired.body.memory.expired, true);
+
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    seen.push(JSON.parse(init.body));
+    return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "好" }] }) };
+  };
+  const env = { LINGQITU_LK666_KEY: "fixture-lk666-key" };
+  const before = await handleDomesticChat("POST", "/api/chat", { message: "先按原记忆回答" }, auth, clock, { env, fetchImpl });
+  assert.equal(before.status, 200);
+  assert.equal(JSON.stringify(seen[0]).includes("喜欢深夜工作"), true);
+
+  const corrected = handlePay("POST", `/api/core-agent/memories/${original.body.memory.id}`, {
+    action: "edit", content: "工作时间是上午", type: "preference", sourceType: "user",
+  }, auth, clock + 1);
+  assert.equal(corrected.status, 200);
+  assert.equal(corrected.body.memory.history[0].content, "喜欢深夜工作");
+  assert.equal(corrected.body.memory.history[0].status, "invalid");
+  const secret = handlePay("POST", "/api/core-agent/memories", {
+    type: "fact", content: "password=hunter2", sourceType: "user", scope: "user",
+  }, auth, clock + 1);
+  assert.equal(secret.status, 400);
+  const login = handlePay("POST", "/api/auth/login", { email: "memory-new-chat@b.c", password: "long-enough" }, "", clock + 1);
+  const secondAuth = `Bearer ${login.body.token}`;
+  assert.notEqual(login.body.token, owner.body.token);
+  assert.equal(handlePay("GET", "/api/core-agent", {}, secondAuth, clock + 1).body.coreAgent.id, agentId);
+
+  const after = await handleDomesticChat("POST", "/api/chat", { message: "新对话里怎么安排？" }, secondAuth, clock + 1, { env, fetchImpl });
+  assert.equal(after.status, 200);
+  assert.notEqual(after.body.conversationId, before.body.conversationId);
+  const packed = JSON.stringify(seen[1]);
+  assert.equal(packed.includes("工作时间是上午"), true);
+  assert.equal(packed.includes("新对话里怎么安排？"), true);
+  for (const excluded of ["喜欢深夜工作", "这个季度在上海", "已停用的背景", "喜欢茶", "不喜欢茶", "项目截止周五", "别人喜欢咖啡", "hunter2", "fixture-lk666-key"]) {
+    assert.equal(packed.includes(excluded), false, excluded);
+  }
+  const stored = await handleDomesticChat("GET", `/api/conversations/${after.body.conversationId}`, {}, secondAuth, clock + 1);
+  assert.deepEqual(stored.body.conversation.messages.map((row) => row.content), ["新对话里怎么安排？", "好"]);
+});
+
+test("completing a goal keeps its verified project memory on that goal", () => {
+  const user = { id: crypto.randomUUID() };
+  const tables = {
+    coreAgents: new Map(), goals: new Map(), milestones: new Map(), coreTasks: new Map(),
+    coreDispatches: new Map(), coreMemories: new Map(), conversations: new Map(),
+  };
+  const made = routeCoreAgent("POST", "/api/core-agent/goals", goalInput({
+    tasks: [{ title: "读取材料", brief: "读取隔离材料", doneWhen: "真实读取结果满足条件" }],
+  }), user, tables, 1);
+  const task = made.body.goal.tasks[0];
+  tables.coreTasks.get(task.id).status = "completed";
+  tables.coreDispatches.set("dispatch-complete", {
+    id: "dispatch-complete", taskId: task.id, ownerUserId: user.id, issuedBy: "runtime", verified: true,
+    createdAt: new Date(2).toISOString(),
+  });
+  const memory = rememberVerifiedResult(tables, tables.coreTasks.get(task.id), { summary: "read", okToolCalls: 1 }, 3);
+  assert.equal(memory.scopeRef, made.body.goal.id);
+  const completed = routeCoreAgent("POST", `/api/core-agent/goals/${made.body.goal.id}`, { action: "complete" }, user, tables, 4);
+  assert.equal(completed.status, 200);
+  assert.equal(completed.body.goal.status, "completed");
+  assert.equal(tables.coreMemories.get(memory.id).content, memory.content);
+  assert.equal(memoryContext(tables, user.id, made.body.goal.id, 5).some((row) => row.id === memory.id), true);
+  assert.equal(memoryContext(tables, user.id, crypto.randomUUID(), 5).some((row) => row.id === memory.id), false);
 });
