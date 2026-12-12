@@ -16,12 +16,7 @@ function clip(value) {
   return [...text].slice(0, FIELD).join("");
 }
 
-function promptOf({ brief, doneWhen, memories }) {
-  const parts = [];
-  const task = clip(brief);
-  const done = clip(doneWhen);
-  if (task) parts.push(`任务说明：${task}`);
-  if (done) parts.push(`完成条件：${done}`);
+export function memoryPrompt(memories) {
   const lines = [];
   for (const row of Array.isArray(memories) ? memories : []) {
     const text = clip(row?.content);
@@ -29,7 +24,17 @@ function promptOf({ brief, doneWhen, memories }) {
     lines.push(text);
     if (lines.length >= MEMORY_LIMIT) break;
   }
-  if (lines.length) parts.push(`相关记忆：\n${lines.join("\n")}`);
+  return lines.join("\n");
+}
+
+function promptOf({ brief, doneWhen, memories }) {
+  const parts = [];
+  const task = clip(brief);
+  const done = clip(doneWhen);
+  if (task) parts.push(`任务说明：${task}`);
+  if (done) parts.push(`完成条件：${done}`);
+  const recalled = memoryPrompt(memories);
+  if (recalled) parts.push(`相关记忆：\n${recalled}`);
   return parts.join("\n\n");
 }
 

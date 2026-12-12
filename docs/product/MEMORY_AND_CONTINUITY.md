@@ -33,11 +33,25 @@
 
 **【当前代码实现（已核对）】** 路由在 `/api/core-agent/memories`。GET 列出记忆。GET `/usable` 只列出仍可用的。POST 可以创建。对单条的 POST 动作包括 delete、disable、enable、edit。导出走 `memoriesForExport`，由 `commercial/core-export.mjs` 放进 schemaVersion 2 的 `memories`。导出会丢掉密钥形态的内容和来源。过期、停用和不再当事实的状态会被标明。
 
-**【当前代码实现（已核对）】** `memoryContext` 最多取 40 条可用记忆，范围是用户级，或 `scopeRef` 等于当前 goal 的项目级。`rememberVerifiedResult` 在任务已经 `completed` 时写一条项目 progress。文案来自证据的 `summary`（read 或 delete）或次数（工具、命令、变更文件）。没有这些材料就不写。模型正文不是它的来源。目标下未取消、未归档的任务都处于 completed 且存在 `issuedBy === "runtime"` 并且 `verified === true` 的派发时，它再写一条关于目标的 progress。
+**【当前代码实现（已核对）】** `memoryContext` 最多取 40 条可用记忆，范围是用户级，或 `scopeRef` 等于当前 goal 的项目级。普通 `POST /api/chat` 使用空 goal 范围，只把该账户当前可用的用户级记忆临时拼进模型请求；这些记忆不作为新指令，也不写入聊天消息记录。新 conversationId 不需要新建 Core Agent。目标任务型 hosted converse 继续按 task 的 goalId 召回用户级和该 goal 的项目级记忆。`rememberVerifiedResult` 在任务已经 `completed` 时写一条项目 progress。文案来自证据的 `summary`（read 或 delete）或次数（工具、命令、变更文件）。没有这些材料就不写。模型正文不是它的来源。目标下未取消、未归档的任务都处于 completed 且存在 `issuedBy === "runtime"` 并且 `verified === true` 的派发时，它再写一条关于目标的 progress。
 
 **【待确认】** 结构化验收不把调用次数当成条件通过。`rememberVerifiedResult` 却可以把次数写成「执行证据已核对」。两条路径同时在 `471f0a6d`。用户看到的「已核对」指哪一条，待确认。
 
 **【当前代码实现（已核对）】** `TYPES` 没有单独的能力类型或工具类型。能力清单在 `commercial/capability-registry.mjs`，那是调度用的目录，不是 `coreMemories` 里的一种记忆。因此「能力与工具记忆」作为记忆种类，本次不能说已经实现。目录本身是在场的。
+
+## 记忆种类对照表
+
+| 种类或横切要求 | 当前代码里的位置 | 状态与边界 |
+| --- | --- | --- |
+| 用户事实记忆 | `coreMemories` 的 `fact`，用户或项目范围 | 已有存储、来源、置信度、纠正、过期、冲突、管理和导出；普通新对话只召回用户范围。 |
+| 偏好记忆 | `coreMemories` 的 `preference` | 已有同上行为；纠正后的内容可进入同一 Core Agent 的新 hosted 对话。 |
+| 目标与任务记忆 | `goals`、`milestones`、`coreTasks`，以及项目范围的 `decision`／`progress` | 目标与任务本体已有独立存储；任务或目标完成后对应项目记忆不删除。不能据此宣称所有 Thread 共享目标上下文。 |
+| 执行经验记忆 | 项目范围的 `progress`，来源可为内部 `verified` | 已有由已完成任务和证据写 progress 的窄路径；失败经验的粒度仍未决，次数型「已核对」不表示结构化验收通过。 |
+| 能力与工具记忆 | `commercial/capability-registry.mjs` | 只有调度能力目录在场，不是长期记忆类型；作为记忆的研究项仍未完成，目录不扩大权限。 |
+| 来源、置信度、更新时间 | `sourceType`、`sourceRef`、`confidence`、`createdAt`、`updatedAt` | 已有字段和路由校验；用户路由不能伪造 `verified`。 |
+| 冲突、过期、纠正 | `govern`、`validUntil`、`history` | 已有直接否定冲突、到期排除和旧文本 invalid 历史；无日期的信息变旧仍未决。 |
+| 查看、编辑、导出、删除 | `/api/core-agent/memories`、`commercial/core-export.mjs` | 已有账户隔离的管理与导出；密钥形态内容拒绝写入，导出再次过滤。 |
+| Bot Markdown 记忆 | `MEMORY.md`、`memory/` 主题文件，见 [docs/memory.md](../memory.md) | 独立系统，商业层拒绝直接提升为全局事实；是否并入仍未决。 |
 
 ## 当前代码里的 Bot 记忆
 
@@ -55,7 +69,7 @@
 
 **【1.0 要求】** 用户能够查看、编辑、导出和删除自己的记忆。导出里的身份、目标和任务要能对上同一个 core agent。密钥不能出现在导出里。
 
-**【当前代码实现（已核对）】** 查看、编辑、删除和导出的路由或函数如上。导出的任务字段不含 `criteria`，派发字段不含观察。所以导出今天可以带走身份、目标和任务的一部分，不能被说成已经带走验收条件。
+**【当前代码实现（已核对）】** 查看、编辑、删除和导出的路由或函数如上。schemaVersion 2 导出任务的结构化 `criteria`、验收状态、状态语义和清洗后的证据，也导出派发的条件快照与服务器已规范化的桌面观察；模型正文、事件正文和凭证不导出。它能带走身份、目标、任务和这些已列明字段，但不能被说成完整本地备份。
 
 **【调查事实/待验证线索】** #59 的标题是登录后可以导出主助理的身份、目标和任务记录。标题与 `core-export.mjs` 的存在相符。本次没有登录网页点击导出。
 
