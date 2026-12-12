@@ -66,6 +66,29 @@
 
 交付物：一份语义对照，以及一组对照该语义的检查。导出和备份是否纳入 `criteria` 与观察，要在这份对照里做出有兼容说明的决定；在决定之前保持未决，不能悄悄丢字段，也不能悄悄改旧客户端。
 
+#### 2026-12-13 状态语义实施记录
+
+本次对照分支是 `feat/stage2-status-semantics`，基于阶段 1 的 PR #74（head `3166f0905b64d23445afdd7f0b018410847a816d`），环境为 Node `24.24.0`、pnpm `10.33.0`。
+
+语义对照已落成代码，在 `commercial/task-state.mjs`，任务视图经 `stateSemantics` 字段同机携带四组互相不替代的含义：
+
+- 任务生命周期（`task.status`）：`ready` 可派发、`running` 已派发没有可核验终态、`verifying` 执行到终态但验收未完成、`waiting_approval` 等人确认、`completed` 只表示生命周期关闭、`failed`、`cancelled` 等。「任务 completed」不等于「客观验收通过」。
+- Runtime assignment（`runtime.status`）：`queued`／`running`／`needs_input`／`completed`／`failed` 等。「Runtime completed」只表示执行到终态，不等于验收通过。
+- 验收结果（`acceptance.outcome`）：`completed` 表示当前 revision 的结构化条件全部由对齐证据通过；`no_criteria` 表示没有可计算条件，不能表示客观验收；`incomplete`／`partially_completed`／`needs_review`／`criteria_changed` 各表示证据不足、部分通过、待人复核、证据绑在旧 revision。
+- 完成依据（`completion.basis`）：`none` 未关闭；`structured_acceptance` 由当前条件结构化验收关闭，只有它 `verified` 为真；`legacy_execution_counts` 是无结构化条件的旧路径，只说明观察到执行证据并关闭任务，不说明客观验收；`user_marked_completed` 是用户动作关闭；`unverified_completion` 是现有记录无法解释的关闭。
+
+旧次数路径的行为变化：`commercial/orchestration.mjs` 中无结构化条件且观察到执行证据的任务仍然关闭生命周期（`performed=true`、`status=completed`、`sideEffect=done`、可走下一步），但 `dispatch.verified` 与 `execution.verified` 一律为 `false`，不再写入 verified 记忆；恢复路径同样只能把这种记录恢复为 `legacy_execution_counts`，不能恢复成 verified。进程失败仍映射为任务 `failed`，不保持 running。
+
+导出与备份决定（含兼容说明）：`commercial/core-export.mjs` 维持 `schemaVersion: 2` 不变，只做追加，旧客户端可忽略新字段。任务的条件 `criteria` 与 `criteriaWatermark`、计算的 `acceptance`、`stateSemantics`，派发的 `criteriaSnapshot` 与清洗后的 `evidence` 纳入导出；命令证据只导出已清洗的 `command`／`exitCode`／`stdout`（凭证形状命令整条去掉，stdout 里的授权头、私钥、口令赋值打码）；桌面观察只导出服务器已规范化的工具行与相对路径；模型文本、事件正文、凭证不导出。完整本地备份仍保留服务器中的原始结构化记录。任务条件被清空后，视图和导出都不携带 `criteriaWatermark`，revision 烧毁下限只留在存储行内由 `applyCriteria` 执行。该策略以导出包的 `evidencePolicy` 字段书面固定。
+
+对照语义的检查：
+
+- `node --test commercial/task-state.test.mjs commercial/orchestration.test.mjs commercial/task-acceptance.test.mjs commercial/core-export.test.mjs commercial/task-criteria.test.mjs commercial/core-agent.test.mjs`：26 项全部通过，覆盖四组含义互相不替代、无条件旧路径标为 `legacy_execution_counts` 且 `verified=false`、手动完成与无法解释完成不算验收、导出携带新字段且凭证形状内容不泄漏。
+- `node --test --test-name-pattern='stage 1' commercial/orchestration.test.mjs`：阶段 1 真实命令样本回归通过，`completion.basis` 为 `structured_acceptance`。
+- `npx vitest run server/core-dispatch.test.ts server/runtime/store.test.ts server/desktop-runtime-turns.test.ts server/runtime/runtime.test.ts server/runtime/scenarios.test.ts`：5 个文件 130 项全部通过；其中桌面次数路径断言已按新语义改为任务关闭、`verified=false`、依据 `legacy_execution_counts`。
+
+本次只统一状态语义并固定导出策略；阶段 3 到阶段 7 不能因此记为完成。全量 Vitest 基线、完整 typecheck、`broker:test` 既有失败、Electron 既有失败与旧线索的状态同阶段 1 记录，本次未改变。
+
 ### 阶段 3：Core Agent 的目标理解与规划
 
 **【1.0 要求】** 任务：用户给出长期目标后，Core Agent 形成可查看的计划和任务拆分。拆分规则在 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) 有答案之前，用显式、可撤销的计划，不把自动拆分写成不可更改的事实。
