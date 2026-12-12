@@ -157,7 +157,8 @@
 - `node --test commercial/memory.test.mjs commercial/hosted-converse.test.mjs commercial/pay/server.test.mjs`：51 项全部通过。新对话验收使用两个不同 conversationId、一次新登录 token、同一 coreAgentId 和 mock fetch；第一次请求含旧推断，纠正后第二次请求只含新内容，不含旧文本、过期、冲突、停用、项目级、其他账户和密钥测试文本。读取第二次对话存档只有用户原话与助手回复，没有注入的记忆。
 - 目标完成保留检查使用独立内存表：由 completed 任务和 verified runtime dispatch 形成项目记忆后，执行 goal complete，记忆仍存在，并只在原 goal 的 `memoryContext` 中可用。该检查与既有真实命令验收测试分别证明各自环节，不合并写成完整产品验收。
 - Core Agent／计划／验收／导出／Runtime 接入／记忆等聚焦回归：38 项全部通过。既定 Runtime 生命周期 5 个 Vitest 文件共 130 项全部通过。
-- `pnpm test:site`：210 项中 207 通过、2 失败、1 项因 PostgreSQL 不可达跳过。失败仍是 `commercial/acceptance-1.0.test.mjs` scenario A 第 263 行和 scenario B 第 499 行，均为期望 `verified=true`、实际 `false`，与阶段 2／3 已记录的基线失败一致；本次没有声称全站测试通过。
+- 复核 `commercial/acceptance-1.0.test.mjs` 的两个既有失败后，确认它们仍要求无结构化条件的 spend 次数路径返回 `verified=true` 并写入 verified 项目记忆，与阶段 2 已实现的语义冲突。本次复用 `commercial/orchestration.test.mjs` 的既有断言，只把这两个场景对齐为 `acceptance.outcome=no_criteria`、`completion.basis=legacy_execution_counts`、`verified=false`，并明确该路径不写 verified 项目记忆；没有修改生产代码或放宽结构化验收。验收、编排、状态语义、导出和记忆聚焦回归共 25 项全部通过。
+- 最新 `pnpm test:site`：210 项中 209 通过、0 失败、1 项因 PostgreSQL 不可达跳过。这表示固定站点测试入口当前无失败，不等于真实 Runtime、桌面／云联动或 1.0 产品场景已经客观验收。
 - `pnpm lint`：0 warnings、0 errors。
 
 明确未做项：没有合并 Bot 文件记忆，没有回答无日期信息变旧、失败经验粒度或 Thread 目标上下文共享问题，没有实现能力与工具长期记忆类型，也没有实现阶段 5—7。这里证明的是普通 hosted 新对话的限定召回链路和上述局部检查，不等于所有 Thread、Runtime 和真实产品场景已经客观验收。

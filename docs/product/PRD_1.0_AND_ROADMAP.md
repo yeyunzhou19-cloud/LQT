@@ -83,7 +83,7 @@
 
 **【1.0 要求】** 失败与异常：条件内容非法时拒绝写入。已经落库的非法值在加载时丢掉，不能被当成已通过。条件改版之后，旧观察不能证明新条件。客户端不能自己指定 revision。
 
-**【当前代码实现（已核对）】** 上述状态规则和 `no_criteria` 行为能在 `commercial/core-agent.mjs`、`commercial/task-criteria.mjs`、`commercial/task-acceptance.mjs` 的文件头和函数里对上。导出字段名单仍不包含 `criteria`。见工程状态文档。
+**【当前代码实现（已核对）】** 上述状态规则和 `no_criteria` 行为能在 `commercial/core-agent.mjs`、`commercial/task-criteria.mjs`、`commercial/task-acceptance.mjs` 的文件头和函数里对上。schemaVersion 2 核心导出已包含任务 `criteria`、验收状态、状态语义、派发条件快照和清洗后的证据与桌面观察；它不是完整本地备份。见工程状态文档。
 
 ## 模块 4：自主决策与授权
 
@@ -168,5 +168,4 @@
 | 6 | 长期目标在单次任务之后继续被负责。失败不会显示成仍在运行或已经完成。 |
 | 7 | 用「帮我长期负责某件事情。」做产品化验收。每一步都有证据。 |
 
-这些阶段都还没有完成记录。未完成的工程项见 [ENGINEERING_STATUS_2026-12-04.md](../engineering/ENGINEERING_STATUS_2026-12-04.md)。
-
+这些阶段都还没有完成记录。未完成的工程项见 [ENGINEERING_STATUS_2026-12-04.md](ENGINEERING_STATUS_2026-12-04.md)。
