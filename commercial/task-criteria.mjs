@@ -1,278 +1,194 @@
-/** Versioned task criteria, the dispatch snapshot, and desktop observations beside evidence counts.
- * Criteria are optional. A missing, empty, or illegal value is no structured criteria, not a pass.
- * `doneWhen` is not read here. Revision is assigned on write. A client cannot choose it.
- * An observation keeps tool rows `{ itemId, ok, name }` and cleaned relative paths.
- * Client criterion, runtime, turn, and source fields are dropped. Source is the paired desktop. */
+import { createHash } from "node:crypto";
 
-const TYPES = new Set(["file_output", "command_execution", "external_state", "human_confirmation"]);
-const TURN_KIND = new Set(["dispatched", "turn_opened", "turn_failed"]);
-const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DESKTOP_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const SECRET = /token|secret|password|authorization|bearer|api[-_]?key/i;
-const TEXT_MAX = 4000;
+/** Structured completion criteria and privacy-limited desktop observation helpers. */
+export const CRITERIA_TYPES = ["file_output", "command_execution", "external_state", "human_confirmation"];
 const MAX_CRITERIA = 20;
-const CONFIG_CHARS = 4000;
-const CONFIG_DEPTH = 4;
-const FAIL = { status: 400, body: { ok: false, message: "验收条件不对。" } };
-const TOO_MANY = { status: 400, body: { ok: false, message: "验收条件太多了。" } };
+const MAX_FILES = 100;
+const MAX_OBSERVATIONS = 20;
+const TEXT_MAX = 4000;
+const SECRET = /token|secret|password|authorization|bearer|api[-_]?key/i;
+const AUTHORIZATION = /\bauthorization\s*:\s*[^\r\n]+/gi;
+const SECRET_ASSIGNMENT = /\b(token|secret|password|api[-_]?key|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
+const BEARER_VALUE = /\bbearer\s+[a-z0-9._~+/=-]{8,}/gi;
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gi;
 
-function uuid(value) {
-  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : "";
-}
+const text = (value, max = TEXT_MAX) => String(value ?? "").replaceAll("\0", "").trim().slice(0, max);
 
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") {
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+/** Relative, normalized project paths only. Raw absolute paths and traversal are discarded. */
+export function cleanRelativePaths(value) {
+  if (!Array.isArray(value)) return [];
+  const paths = [];
+  for (const item of value) {
+    if (typeof item !== "string" || item.includes("\0") || item.includes("\\")) continue;
+    const path = item.trim().replace(/^\.\//, "").replace(/\/+/g, "/");
+    if (!path || path.length > 500 || path.startsWith("/") || /^[A-Za-z]:/.test(path)) continue;
+    const parts = path.split("/");
+    if (parts.some((part) => !part || part === "." || part === "..")) continue;
+    if (!paths.includes(path)) paths.push(path);
+    if (paths.length >= MAX_FILES) break;
   }
-  return JSON.stringify(value);
+  return paths;
 }
 
-function contentKey(criteria) {
-  return canonical(criteria);
-}
-
-function copyValue(value, depth) {
-  if (value === null) return { ok: true, value: null };
-  if (typeof value === "string") {
-    if (value.length > 500) return { ok: false };
-    return { ok: true, value };
-  }
-  if (typeof value === "boolean") return { ok: true, value };
-  if (typeof value === "number") return Number.isFinite(value) ? { ok: true, value } : { ok: false };
-  if (Array.isArray(value)) {
-    if (depth > CONFIG_DEPTH || value.length > 40) return { ok: false };
-    const copy = [];
-    for (const item of value) {
-      const copied = copyValue(item, depth + 1);
-      if (!copied.ok) return copied;
-      copy.push(copied.value);
+export function cleanCommandResults(list) {
+  if (!Array.isArray(list)) return [];
+  const rows = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const command = typeof item.command === "string" ? item.command.trim() : "";
+    if (!command || command.length > 500 || SECRET.test(command) || command.includes("\0")) continue;
+    const row = { command };
+    if (Number.isInteger(item.exitCode)) row.exitCode = item.exitCode;
+    if (typeof item.stdout === "string") {
+      row.stdout = item.stdout.replaceAll("\0", "")
+        .replace(PRIVATE_KEY, "[redacted]")
+        .replace(AUTHORIZATION, "Authorization: [redacted]")
+        .replace(SECRET_ASSIGNMENT, (_match, key) => `${key}=[redacted]`)
+        .replace(BEARER_VALUE, "Bearer [redacted]")
+        .slice(0, TEXT_MAX);
     }
-    return { ok: true, value: copy };
+    if (!Object.hasOwn(row, "exitCode") && !Object.hasOwn(row, "stdout")) continue;
+    rows.push(row);
+    if (rows.length >= 20) break;
   }
-  if (typeof value === "object") return copyConfig(value, depth);
-  return { ok: false };
+  return rows;
 }
 
-function copyConfig(value, depth) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || depth > CONFIG_DEPTH) return { ok: false };
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return { ok: false };
-  const keys = Object.keys(value).sort();
-  if (keys.length > 40) return { ok: false };
-  const copy = {};
-  for (const key of keys) {
-    if (key === "__proto__" || key === "constructor" || key === "prototype" || key.length > 80) return { ok: false };
-    const copied = copyValue(value[key], depth + 1);
-    if (!copied.ok) return copied;
-    copy[key] = copied.value;
+function cleanExpected(type, value) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  if (type === "file_output") {
+    return { paths: cleanRelativePaths(source.paths ?? source.path ?? []) };
   }
-  if (JSON.stringify(copy).length > CONFIG_CHARS) return { ok: false };
-  return { ok: true, value: copy };
-}
-
-function readCriterion(item) {
-  if (!item || typeof item !== "object" || Array.isArray(item)) return null;
-  if (typeof item.id !== "string" || !ID.test(item.id)) return null;
-  if (!TYPES.has(item.type)) return null;
-  if (typeof item.description !== "string") return null;
-  const description = item.description.trim();
-  if (!description || [...description].length > TEXT_MAX) return null;
-  if (typeof item.required !== "boolean") return null;
-  const config = item.config === undefined ? { ok: true, value: {} } : copyConfig(item.config, 0);
-  if (!config.ok) return null;
-  return { id: item.id, type: item.type, description, required: item.required, config: config.value };
-}
-
-/** `absent` when the field was omitted. `clear` when the client sent null. Otherwise the normalized list. */
-export function readCriteriaInput(value) {
-  if (value === undefined) return { absent: true };
-  if (value === null) return { clear: true };
-  if (!value || typeof value !== "object" || Array.isArray(value)) return FAIL;
-  if (Object.hasOwn(value, "schemaVersion") && value.schemaVersion !== 1) return FAIL;
-  if (!Array.isArray(value.criteria)) return FAIL;
-  if (value.criteria.length === 0) return FAIL;
-  if (value.criteria.length > MAX_CRITERIA) return TOO_MANY;
-  const criteria = [];
-  const seen = new Set();
-  for (const item of value.criteria) {
-    const row = readCriterion(item);
-    if (!row) return FAIL;
-    const key = row.id.toLowerCase();
-    if (seen.has(key)) return FAIL;
-    seen.add(key);
-    criteria.push(row);
+  if (type === "command_execution") {
+    const expected = {};
+    if (Number.isInteger(source.exitCode) && source.exitCode >= 0 && source.exitCode <= 255) {
+      expected.exitCode = source.exitCode;
+    }
+    const stdout = text(source.stdoutContains ?? source.stdout ?? "", 1000);
+    if (stdout) expected.stdoutContains = stdout;
+    return expected;
   }
-  return { criteria };
-}
-
-/** A stored criteria object, or null when the row has none or the stored value is illegal. */
-export function storedCriteria(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  if (value.schemaVersion !== 1) return null;
-  if (!Number.isInteger(value.revision) || value.revision < 1) return null;
-  const read = readCriteriaInput({ schemaVersion: 1, criteria: value.criteria });
-  if (read.status || !read.criteria) return null;
-  return { schemaVersion: 1, revision: value.revision, criteria: structuredClone(read.criteria) };
-}
-
-function watermarkOf(value) {
-  return Number.isInteger(value) && value > 0 ? value : 0;
-}
-
-function carriedRevision(criteria) {
-  if (!criteria || typeof criteria !== "object" || Array.isArray(criteria)) return 0;
-  if (criteria.schemaVersion !== 1) return 0;
-  return watermarkOf(criteria.revision);
-}
-
-/** The highest revision this task has already assigned, including one kept after criteria were cleared. */
-export function criteriaWatermark(value, criteria) {
-  return Math.max(watermarkOf(value), storedCriteria(criteria)?.revision ?? 0, carriedRevision(criteria));
-}
-
-/** Keep the stored revision when the list is unchanged. Otherwise assign the next revision.
- * The watermark is not reset when criteria are cleared, so a later list cannot reuse an old revision. */
-export function applyCriteria(existing, read, watermark = 0) {
-  if (read.status) return read;
-  const prior = storedCriteria(existing);
-  const floor = Math.max(prior?.revision ?? 0, watermarkOf(watermark), carriedRevision(existing));
-  if (read.absent) return { absent: true, watermark: floor };
-  if (read.clear) return { clear: true, watermark: floor };
-  if (prior && contentKey(prior.criteria) === contentKey(read.criteria)) {
-    return { criteria: structuredClone(prior), watermark: prior.revision };
+  if (type === "external_state") {
+    return { key: text(source.key, 100), value: source.value === undefined ? null : source.value };
   }
-  const revision = floor + 1;
-  return { criteria: { schemaVersion: 1, revision, criteria: structuredClone(read.criteria) }, watermark: revision };
+  return {};
 }
 
-/** Copy of the task criteria to store on a dispatch row. Null when the task has none. */
+export function cleanCriteria(value) {
+  if (!Array.isArray(value) || value.length > MAX_CRITERIA) return [];
+  return value.map((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const type = text(item.type, 40).toLowerCase();
+    if (!CRITERIA_TYPES.includes(type)) return null;
+    return {
+      id: text(item.id || `criterion-${index + 1}`, 200),
+      type,
+      expected: cleanExpected(type, item.expected),
+      required: item.required !== false,
+    };
+  }).filter(Boolean);
+}
+
+export function stableCriteria(criteria) {
+  const normalized = cleanCriteria(criteria);
+  return JSON.stringify(normalized);
+}
+
+export function criteriaHash(criteria) {
+  return createHash("sha256").update(stableCriteria(criteria)).digest("hex");
+}
+
+/** Task.criteria is the current definition; a dispatch carries the exact immutable snapshot used. */
 export function criteriaSnapshot(value) {
-  return storedCriteria(value);
+  if (!value || typeof value !== "object") return null;
+  const criteria = cleanCriteria(value.criteria);
+  if (!criteria.length || !Number.isInteger(value.revision) || value.revision < 1) return null;
+  const hash = text(value.hash, 64);
+  return hash === criteriaHash(criteria) ? { criteria, revision: value.revision, hash } : null;
 }
 
-/** Relative paths kept on evidence. Absolute paths, parent segments, and secret-shaped names are dropped. */
-export function cleanRelativePaths(list) {
-  if (!Array.isArray(list)) return [];
-  const files = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const text = item.trim();
-    if (!text || text.length > 200 || text.startsWith("/") || text.includes("..") || text.includes("\\") || text.includes("\0")) continue;
-    if (SECRET.test(text)) continue;
-    files.push(text);
-    if (files.length >= 20) break;
-  }
-  return files;
+export function nextCriteria(value, previous) {
+  const criteria = cleanCriteria(value);
+  if (!criteria.length) return null;
+  const old = criteriaSnapshot(previous);
+  const revision = old && old.hash !== criteriaHash(criteria) ? old.revision + 1 : old?.revision ?? 1;
+  return { criteria, revision, hash: criteriaHash(criteria) };
 }
 
-function filterTools(list) {
-  if (!Array.isArray(list)) return [];
-  const tools = [];
-  const seen = new Set();
-  for (const tool of list) {
-    if (!tool || typeof tool !== "object" || Array.isArray(tool)) continue;
-    const itemId = typeof tool.itemId === "string" ? tool.itemId : "";
-    if (!itemId || itemId.length > 200 || typeof tool.ok !== "boolean" || seen.has(itemId)) continue;
-    seen.add(itemId);
-    const name = typeof tool.name === "string" ? tool.name.slice(0, 80) : "";
-    tools.push({ itemId, ok: tool.ok, name });
-    if (tools.length >= 100) break;
-  }
-  return tools;
+export function storedCriteria(value) {
+  return criteriaSnapshot(value);
 }
 
-function safeDesktopId(value) {
-  if (typeof value !== "string" || !DESKTOP_ID.test(value) || SECRET.test(value)) return "";
-  return value;
+export function dispatchCriteria(criteria) {
+  const snapshot = criteriaSnapshot(criteria);
+  return snapshot ? { criteriaSnapshot: snapshot } : {};
 }
 
-function cleanTurn(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  if (!TURN_KIND.has(value.kind) || typeof value.at !== "string" || !value.at || value.at.length > 40) return null;
-  return { kind: value.kind, at: value.at };
-}
-
-function normalizeObservation(item) {
-  if (!item || typeof item !== "object" || Array.isArray(item) || item.source !== "desktop") return null;
-  const dispatchId = uuid(item.dispatchId);
-  const runtimeAssignmentId = uuid(item.runtimeAssignmentId);
-  if (!dispatchId || !runtimeAssignmentId) return null;
-  const revision = item.criteriaRevision === null ? null : item.criteriaRevision;
-  if (revision !== null && (!Number.isInteger(revision) || revision < 1)) return null;
-  const tools = filterTools(item.tools);
-  const files = cleanRelativePaths(item.filesChanged);
-  if (!tools.length && !files.length) return null;
-  const record = { tools, filesChanged: files, dispatchId, runtimeAssignmentId, source: "desktop", criteriaRevision: revision };
-  if (item.criteriaSchemaVersion === 1 && revision !== null) record.criteriaSchemaVersion = 1;
-  const desktopId = safeDesktopId(item.desktopId);
-  if (desktopId) record.desktopId = desktopId;
-  const turn = cleanTurn(item.turn);
-  if (turn) record.turn = turn;
-  return record;
-}
-
-/** Observations already written by this server. Client-shaped rows are dropped. */
-export function serverObservations(list) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
-  for (const item of list) {
-    const clean = normalizeObservation(item);
-    if (clean) out.push(clean);
-    if (out.length >= 20) break;
-  }
-  return out;
-}
-
-/** One observation from a paired desktop. Body links and self-reported source are ignored. */
-export function desktopObservation(body, context) {
-  if (!context || context.surface !== "desktop") return null;
-  const dispatchId = uuid(context.dispatchId);
-  const runtimeAssignmentId = uuid(context.runtimeAssignmentId);
-  if (!dispatchId || !runtimeAssignmentId) return null;
-  const tools = filterTools(body?.tools);
-  const files = cleanRelativePaths(body?.filesChanged);
-  if (!tools.length && !files.length) return null;
-  const snapshot = storedCriteria(context.criteriaSnapshot);
-  const record = {
-    tools,
-    filesChanged: files,
-    dispatchId,
-    runtimeAssignmentId,
-    source: "desktop",
-    criteriaRevision: snapshot ? snapshot.revision : null,
+/** Only window/app metadata and relative paths cross this boundary. */
+export function desktopObservation(input = {}, root = "") {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const app = text(input.app, 120);
+  const title = text(input.title, 500);
+  const files = cleanRelativePaths(input.files);
+  if (!app && !title && !files.length) return null;
+  const projectRoot = text(root, 500);
+  return {
+    app,
+    title,
+    files,
+    observedAt: text(input.observedAt, 50) || new Date().toISOString(),
+    source: "desktop_observation",
+    ...(projectRoot ? { projectRoot } : {}),
   };
-  if (snapshot) record.criteriaSchemaVersion = snapshot.schemaVersion;
-  const desktopId = safeDesktopId(context.desktopId);
-  if (desktopId) record.desktopId = desktopId;
-  const turn = cleanTurn(context.turn);
-  if (turn) record.turn = turn;
-  return record;
 }
 
-const OBSERVATION_CAP = 20;
-
-function keptObservations(prior, observation) {
-  const rows = serverObservations(prior?.observations);
-  const added = observation ? serverObservations([observation]) : [];
-  const all = rows.concat(added);
-  return all.length > OBSERVATION_CAP ? all.slice(all.length - OBSERVATION_CAP) : all;
+/** Never copy raw screenshot, desktop title contents beyond its cap, or arbitrary app data. */
+export function sanitizeEvidence(evidence, root = "") {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return null;
+  const observation = desktopObservation({
+    app: evidence.app,
+    title: evidence.title,
+    files: evidence.files ?? evidence.filesChanged,
+    observedAt: evidence.observedAt,
+  }, root);
+  return observation;
 }
 
-/** Counts stay as `hostEvidence` returned them. Server observations append; a later write does not drop an earlier one. */
+export function keptObservations(evidence, observation) {
+  const old = Array.isArray(evidence?.observations) ? evidence.observations : [];
+  const current = observation ? [observation] : [];
+  return [...old, ...current].filter((item) => item && item.source === "desktop_observation")
+    .map((item) => desktopObservation(item, item.projectRoot))
+    .filter(Boolean).slice(-MAX_OBSERVATIONS);
+}
+
 export function combineEvidence(counts, observation, prior) {
   const observations = keptObservations(prior, observation);
-  if (!observations.length) return counts ?? null;
-  if (!counts) return { toolCalls: 0, okToolCalls: 0, commands: 0, filesChanged: [], observations };
-  return { ...counts, observations };
+  const priorResults = cleanCommandResults(prior?.commandResults);
+  const currentResults = cleanCommandResults(counts?.commandResults);
+  const commandResults = currentResults.length ? currentResults : priorResults;
+  if (!observations.length && !commandResults.length) return counts ?? null;
+  const base = counts
+    ? { ...counts }
+    : { toolCalls: 0, okToolCalls: 0, commands: 0, filesChanged: [] };
+  if (!cleanCommandResults(base.commandResults).length && commandResults.length) {
+    base.commandResults = commandResults;
+  }
+  if (observations.length) base.observations = observations;
+  return base;
 }
 
-/** Count view unchanged when the stored evidence has no server observation. */
-export function attachObservations(counts, evidence) {
-  if (!counts) return null;
-  const observations = serverObservations(evidence?.observations);
-  if (!observations.length) return counts;
-  return { ...counts, observations };
+export function attachObservations(dispatch, observation) {
+  if (!dispatch || !observation) return dispatch;
+  const evidence = combineEvidence(dispatch.evidence ?? {}, observation, dispatch.evidence);
+  dispatch.evidence = evidence;
+  return dispatch;
+}
+
+export function usableObservations(dispatch, current) {
+  const snapshot = criteriaSnapshot(dispatch?.criteriaSnapshot);
+  if (!snapshot || !current || snapshot.revision !== current.revision || snapshot.hash !== current.hash) return [];
+  const observations = Array.isArray(dispatch?.evidence?.observations) ? dispatch.evidence.observations : [];
+  return observations.map((item) => desktopObservation(item, item.projectRoot)).filter(Boolean)
+    .map((item) => ({ ...item, dispatchId: dispatch.id, id: `${dispatch.id}:${item.observedAt}` }));
 }
