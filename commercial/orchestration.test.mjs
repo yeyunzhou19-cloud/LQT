@@ -446,7 +446,9 @@ test("real evidence completes a task, thin evidence does not, and a reply still 
     assert.equal(done.body.performed, true);
     assert.equal(done.body.task.status, "completed");
     assert.equal(done.body.task.acceptance.outcome, "no_criteria");
-    assert.equal(done.body.execution.verified, true);
+    assert.equal(done.body.execution.verified, false);
+    assert.equal(done.body.task.stateSemantics.completion.basis, "legacy_execution_counts");
+    assert.equal(done.body.task.stateSemantics.completion.verified, false);
     assert.equal(done.body.execution.evidence.okToolCalls, 2);
     assert.equal(done.body.execution.evidence.observations, undefined);
     assert.deepEqual(done.body.execution.evidence.filesChanged, ["notes/week.txt"]);
@@ -602,9 +604,11 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
       okToolCalls: 1, commands: 2,
     }, desktop, tables, 6);
     assert.equal(counted.body.performed, true);
-    assert.equal(counted.body.execution.verified, true);
+    assert.equal(counted.body.execution.verified, false);
     assert.equal(counted.body.task.status, "completed");
     assert.equal(counted.body.task.acceptance.outcome, "no_criteria");
+    assert.equal(counted.body.task.stateSemantics.completion.basis, "legacy_execution_counts");
+    assert.equal(counted.body.task.stateSemantics.completion.verified, false);
     assert.deepEqual(counted.body.execution.evidence, {
       toolCalls: 0, okToolCalls: 1, commands: 2, filesChanged: [],
     });
@@ -1011,6 +1015,9 @@ test("stage 1 persists a real command result, accepts its revision, and only the
     assert.equal(settled.body.task.acceptance.outcome, "completed");
     assert.equal(settled.body.task.acceptance.criteria.revision, 1);
     assert.equal(settled.body.task.acceptance.evidence.used, 1);
+    assert.equal(settled.body.task.stateSemantics.runtime.status, "completed");
+    assert.equal(settled.body.task.stateSemantics.completion.basis, "structured_acceptance");
+    assert.equal(settled.body.task.stateSemantics.completion.verified, true);
     const dispatch = [...tables.coreDispatches.values()].find((row) => row.taskId === task.id && row.issuedBy === "runtime");
     assert.ok(dispatch);
     assert.equal(dispatch.criteriaSnapshot.revision, 1);
