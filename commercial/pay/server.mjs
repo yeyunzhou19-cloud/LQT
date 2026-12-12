@@ -723,7 +723,7 @@ function alipayNotify(body, key, now, paymentsOpen) {
   if (String(body.total_amount ?? "") !== String(order.amount ?? "")) return { status: 200, body: "failure", type: "text" };
   const pack = PACKAGES.find((item) => item.id === order.packageId);
   const user = usersById.get(order.accountId);
-  if (!user || !pack || !Number.isInteger(pack.quota)) return { status: 200, body: "failure", type: "text" };
+  if (!user || !pack || !Number.isInteger(pack.quota) || pack.quota <= 0) return { status: 200, body: "failure", type: "text" };
   if (pack.kind === "monthly" && !Number.isInteger(pack.expiresAt)) return { status: 200, body: "failure", type: "text" };
   order.status = "paid";
   order.paidAt = new Date(now).toISOString();
@@ -1330,7 +1330,6 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
   const orderMatch = path.match(/^\/api\/orders\/([^/]+)$/);
   if (method === "GET" && orderMatch) {
     const user = userFrom(authorization);
-    if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     const order = orders.get(decodeURIComponent(orderMatch[1]));
     if (!user || !order || order.accountId !== user.id) return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
     return { status: 200, body: { ok: true, order } };
@@ -1367,7 +1366,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const user = userFrom(authorization);
     if (!user) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
     const task = tasks.get(decodeURIComponent(ownSettle[1]));
-    if (!user || !task || task.userId !== user.id || task.kind !== "own") return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
+    if (!task || task.userId !== user.id || task.kind !== "own") return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
     if (task.status !== "running" || task.billed || task.hold <= 0) return { status: 409, body: { ok: false, message: "网络错误，稍后重试" } };
     if (body && body.reached === true) {
       release(task, task.hold, now);
