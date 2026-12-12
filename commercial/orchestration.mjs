@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import { debitGrantedQuota, deliverTaskSend } from "./account-effects.mjs";
 import { accountPath, accountRuntimeDir, removeAccountFile } from "./account-runtime.mjs";
-import { createGrant, decisionSamples, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, publicStep, retainAccountAudit, revokeGrant, taskTurnRecords, writeAudit } from "./authorization.mjs";
+import { createGrant, decisionSamples, evaluatePolicy, grantRevoked, listAccountActivity, matchingGrant, publicGrant, publicStep, retainAccountAudit, revokeGrant, taskTurnRecords, writeAudit } from "./authorization.mjs";
 import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
@@ -1359,13 +1359,126 @@ async function decideGoalNext(account, tables, goalId, body, now) {
   return ran;
 }
 
+/** One follow-up stop per task: what needs the person, in their own goal.
+ * `decideable` is true when a ready task still has a live, available, non-nod grant. */
+function followUpAttention(tables, account, goal, tasks, now) {
+  const list = registryFor(tables, account.user.id);
+  const attention = [];
+  let decideable = false;
+  for (const task of tasks) {
+    const step = publicStep(latestDispatch(tables, task)?.next);
+    if (task.status === "waiting_approval") {
+      attention.push({ taskId: task.id, kind: "confirm", reason: step?.reason || NOT_CONFIRMED, at: task.updatedAt });
+      continue;
+    }
+    if (task.status === "failed") {
+      attention.push({ taskId: task.id, kind: "failed", reason: "执行没有完成。", at: task.updatedAt });
+      continue;
+    }
+    if (task.status === "blocked") {
+      attention.push({ taskId: task.id, kind: "blocked", reason: step?.reason || NOT_NOW, at: task.updatedAt });
+      continue;
+    }
+    if (task.status === "paused") {
+      attention.push({ taskId: task.id, kind: "paused", reason: step?.reason || "已暂停。", at: task.updatedAt });
+      continue;
+    }
+    if (task.status !== "ready") continue;
+    const { live, revoked } = pickGrantedAction(tables, account.user.id, ownFile(task), list, now);
+    if (live?.risk.nod) attention.push({ taskId: task.id, kind: "confirm", reason: NOT_CONFIRMED, at: task.updatedAt });
+    else if (!live && revoked) attention.push({ taskId: task.id, kind: "authorize", reason: REVOKED, at: task.updatedAt });
+    else if (!live) attention.push({ taskId: task.id, kind: "authorize", reason: "下一步还没有授权。", at: task.updatedAt });
+    else if (live.capability.availability !== "available" || live.declared.availability !== "available") {
+      const offline = live.capability.availability === "offline" || live.declared.availability === "offline";
+      attention.push({ taskId: task.id, kind: "blocked", reason: offline ? "下一步的本地环境离线。" : "下一步需要的能力现在不可用。", at: task.updatedAt });
+    } else decideable = true;
+  }
+  return { attention, decideable };
+}
+
+/** The goal keeps being answered for after single tasks end. The follow-up view only
+ * derives from stored state: a failed or interrupted step is shown with its reason and
+ * an explainable next stop, never as still running or as accepted work. Reading it
+ * reconciles open tasks against the runtime record first; a step without any runtime
+ * record cannot stay running. No new proactive action is triggered here. */
+async function followUpGoal(account, tables, goalId, now) {
+  const id = UUID.test(goalId) ? goalId.toLowerCase() : "";
+  const goal = id ? tables.goals?.get(id) : null;
+  if (!goal || goal.retainUntil || goal.ownerUserId !== account.user.id) return fail(404, "没有这个目标。");
+  const tasks = [];
+  for (const row of tables.coreTasks.values()) {
+    if (row && !row.retainUntil && row.goalId === goal.id && row.ownerUserId === account.user.id) tasks.push(row);
+  }
+  tasks.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
+  if (mutableGoal(goal)) {
+    for (const task of tasks) {
+      if (task.status !== "running" && task.status !== "verifying") continue;
+      const issued = latestDispatch(tables, task);
+      if (!issued?.runtimeAssignmentId) continue;
+      const live = await readLive(issued);
+      if (live) {
+        issued.runtimeStatus = live.status;
+        issued.evidence = preserveEvidence(live.evidence, issued.evidence) ?? issued.evidence;
+        issued.verified = acceptedEvidence(tables, task, live);
+        applyOutcome(tables, task, live);
+        task.updatedAt = stamp(now);
+        if (task.status === "completed" && issued.verified) rememberVerifiedResult(tables, task, issued.evidence, now);
+        continue;
+      }
+      issued.verified = false;
+      task.status = "blocked";
+      task.updatedAt = stamp(now);
+      issued.next = { kind: "blocked", reason: INTERRUPTED, taskId: task.id };
+      audit(tables, account, {
+        targetRef: `task:${task.id}`,
+        capability: issued.capabilityId,
+        action: issued.action || "recover",
+        resourceScope: issued.resourceScope,
+        decision: "blocked",
+        correlationId: issued.correlationId || crypto.randomUUID(),
+      }, now);
+    }
+  }
+  const { attention, decideable } = mutableGoal(goal) ? followUpAttention(tables, account, goal, tasks, now) : { attention: [], decideable: false };
+  const targets = new Set([`goal:${goal.id}`]);
+  for (const task of tasks) targets.add(`task:${task.id}`);
+  const records = listAccountActivity(tables, account.user.id, targets);
+  let next = null;
+  if (!mutableGoal(goal)) {
+    next = publicStep({ kind: "done", reason: "这个目标已经关闭。" });
+  } else {
+    const needing = attention.find((row) => row.kind === "failed")
+      || attention.find((row) => row.kind === "confirm")
+      || attention.find((row) => row.kind === "blocked")
+      || attention.find((row) => row.kind === "authorize")
+      || attention.find((row) => row.kind === "paused");
+    if (needing?.kind === "confirm") next = publicStep({ kind: "confirm", reason: needing.reason, taskId: needing.taskId });
+    else if (needing?.kind === "authorize") next = publicStep({ kind: "authorize", reason: needing.reason, taskId: needing.taskId });
+    else if (needing?.kind === "failed") next = publicStep({ kind: "blocked", reason: `${needing.reason}恢复方式还没有决定。`, taskId: needing.taskId });
+    else if (needing) next = publicStep({ kind: "blocked", reason: needing.reason, taskId: needing.taskId });
+    else {
+      const running = tasks.find((row) => row.status === "running" || row.status === "verifying");
+      if (running) next = publicStep({ kind: "await_evidence", reason: "等待执行结果。", taskId: running.id });
+      else if (!decideable) next = publicStep({ kind: "done", reason: "这个目标下没有要继续的步骤。" });
+    }
+  }
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      goal: decideGoalBody(tables, account, goal, now),
+      followUp: { at: stamp(now), next, decideable, attention, records },
+    },
+  };
+}
+
 /** Null when `path` is not a dispatch, grant, or capability route. */
 export async function routeOrchestration(method, path, body, account, tables, now = Date.now(), options = {}) {
   if (typeof path !== "string") return null;
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
     || path === "/api/core-agent/decisions"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
-    || /^\/api\/core-agent\/goals\/[^/]+\/decide$/.test(path)
+    || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up)$/.test(path)
     || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/.test(path);
   if (!handled) return null;
   ensureMaps(tables);
@@ -1391,6 +1504,8 @@ export async function routeOrchestration(method, path, body, account, tables, no
   }
   const decide = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/decide$/);
   if (method === "POST" && decide) return decideGoalNext(account, tables, pathId(decide[1]), input, now);
+  const followUp = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up$/);
+  if (method === "GET" && followUp) return followUpGoal(account, tables, pathId(followUp[1]), now);
   const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/);
   if (!taskRoute) return fail(404, NETWORK);
   const taskId = pathId(taskRoute[1]);
