@@ -526,7 +526,7 @@ function postGoal(tables, userId, input, now) {
       goalId: goal.id,
       ownerUserId: userId,
       parentTaskId: "",
-      title: item.title,
+      title: title.value,
       brief: item.brief,
       doneWhen: item.doneWhen,
       ...(item.criteria ? { criteria: item.criteria } : {}),
