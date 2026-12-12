@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import test from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { readAccountFile, writeAccountFile } from "./account-runtime.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { companyConverse } from "./hosted-converse.mjs";
 import { grantCredit } from "./quota.mjs";
-import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost, routeOrchestration } from "./orchestration.mjs";
+import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost, recoverInterrupted, routeOrchestration } from "./orchestration.mjs";
 import * as coreDispatch from "../server/core-dispatch.ts";
 
 function world() {
@@ -673,9 +675,9 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
       passed: true,
       accepted: true,
     }, desktop, tables, 16);
-    assert.equal(reported.body.performed, true);
-    assert.equal(reported.body.execution.verified, true);
-    assert.equal(reported.body.task.status, "completed");
+    assert.equal(reported.body.performed, false);
+    assert.equal(reported.body.execution.verified, false);
+    assert.equal(reported.body.task.status, "blocked");
     assert.equal(reported.body.task.acceptance.outcome, "criteria_changed");
     assert.equal(reported.body.task.acceptance.evidence.matched, false);
     assert.equal(reported.body.task.acceptance.evidence.revision, 1);
@@ -711,8 +713,8 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
     const oldShape = await routeOrchestration("POST", `/api/core-agent/tasks/${early.body.task.id}/evidence`, {
       okToolCalls: 1, commands: 0, filesChanged: ["notes/a.txt", "/etc/passwd"],
     }, desktop, tables, 17);
-    assert.equal(oldShape.body.task.status, "completed");
-    assert.equal(oldShape.body.performed, true);
+    assert.equal(oldShape.body.task.status, "blocked");
+    assert.equal(oldShape.body.performed, false);
     assert.equal(oldShape.body.task.acceptance.outcome, "incomplete");
     assert.equal(oldShape.body.task.acceptance.evidence.matched, true);
     assert.notEqual(oldShape.body.task.acceptance.items[0].result, "passed");
@@ -737,8 +739,8 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
     const spent = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, {
       confirm: true,
     }, account, tables, 21);
-    assert.equal(spent.body.task.status, "completed");
-    assert.equal(spent.body.performed, true);
+    assert.equal(spent.body.task.status, "blocked");
+    assert.equal(spent.body.performed, false);
     assert.equal(spent.body.task.acceptance.outcome, "incomplete");
     assert.equal(spent.body.task.acceptance.evidence.used, 0);
     assert.notEqual(spent.body.task.acceptance.items[0].result, "passed");
@@ -772,8 +774,8 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
     const hostedRun = await routeOrchestration("POST", `/api/core-agent/tasks/${hosted.id}/dispatch`, {
       capabilityId: "desktop-runtime", action: "work", approvalMode: "full",
     }, account, tables, 24);
-    assert.equal(hostedRun.body.task.status, "completed");
-    assert.equal(hostedRun.body.performed, true);
+    assert.equal(hostedRun.body.task.status, "blocked");
+    assert.equal(hostedRun.body.performed, false);
     assert.equal(hostedRun.body.task.acceptance.outcome, "incomplete");
     assert.equal(hostedRun.body.task.acceptance.evidence.used, 0);
     assert.notEqual(hostedRun.body.task.acceptance.items[0].result, "passed");
@@ -895,9 +897,9 @@ test("two desktop evidence writes keep both server observations", async () => {
       passed: true,
     }, desktop, tables, 6);
     assert.equal(second.status, 200);
-    assert.equal(second.body.performed, true);
-    assert.equal(second.body.execution.verified, true);
-    assert.equal(second.body.task.status, "completed");
+    assert.equal(second.body.performed, false);
+    assert.equal(second.body.execution.verified, false);
+    assert.equal(second.body.task.status, "blocked");
     assert.notEqual(second.body.task.acceptance.outcome, "completed");
     assert.equal(second.body.task.acceptance.items[0].result, "inconclusive");
     assert.equal(second.body.execution.evidence.okToolCalls, 1);
@@ -929,4 +931,163 @@ test("two desktop evidence writes keep both server observations", async () => {
     setRuntimeToolHost(null);
     coreDispatch.closeDispatchRuntimes();
   }
+});
+
+test("stage 1 persists a real command result, accepts its revision, and only then writes memory", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-stage-1-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setHostedCall(null);
+  const { user, tables, goal } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  tables.localExecutions.set(user.id, { enabled: true, confirmed: true });
+  const account = { user, surface: "web" };
+  const output = "stage-1-command-ok";
+  const script = `process.stdout.write(${JSON.stringify(output)})`;
+  const command = `${process.execPath} -e ${JSON.stringify(script)}`;
+  const made = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+    title: "运行隔离验收命令",
+    brief: "在隔离 fixture 中运行一条命令",
+    doneWhen: "命令退出码为零且输出匹配",
+    criteria: {
+      criteria: [{
+        id: "command",
+        type: "command_execution",
+        description: "实际命令输出匹配",
+        required: true,
+        config: { command, exitCode: 0, stdoutContains: output },
+      }],
+    },
+  }, user, tables, 2);
+  const task = made.body.task;
+  const executeFile = promisify(execFile);
+  let executions = 0;
+  setRuntimeToolHost(async () => {
+    executions += 1;
+    try {
+      const { stdout } = await executeFile(process.execPath, ["-e", script], { timeout: 5000 });
+      return {
+        evidence: {
+          toolCalls: 1,
+          okToolCalls: 1,
+          commands: 1,
+          filesChanged: [],
+          commandResults: [{ command, exitCode: 0, stdout, passed: false }],
+        },
+      };
+    } catch (error) {
+      return {
+        evidence: {
+          toolCalls: 1,
+          okToolCalls: 0,
+          commands: 1,
+          filesChanged: [],
+          commandResults: [{ command, exitCode: Number.isInteger(error.code) ? error.code : 1, stdout: String(error.stdout || "") }],
+        },
+      };
+    }
+  });
+  try {
+    const granted = await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${task.id}.txt`,
+      decisionMode: "ask",
+    }, account, tables, 3);
+    assert.equal(granted.status, 200);
+    const ran = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work", approvalMode: "full",
+    }, account, tables, 4);
+    assert.equal(ran.status, 200);
+    assert.equal(executions, 1);
+    let settled = ran;
+    const deadline = Date.now() + 5000;
+    while (settled.body.task.status === "running" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      settled = await routeOrchestration("GET", `/api/core-agent/tasks/${task.id}/execution`, {}, account, tables, 5);
+    }
+    assert.equal(settled.body.execution.verified, true);
+    assert.equal(settled.body.task.status, "completed");
+    assert.equal(settled.body.task.acceptance.outcome, "completed");
+    assert.equal(settled.body.task.acceptance.criteria.revision, 1);
+    assert.equal(settled.body.task.acceptance.evidence.used, 1);
+    const dispatch = [...tables.coreDispatches.values()].find((row) => row.taskId === task.id && row.issuedBy === "runtime");
+    assert.ok(dispatch);
+    assert.equal(dispatch.criteriaSnapshot.revision, 1);
+    assert.deepEqual(dispatch.evidence.commandResults, [{ command, exitCode: 0, stdout: output }]);
+    assert.equal(JSON.stringify(dispatch.evidence).includes("passed"), false);
+    coreDispatch.closeDispatchRuntimes();
+    const stored = coreDispatch.readAssignment(join(root, user.id, "runtime.db"), user.id, dispatch.runtimeAssignmentId, "local");
+    assert.equal(stored.status, "completed");
+    assert.deepEqual(stored.evidence.commandResults, [{ command, exitCode: 0, stdout: output }]);
+    const memory = [...tables.coreMemories.values()].find((row) => row.sourceRef === `task:${task.id}`);
+    assert.ok(memory);
+    assert.equal(memory.sourceType, "verified");
+    assert.equal(memory.scope, "project");
+    t.diagnostic(JSON.stringify({
+      stage: 1,
+      dispatchId: dispatch.id,
+      runtimeAssignmentId: dispatch.runtimeAssignmentId,
+      criteriaRevision: dispatch.criteriaSnapshot.revision,
+      commandResult: dispatch.evidence.commandResults[0],
+      acceptance: settled.body.task.acceptance,
+      memoryId: memory.id,
+    }));
+  } finally {
+    setRuntimeToolHost(null);
+    coreDispatch.closeDispatchRuntimes();
+  }
+});
+
+test("restart recovery accepts stored command results but does not revive an unmet task", () => {
+  const { user, tables, goal } = world();
+  const makeTask = (title) => routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
+    title,
+    brief: "检查恢复记录",
+    doneWhen: "保存的命令结果满足条件",
+    criteria: {
+      criteria: [{
+        id: "command",
+        type: "command_execution",
+        description: "命令必须成功",
+        required: true,
+        config: { command: "node --version", exitCode: 0 },
+      }],
+    },
+  }, user, tables, 2).body.task;
+  const accepted = makeTask("满足条件的恢复");
+  const unmet = makeTask("条件未满足的恢复");
+  for (const [task, exitCode] of [[accepted, 0], [unmet, 1]]) {
+    tables.coreTasks.get(task.id).status = "verifying";
+    tables.coreDispatches.set(crypto.randomUUID(), {
+      id: crypto.randomUUID(),
+      taskId: task.id,
+      ownerUserId: user.id,
+      capabilityId: "desktop-runtime",
+      action: "work",
+      resourceScope: `tasks/${task.id}.txt`,
+      runtimeAssignmentId: "",
+      location: "local",
+      issuedBy: "runtime",
+      verified: true,
+      runtimeStatus: "completed",
+      sideEffect: "done",
+      evidence: {
+        toolCalls: 1,
+        okToolCalls: 1,
+        commands: 1,
+        filesChanged: [],
+        commandResults: [{ command: "node --version", exitCode, stdout: "v24.0.0" }],
+      },
+      criteriaSnapshot: structuredClone(task.criteria),
+      createdAt: new Date(1).toISOString(),
+      correlationId: crypto.randomUUID(),
+    });
+  }
+  recoverInterrupted(tables, 3);
+  assert.equal(tables.coreTasks.get(accepted.id).status, "completed");
+  assert.equal(tables.coreTasks.get(unmet.id).status, "verifying");
+  const memories = [...tables.coreMemories.values()];
+  assert.equal(memories.some((row) => row.sourceRef === `task:${accepted.id}` && row.sourceType === "verified"), true);
+  assert.equal(memories.some((row) => row.sourceRef === `task:${unmet.id}`), false);
 });
