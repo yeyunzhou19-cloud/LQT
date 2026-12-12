@@ -168,4 +168,5 @@
 | 6 | 长期目标在单次任务之后继续被负责。失败不会显示成仍在运行或已经完成。 |
 | 7 | 用「帮我长期负责某件事情。」做产品化验收。每一步都有证据。 |
 
-这些阶段都还没有完成记录。未完成的工程项见 [ENGINEERING_STATUS_2026-12-04.md](ENGINEERING_STATUS_2026-12-04.md)。
+这些阶段都还没有完成记录。未完成的工程项见 [ENGINEERING_STATUS_2026-12-04.md](../engineering/ENGINEERING_STATUS_2026-12-04.md)。
+
