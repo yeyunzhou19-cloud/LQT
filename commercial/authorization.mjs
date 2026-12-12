@@ -283,8 +283,9 @@ function activityNotify(row) {
   return { channel: "email", delivered: notify.delivered === true, kind };
 }
 
-/** Read-only execution, approval, and mail-delivery rows for one account. */
-export function listAccountActivity(tables, userId) {
+/** Read-only execution, approval, and mail-delivery rows for one account.
+ * `only` limits the timeline to a set of target refs, such as one goal and its tasks. */
+export function listAccountActivity(tables, userId, only = null) {
   if (!userId || !tables) return [];
   const dispatches = [];
   for (const row of tables.coreDispatches?.values?.() ?? []) {
@@ -296,13 +297,15 @@ export function listAccountActivity(tables, userId) {
   const events = [];
   for (const row of tables.coreAudit?.values?.() ?? []) {
     if (!row || row.ownerUserId !== userId || row.retainUntil) continue;
+    const targetRef = clipText(row.targetRef, 80);
+    if (only && !only.has(targetRef)) continue;
     const dispatch = row.correlationId ? byCorrelation.get(row.correlationId) : null;
     if (dispatch) seen.add(dispatch.id);
     events.push({
       id: row.id,
       at: row.timestamp,
       actor: activityActor(row.actorRef),
-      targetRef: clipText(row.targetRef, 80),
+      targetRef,
       capability: clipText(row.capability, 80),
       action: clipText(row.action, 40),
       decision: clipText(row.decision, 40),
@@ -313,11 +316,13 @@ export function listAccountActivity(tables, userId) {
   }
   for (const row of dispatches) {
     if (seen.has(row.id)) continue;
+    const targetRef = clipText(`task:${row.taskId}`, 80);
+    if (only && !only.has(targetRef)) continue;
     events.push({
       id: row.id,
       at: row.createdAt,
       actor: "账号",
-      targetRef: clipText(`task:${row.taskId}`, 80),
+      targetRef,
       capability: clipText(row.capabilityId, 80),
       action: clipText(row.action, 40),
       decision: clipText(row.runtimeStatus, 40),
