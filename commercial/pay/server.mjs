@@ -184,7 +184,8 @@ const coreHolds = new Map();
 const coreMemories = new Map();
 const coreBackups = new Map();
 const coreEffects = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreEffects, coreMemories, coreBackups };
+const corePlans = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreEffects, coreMemories, coreBackups, corePlans };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -1317,7 +1318,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       currency: pack.currency,
       subject: pack.title,
       status: "pending",
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(now).toISOString(),
     };
     orders.set(order.id, order);
     const payUrl = paymentsOpen === true ? alipayTradePagePayUrl(order, alipay, now) : null;
