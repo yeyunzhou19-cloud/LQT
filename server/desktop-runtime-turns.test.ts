@@ -258,13 +258,19 @@ it("opens a real desktop turn for a dispatched runtime task and posts evidence o
   async function recorded(taskId) {
     const tree = await handlePayRequest("GET", "/api/core-agent", {}, `Bearer ${desktopToken}`, desk.clock.now);
     const task = tree.body.coreAgent.goals.flatMap((goal) => goal.tasks).find((row) => row.id === taskId);
-    return { status: task.status, verified: task.execution?.verified === true, kinds: task.execution?.records?.map((row) => row.kind) ?? [] };
+    return {
+      status: task.status,
+      verified: task.execution?.verified === true,
+      basis: task.stateSemantics?.completion?.basis ?? "",
+      kinds: task.execution?.records?.map((row) => row.kind) ?? [],
+    };
   }
   await expect.poll(async () => (await recorded(desk.first.id)).status).toBe("completed");
   await expect.poll(async () => (await recorded(desk.second.id)).status).toBe("completed");
   expect((await recorded(desk.first.id)).kinds).toEqual(["dispatched", "turn_opened"]);
   expect((await recorded(desk.second.id)).kinds).toEqual(["dispatched", "turn_opened"]);
-  expect((await recorded(desk.first.id)).verified).toBe(true);
+  expect((await recorded(desk.first.id)).verified).toBe(false);
+  expect((await recorded(desk.first.id)).basis).toBe("legacy_execution_counts");
   expect((await recorded(spend.id)).kinds).toEqual([]);
   expect(hostCalls).toBe(0);
   const driver = readFileSync(new URL("./drivers/lingqitu.ts", import.meta.url), "utf8");
