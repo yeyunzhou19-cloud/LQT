@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import { debitGrantedQuota, deliverTaskSend } from "./account-effects.mjs";
 import { accountPath, accountRuntimeDir, removeAccountFile } from "./account-runtime.mjs";
-import { createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, publicStep, retainAccountAudit, revokeGrant, taskTurnRecords, writeAudit } from "./authorization.mjs";
+import { createGrant, decisionSamples, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, publicStep, retainAccountAudit, revokeGrant, taskTurnRecords, writeAudit } from "./authorization.mjs";
 import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
@@ -1204,11 +1204,168 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
   };
 }
 
+function decideAudit(tables, account, agentId, fields, now) {
+  const notifyKind = notifyFor(fields.decision);
+  return writeAudit(tables, {
+    id: crypto.randomUUID(),
+    ownerUserId: account.user.id,
+    actorRef: `core-agent:${agentId}`,
+    targetRef: fields.targetRef,
+    capability: fields.capability,
+    action: fields.action,
+    resourceScope: fields.resourceScope,
+    decision: fields.decision,
+    timestamp: stamp(now),
+    correlationId: fields.correlationId,
+    ...(notifyKind ? { notifyKind } : {}),
+  });
+}
+
+function nextDecideableTask(tables, goal) {
+  const rows = [];
+  for (const row of tables.coreTasks.values()) {
+    if (!row || row.retainUntil || row.goalId !== goal.id || row.ownerUserId !== goal.ownerUserId) continue;
+    if (row.status !== "ready") continue;
+    rows.push(row);
+  }
+  rows.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
+  return rows[0] ?? null;
+}
+
+/** The latest live grant on the scope is the chosen action; a revoked grant only matters when nothing live replaces it. */
+function pickGrantedAction(tables, userId, scope, list, now) {
+  let live = null;
+  let revoked = null;
+  for (const row of tables.coreGrants.values()) {
+    if (!row || row.ownerUserId !== userId || row.resourceScope !== scope) continue;
+    const capability = findCapability(list, row.capability);
+    const declared = capability?.actions.find((item) => item.name === row.action);
+    const risk = contractRisk(declared);
+    if (!capability || !declared || !risk.executable) continue;
+    const candidate = { grant: row, capability, declared, risk };
+    if (row.revokedAt || (row.expiresAt && Date.parse(row.expiresAt) <= now)) {
+      if (row.revokedAt && (!revoked || String(row.createdAt) > String(revoked.grant.createdAt))) revoked = candidate;
+      continue;
+    }
+    if (!live || String(row.createdAt) > String(live.grant.createdAt)) live = candidate;
+  }
+  return { live, revoked };
+}
+
+function decideGoalBody(tables, account, goal, now) {
+  return routeCoreAgent("GET", `/api/core-agent/goals/${goal.id}`, {}, account.user, tables, now).body?.goal ?? null;
+}
+
+function decideStop(tables, account, agentId, goal, task, pick, decision, decided, step, message, status, now) {
+  const row = decideAudit(tables, account, agentId, {
+    targetRef: `task:${task.id}`,
+    capability: pick?.capability?.id || "",
+    action: pick?.grant?.action || "",
+    resourceScope: ownFile(task),
+    decision,
+    correlationId: crypto.randomUUID(),
+  }, now);
+  const next = publicStep(step);
+  return {
+    status,
+    body: {
+      ok: status < 400,
+      decided,
+      performed: false,
+      message,
+      task: taskBody(tables, account, task, now),
+      goal: decideGoalBody(tables, account, goal, now),
+      ...(next ? { next } : {}),
+      ...(row.notify ? { notify: row.notify } : {}),
+    },
+  };
+}
+
+/** The Core Agent picks one next step inside live grants on that goal.
+ * Anything outside them stops: high-risk actions still nod, revoked or
+ * expired grants stop the replay, and a missing grant asks for authorization.
+ * The decision itself is audited as the Core Agent; the approval mode it
+ * hands to the runtime is tightened, never widened. */
+async function decideGoalNext(account, tables, goalId, body, now) {
+  if (modelReply(body)) return fail(400, MODEL_REFUSAL);
+  const id = UUID.test(goalId) ? goalId.toLowerCase() : "";
+  const goal = id ? tables.goals?.get(id) : null;
+  if (!goal || goal.retainUntil || goal.ownerUserId !== account.user.id) return fail(404, "没有这个目标。");
+  if (!mutableGoal(goal)) return fail(409, NOT_NOW);
+  const agentId = agentFor(tables, account.user.id)?.id || "";
+  const task = nextDecideableTask(tables, goal);
+  if (!task) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        decided: "done",
+        performed: false,
+        message: "这个目标下没有可决定的下一步。",
+        goal: decideGoalBody(tables, account, goal, now),
+      },
+    };
+  }
+  const scope = ownFile(task);
+  const list = registryFor(tables, account.user.id);
+  const { live, revoked } = pickGrantedAction(tables, account.user.id, scope, list, now);
+  if (!live) {
+    if (revoked) {
+      return decideStop(tables, account, agentId, goal, task, revoked, "revoked", "revoked",
+        { kind: "blocked", reason: REVOKED, taskId: task.id }, REVOKED, 403, now);
+    }
+    return decideStop(tables, account, agentId, goal, task, null, "blocked", "authorize",
+      { kind: "authorize", reason: "下一步还没有授权。", taskId: task.id }, "下一步还没有授权。", 200, now);
+  }
+  if (live.risk.nod) {
+    return decideStop(tables, account, agentId, goal, task, live, "needs_approval", "confirm",
+      { kind: "confirm", reason: NOT_CONFIRMED, taskId: task.id }, NOT_CONFIRMED, 200, now);
+  }
+  if (live.capability.availability !== "available" || live.declared.availability !== "available") {
+    const offline = live.capability.availability === "offline" || live.declared.availability === "offline";
+    const reason = offline ? "下一步的本地环境离线。" : "下一步需要的能力现在不可用。";
+    return decideStop(tables, account, agentId, goal, task, live, "blocked", "blocked",
+      { kind: "blocked", reason, taskId: task.id, capability: live.capability.id, action: live.grant.action, resourceScope: scope }, reason, 200, now);
+  }
+  const policy = evaluatePolicy({
+    action: live.grant.action,
+    risk: live.risk,
+    parentLevel: "full",
+    requestedLevel: live.grant.decisionMode,
+    confirm: false,
+    grant: live.grant,
+    resourceScope: scope,
+    ownerUserId: account.user.id,
+    now,
+  }, await handoffTighten());
+  if (!policy.allowed) {
+    return decideStop(tables, account, agentId, goal, task, live, "refused", "refused",
+      { kind: "authorize", reason: policy.reason || NOT_NOW, taskId: task.id, capability: live.capability.id, action: live.grant.action, resourceScope: scope },
+      policy.reason || NOT_NOW, 403, now);
+  }
+  const correlationId = crypto.randomUUID();
+  decideAudit(tables, account, agentId, {
+    targetRef: `task:${task.id}`,
+    capability: live.capability.id,
+    action: live.grant.action,
+    resourceScope: scope,
+    decision: "allowed",
+    correlationId,
+  }, now);
+  const ran = await runDispatch(account, tables, task, live.capability, live.grant.action, scope, policy.approvalMode, now, correlationId, { executor: live.declared.executor, follow: false });
+  if (ran?.body && typeof ran.body === "object" && !Array.isArray(ran.body)) {
+    ran.body.decided = ran.status === 200 && ran.body.ok === true ? "allowed" : "blocked";
+  }
+  return ran;
+}
+
 /** Null when `path` is not a dispatch, grant, or capability route. */
 export async function routeOrchestration(method, path, body, account, tables, now = Date.now(), options = {}) {
   if (typeof path !== "string") return null;
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
+    || path === "/api/core-agent/decisions"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
+    || /^\/api\/core-agent\/goals\/[^/]+\/decide$/.test(path)
     || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/.test(path);
   if (!handled) return null;
   ensureMaps(tables);
@@ -1229,6 +1386,11 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "POST" && path === "/api/core-agent/grants") return grantBody(account, tables, input, now);
   const revoke = path.match(/^\/api\/core-agent\/grants\/([^/]+)\/revoke$/);
   if (method === "POST" && revoke) return revokeGrant(tables, account.user.id, pathId(revoke[1]), now);
+  if (method === "GET" && path === "/api/core-agent/decisions") {
+    return { status: 200, body: { ok: true, decisions: decisionSamples(tables, account.user.id) } };
+  }
+  const decide = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/decide$/);
+  if (method === "POST" && decide) return decideGoalNext(account, tables, pathId(decide[1]), input, now);
   const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/);
   if (!taskRoute) return fail(404, NETWORK);
   const taskId = pathId(taskRoute[1]);
