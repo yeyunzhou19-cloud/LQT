@@ -1318,7 +1318,7 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       currency: pack.currency,
       subject: pack.title,
       status: "pending",
-      createdAt: new Date(now).toISOString(),
+      createdAt: new Date().toISOString(),
     };
     orders.set(order.id, order);
     const payUrl = paymentsOpen === true ? alipayTradePagePayUrl(order, alipay, now) : null;
