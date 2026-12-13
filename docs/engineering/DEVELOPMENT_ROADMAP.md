@@ -276,3 +276,13 @@
 仍未关闭的未决问题：主动跟进触发条件、失败恢复策略、是否复用 harness routines，均按 OPEN_QUESTIONS.md 保持未决。本次新观察到一条已知语义，记录但不扩大范围：桌面任务异步完成时，最后一条审计决策停在派发时的 `running`／`allowed`，verified 证据挂在同一 dispatch 行上一并展示；`completed` 决策只在同步完成路径写审计。跟进取景与导出展示的任务状态以存储状态为准，不受审计措辞影响。
 
 明确未做项：购买开关仍以源码 `PAYMENTS_OPEN = false` 为准，安装包签名与线上部署是否打开不由本记录推断；场景 G 是隔离环境里的产品化验收，不等于真实桌面客户端、真实云主机与真实支付链路的上线验收。本记录没有引用 `test:site` 通过数代替场景验收，也没有用功能数量代替场景；`471f0a6d` 仍不是可靠工程基线。
+
+### 附：2026-12-14 既有基线问题分类补充
+
+阶段 1 记录的四个未完成项本次逐一分类，结论、证据与仍待决定项如下。分类本身只形成记录，除 broker 测试断言外不改动任何代码，不扩大范围。
+
+- **`pnpm broker:test` 安装令牌哈希断言（已修复）**：根因是测试里的 sha256 金值自引入提交起就写错了。`sha256("lingqitu")` 的正确值是 `4ce9bf7d3d5ebe222880e2b8fbec2d6fdf6d1388a4be48df641902156917c687`，测试原来断言的 `63c74f70…` 与任何实现都不符；`cloudflare/composio-broker/src/common.ts` 的 sha256 是标准 Web Crypto 实现，没有任何生产代码或迁移引用错误值。本次仅修正该测试断言一行，未改实现、未降低断言标准。另确认一个环境前提：同一棵代码树在 Node 24.4.1 上有 58 项失败（`column index out of range`、`no such table` 等），属 `node:sqlite` 实验接口的版本漂移而非代码缺陷；在 Node 24.24.0 上套件 102 项全部通过，broker 套件因此要求 Node ≥ 24.24.0。
+- **全量 Vitest「无最终汇总」（已分类为规模问题，非挂起）**：根 Vitest 配置的 9 个 include 共 2558 个测试文件，默认单 worker 串行执行；仅 `server/index.test.ts` 一个文件就需要 143 秒。运行十余分钟只完成一个文件属于该规模下的预期吞吐，不是进程失去进展。完整全量汇总需要更长时间窗口或显式提高 `LINGQITU_VITEST_WORKERS` 并发后复跑，本次未取得全量最终结果，该项保持已分类、未关闭。
+- **全量 Vitest 中 24 个 boat 相关失败（已分类，根因是一个真实功能问题，待产品决定）**：`server/index.ts:96` 为 `import * as boat from "./aliyun-computer.ts"`（阿里云电脑提供方），而 `server/routes/config.ts:2` 为 `import * as boat from "../boat.ts"`（box.dev 提供方）；两者暴露同名 `boat.*` 接口但判定逻辑不同。配置路由用 box.dev 实现校验并保存 Boat token（写入 config.json 与 `BOX_TOKEN` 环境变量），而 `loadConfig()` 之后状态接口与机器人云电脑接口全部走阿里云实现，其 `boatConfigured` 只认阿里云六个环境变量。结果是保存成功的 Boat token 在状态接口永远显示未配置。已用真实服务与 stub 复现：PUT 返回 200、config.json 含 token、GET 仍报 `configured: false`。云电脑提供方统一为 box.dev 还是阿里云属于产品决定，本次只记录不改代码；这 24 项失败在该决定落地前保持已分类、未修复。
+- **完整 `typecheck`（部分推进，未关闭）**：分阶段复跑后，`tsc -b` 在 3GB 堆下通过；`tsc -p tsconfig.server.json` 单独运行仍超出沙箱 280 秒时限，无法完成。比阶段 1 的「2.5GB 堆内存耗尽」前进一步，但服务端 tsconfig 的完整结果仍未取得，保持未关闭。
+- **`pnpm test:electron` 缺 X Server（该项关闭，余下既有失败仍分类保留）**：在 Xvfb 下复跑，1958 项中 1932 通过；13 项为阶段 1 已分类的既有文案／路径顺序断言失败，另有 4 个测试文件在 Xvfb 下挂起未产出结果。「缺少 X Server 导致图形进程无法启动」不再成立；13 项既有失败与 4 个挂起文件保持已分类、未修复。
