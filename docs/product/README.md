@@ -65,11 +65,14 @@
 | [ENGINEERING_STATUS_2026-12-04.md](../engineering/ENGINEERING_STATUS_2026-12-04.md) | 工程状态、测试、调查记录、技术债和未完成工作。 |
 | [DEVELOPMENT_ROADMAP.md](../engineering/DEVELOPMENT_ROADMAP.md) | 阶段 0 到 7 的任务、前提、验收、失败条件和交付物。 |
 
-## 已经存在、本档案不覆盖的文档
+## 对外入口与其他实现文档
 
-这些文件留在原处。它们描述的是仓库里另一层或更早的说明。若与本档案冲突，本档案记下两边并标为待确认，不改那些文件。
+**【已确认决策】【CONFIRMED】** 2026-12-14 用户明确要求统一产品叙事：仓库根目录 [README.md](../../README.md) 是对外产品入口，以「Core Agent 长期负责一件事」介绍产品；[HANDOFF.md](../../HANDOFF.md) 是内部开发接手指引；[仓库地图](../REPOSITORY_MAP.md) 解释目录归属。这个决定统一的是文档职责和叙事层级，不改变任何 Runtime、数据模型或上线状态。
 
-- 仓库根目录 [README.md](../../README.md)：把 lingqitu 写成本地优先、多名 Bot 的消息应用。
+现有本地优先、多 Bot Harness 是实现基础，不再作为与 Core Agent 并列的另一套产品定义。功能完成度仍以本档案、当前源码和重新核对的工程记录为准。
+
+以下文档继续描述各自实现层，不与对外产品定义争层级：
+
 - [docs/memory.md](../memory.md)：Bot 工作区里的 Markdown 记忆。
 - [docs/runtime-contract.md](../runtime-contract.md)：Bot 之间工作的 Runtime 合同。
 - [docs/approval-levels.md](../approval-levels.md)：Bot 的审批等级。
@@ -78,7 +81,7 @@
 - [docs/decision-model.md](../decision-model.md)：房间里自动挑选回复 Bot 的决策模型。
 - [docs/verification/README.md](../verification/README.md)：隔离夹具上的验证说明。
 
-**【未决问题】** 仓库根 README、未合并的 [#49](https://github.com/yeyunzhou19-cloud/LQT/pull/49) 与 [#50](https://github.com/yeyunzhou19-cloud/LQT/pull/50)，以及本档案里的 Core Agent 定义，对「对外第一句话该怎么讲产品」并不相同。详见 [PRODUCT_VISION_AND_DECISIONS.md](PRODUCT_VISION_AND_DECISIONS.md)。本次不改 README，也不合并那些 PR。
+未合并的 [#49](https://github.com/yeyunzhou19-cloud/LQT/pull/49) 与 [#50](https://github.com/yeyunzhou19-cloud/LQT/pull/50) 仍是独立提案，不能自动当成当前对外口径，也不因本次文档整理而被合并。
 
 ## 本档案没有做的事
 
