@@ -38,6 +38,22 @@
 
 交付物：一次可复查的单任务记录，包含派发 id、条件 revision、证据和验收计算。
 
+#### 2026-12-13 基线分类与单任务实施记录
+
+本次对照提交是 `b1d111fb9b3a1f9d62c8d77a608a5b9510e50d2a`，环境为 Node `24.24.0`、pnpm `10.33.0`。修改前的核心 28 项测试全部通过；这只能作为本次增量修改的对照，不能把整个默认分支写成全库可靠基线。
+
+已分类的工程结果：
+
+- 修改后 `pnpm test:site` 为 204 项，203 通过、1 项因 PostgreSQL 不可达而跳过；相关 Runtime 生命周期测试 130 项通过；`pnpm lint` 和 `pnpm test:packaged-server` 通过。
+- `pnpm broker:test` 为 102 项，101 通过、1 个既有安装令牌哈希断言失败；失败文件不在本次修改范围。
+- `pnpm test:electron` 同时存在既有文案、路径顺序断言失败，以及缺少 X Server 导致的图形进程启动失败；失败文件不在本次修改范围。
+- 全量 Vitest 基线运行十余分钟后没有最终汇总且无 CPU 进展，已停止并保留为未完成项。完整 `typecheck` 在 2.5GB 堆限制下仍内存耗尽；这不是类型正确的证明，但服务端发布构建和打包冒烟已通过。
+- Guest 等待和 Nightly 失败后状态的旧线索没有在本次复现，仍不能用这份记录关闭。
+
+阶段 1 的隔离记录在 `commercial/orchestration.test.mjs` 的 `stage 1 persists a real command result, accepts its revision, and only then writes memory` 测试中，可用 `node --test --test-name-pattern='stage 1' commercial/orchestration.test.mjs` 重跑。一次实际运行的样本为：dispatch id `3fbdae08-6df4-48c5-821f-fe247e2caf2c`，Runtime assignment id `5bc42ddd-f221-4f6c-a35f-61d4c2a75c2f`，criteria revision `1`。工具宿主实际启动 Node 子进程，保存的结果为退出码 `0`、stdout `stage-1-command-ok`；关闭并重开 Runtime store 后结果仍存在。`evaluateAcceptance` 计算为 `completed`，随后才写入项目级 verified 记忆，样本 memory id 为 `aef7944a-29d8-4d67-8cdf-1d3d6a05d0b4`。
+
+本次只把带结构化条件的任务改为必须凭已绑定 dispatch 的客观结果完成，并补齐异步查询、恢复后的记忆写入。没有结构化条件的旧次数路径仍保留，状态语义没有完全统一；阶段 2 到阶段 7 不能因此记为完成。
+
 ### 阶段 2：统一任务、Runtime、进程和验收状态的语义
 
 **【1.0 要求】** 任务：写明任务状态、Runtime 状态、进程退出、证据是否存在、验收 `outcome` 各自表示什么，并让持久化状态与这些定义一致。

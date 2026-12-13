@@ -244,9 +244,16 @@ describe("runtime store: a root's cards and continuation", () => {
 });
 
 describe("runtime store: evidence fields and the loop guard", () => {
-  it("round-trips okToolCalls, errors and outward on the evidence, and the guard record, and refuses the wrong shapes", () => {
+  it("round-trips command results, tool outcomes and outward actions on evidence, and the guard record, and refuses wrong shapes", () => {
     const store = open();
-    const evidence = { commands: 1, toolCalls: 4, okToolCalls: 3, errors: ["ENOENT config.json"], outward: ["GMAIL_SEND_EMAIL", "git push"] };
+    const evidence = {
+      commands: 1,
+      commandResults: [{ command: "node --version", exitCode: 0, stdout: "v24.0.0" }],
+      toolCalls: 4,
+      okToolCalls: 3,
+      errors: ["ENOENT config.json"],
+      outward: ["GMAIL_SEND_EMAIL", "git push"],
+    };
     const seen = assignment("seen", { status: "queued", evidence, guard: { stale: 1, errors: ["ENOENT config.json"] },
       continuation: { note: "Cap.", count: 1 } });
     store.insert(seen, { kind: "enqueued", at: 1_000 });

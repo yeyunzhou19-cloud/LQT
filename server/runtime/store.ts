@@ -9,6 +9,11 @@ import { TERMINAL, type Assignment, type AssignmentEvent, type EventKind, type I
 
 const evidenceSchema = z.object({
   commands: z.number().int().nonnegative().optional(),
+  commandResults: z.array(z.object({
+    command: z.string().min(1).max(500),
+    exitCode: z.number().int().optional(),
+    stdout: z.string().max(4000).optional(),
+  })).max(20).optional(),
   filesChanged: z.array(z.string()).optional(),
   toolCalls: z.number().int().nonnegative().optional(),
   summary: z.string().optional(),

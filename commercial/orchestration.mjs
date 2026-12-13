@@ -5,7 +5,8 @@
  * Work, skill run, and MCP tools use that same dispatch.
  * A paired desktop or a runtime tool host writes the execution evidence. This process does not invent it.
  * A dispatch row keeps a copy of the task criteria from that moment.
- * Desktop observations added beside the counts are filtered here. The counts still decide completion.
+ * Desktop observations added beside the counts are filtered here. Structured criteria,
+ * not counts, decide completion when a task has them; legacy no-criteria tasks keep the count path.
  * After a step, the next decision is another dispatch, a nod, or a blocked reason. */
 
 import { tmpdir } from "node:os";
@@ -17,7 +18,8 @@ import { createGrant, evaluatePolicy, grantRevoked, matchingGrant, publicGrant, 
 import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
-import { attachObservations, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation } from "./task-criteria.mjs";
+import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
+import { taskAcceptance } from "./task-acceptance.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
 
@@ -151,8 +153,9 @@ function evidenceOk(view) {
   if (!evidence || view.status !== "completed") return false;
   const tools = Number(evidence.okToolCalls) || 0;
   const commands = Number(evidence.commands) || 0;
+  const commandResults = cleanCommandResults(evidence.commandResults).length;
   const files = Array.isArray(evidence.filesChanged) ? evidence.filesChanged.length : 0;
-  return tools > 0 || commands > 0 || files > 0;
+  return tools > 0 || commands > 0 || commandResults > 0 || files > 0;
 }
 
 function safeFiles(list) {
@@ -171,13 +174,15 @@ function publicEvidence(evidence) {
   if (!evidence || typeof evidence !== "object") return null;
   const summary = evidence.summary === "read" || evidence.summary === "delete" ? evidence.summary : "";
   const files = safeFiles(evidence.filesChanged);
+  const commandResults = cleanCommandResults(evidence.commandResults);
   const view = {
     toolCalls: Number(evidence.toolCalls) || 0,
     okToolCalls: Number(evidence.okToolCalls) || 0,
     commands: Number(evidence.commands) || 0,
     filesChanged: files,
+    ...(commandResults.length ? { commandResults } : {}),
   };
-  if (!view.toolCalls && !view.okToolCalls && !view.commands && !files.length && !summary) return null;
+  if (!view.toolCalls && !view.okToolCalls && !view.commands && !commandResults.length && !files.length && !summary) return null;
   if (summary) view.summary = summary;
   return view;
 }
@@ -261,8 +266,14 @@ async function readLive(row) {
   return adapter.readAssignment(home.runtimeDb, row.ownerUserId, row.runtimeAssignmentId, row.location);
 }
 
-function applyOutcome(task, view) {
-  const verified = evidenceOk(view);
+function acceptedEvidence(tables, task, view) {
+  if (!evidenceOk(view)) return false;
+  if (!storedCriteria(task.criteria)) return true;
+  return taskAcceptance(tables, task).outcome === "completed";
+}
+
+function applyOutcome(tables, task, view) {
+  const verified = acceptedEvidence(tables, task, view);
   if (view.status === "cancelled") task.status = "cancelled";
   else if (view.status === "failed") task.status = "failed";
   else if (view.status === "completed" && verified) task.status = "completed";
@@ -386,6 +397,10 @@ function storedDone(row) {
   return Boolean(row && (row.sideEffect === "done" || row.verified === true) && evidenceOk({ status: "completed", evidence: row.evidence }));
 }
 
+function storedVerified(tables, task, row) {
+  return storedDone(row) && acceptedEvidence(tables, task, { status: "completed", evidence: row.evidence });
+}
+
 function unavailableResult(account, tables, task, capability, action, scope, availability, now) {
   const offline = availability === "offline";
   task.status = offline ? "paused" : "blocked";
@@ -477,7 +492,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   if (executor === "hosted" && !hostedReadyNow()) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
   const prior = priorEffect(tables, task, action, scope);
   if (storedDone(prior)) {
-    task.status = "completed";
+    task.status = storedVerified(tables, task, prior) ? "completed" : "blocked";
     task.updatedAt = stamp(now);
     return { status: 409, body: { ok: false, performed: false, message: NOT_NOW, task: taskBody(tables, account, task, now) } };
   }
@@ -552,9 +567,12 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
     const current = tables.coreTasks.get(task.id) ?? task;
     const row = tables.coreDispatches.get(dispatch.id);
     if (storedDone(row)) {
-      current.status = "completed";
+      const verified = storedVerified(tables, current, row);
+      current.status = verified ? "completed" : "blocked";
       current.updatedAt = stamp(now);
-      return resultBody(account, tables, current, viewFromDispatch(row), true, now, correlationId, capability, action, scope);
+      if (verified) rememberVerifiedResult(tables, current, row.evidence, now);
+      if (!verified) row.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
+      return resultBody(account, tables, current, viewFromDispatch(row), verified, now, correlationId, capability, action, scope, row.next);
     }
     if (current.status !== "blocked" && current.status !== "cancelled" && current.status !== "paused") {
       current.status = "failed";
@@ -570,21 +588,15 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   if (current.status === "blocked" || current.status === "cancelled" || current.status === "failed" || current.status === "paused") {
     return { status: 200, body: { ok: true, performed: false, task: taskBody(tables, account, current, now) } };
   }
-  let verified = applyOutcome(current, view);
-  current.updatedAt = stamp(now);
   dispatch.runtimeAssignmentId = view.runtimeAssignmentId;
   dispatch.rootAssignmentId = view.rootAssignmentId;
   dispatch.location = view.location;
   dispatch.runtimeStatus = view.status;
-  if (!dispatch.evidence) dispatch.evidence = publicEvidence(view.evidence);
+  dispatch.evidence = preserveEvidence(view.evidence, dispatch.evidence) ?? dispatch.evidence;
+  let verified = applyOutcome(tables, current, view);
+  current.updatedAt = stamp(now);
   if (verified) dispatch.sideEffect = "done";
-  if (executor === "effect" && (action === "spend" || action === "send") && storedDone(dispatch)) {
-    current.status = "completed";
-    verified = true;
-    dispatch.verified = true;
-    dispatch.sideEffect = "done";
-    dispatch.runtimeStatus = "completed";
-  } else dispatch.verified = verified;
+  dispatch.verified = verified;
   if (verified && current.status === "completed") rememberVerifiedResult(tables, current, dispatch.evidence || view.evidence, now);
   if (!verified && executor === "hosted" && view.status === "completed") {
     current.status = "waiting_approval";
@@ -598,6 +610,9 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       confirmation: true,
     });
     dispatch.next = { kind: "confirm", reason: CONFIRM_REPLY, taskId: task.id };
+  } else if (!verified && (executor === "effect" || executor === "file") && view.status === "completed") {
+    current.status = "blocked";
+    dispatch.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
   } else if (!verified && executor === "runtime" && view.status === "completed") {
     if (dispatch.reported === true) {
       current.status = "blocked";
@@ -807,7 +822,7 @@ async function dispatchTask(account, tables, taskId, body, now) {
     }
     const prior = priorEffect(tables, task, body.action, scope);
     if (prior?.sideEffect === "pending" || storedDone(prior)) {
-      if (storedDone(prior)) task.status = "completed";
+      if (storedDone(prior)) task.status = storedVerified(tables, task, prior) ? "completed" : "blocked";
       else task.status = "blocked";
       task.updatedAt = stamp(now);
       return { status: 409, body: { ok: false, performed: false, message: storedDone(prior) ? NOT_NOW : INTERRUPTED, task: taskBody(tables, account, task, now) } };
@@ -937,9 +952,7 @@ async function cancelTask(account, tables, taskId, now) {
     tables.coreHolds.delete(task.id);
     task.status = "cancelled";
     task.updatedAt = stamp(now);
-    audit(tables, account, {
-      targetRef: `task:${task.id}`, capability: "", action: "cancel", resourceScope: ownFile(task), decision: "cancelled", correlationId,
-    }, now);
+    audit(tables, account, { targetRef: `task:${task.id}`, capability: "", action: "cancel", resourceScope: ownFile(task), decision: "cancelled", correlationId }, now);
     const read = routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now);
     return { status: 200, body: { ok: true, task: read.body?.goal?.tasks?.find((item) => item.id === task.id) ?? null } };
   }
@@ -973,16 +986,18 @@ async function executionOf(account, tables, taskId) {
   const live = await readLive(issued);
   if (live) {
     issued.runtimeStatus = live.status;
-    issued.verified = evidenceOk(live);
+    issued.evidence = preserveEvidence(live.evidence, issued.evidence) ?? issued.evidence;
+    issued.verified = acceptedEvidence(tables, task, live);
     const frozen = task.status === "cancelled" || task.status === "paused" || task.status === "archived" || task.status === "blocked" || task.status === "failed" || task.status === "waiting_approval" || task.status === "completed";
-    if (!frozen) applyOutcome(task, live);
-    else if (task.status === "blocked" && evidenceOk(live)) {
+    if (!frozen) applyOutcome(tables, task, live);
+    else if (task.status === "blocked" && issued.verified) {
       task.status = "completed";
       issued.sideEffect = "done";
       issued.verified = true;
       issued.evidence = preserveEvidence(live.evidence, issued.evidence);
     }
   } else issued.verified = false;
+  if (task.status === "completed" && issued.verified) rememberVerifiedResult(tables, task, issued.evidence, nowSafe());
   const read = routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, nowSafe());
   const step = publicStep(issued.next);
   return {
@@ -1025,7 +1040,6 @@ async function reportEvidence(account, tables, taskId, body, now) {
   const location = issued.location === "cloud" ? "cloud" : "local";
   const view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location);
   if (!view) return fail(409, NOT_NOW);
-  const verified = view.status === "completed" && evidenceOk({ status: "completed", evidence: counts });
   const observation = desktopObservation(body, {
     surface: account.surface,
     dispatchId: issued.id,
@@ -1037,6 +1051,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
   const clean = combineEvidence(counts, observation, issued.evidence);
   issued.evidence = clean;
   issued.runtimeStatus = view.status;
+  const verified = acceptedEvidence(tables, task, { ...view, evidence: clean });
   issued.verified = verified;
   const correlationId = issued.correlationId || crypto.randomUUID();
   if (verified) {
@@ -1094,9 +1109,10 @@ export function recoverInterrupted(tables, now = Date.now()) {
   for (const task of tables.coreTasks.values()) {
     if (!task || task.retainUntil || (task.status !== "running" && task.status !== "verifying")) continue;
     const issued = latestDispatch(tables, task);
-    if (storedDone(issued)) {
+    if (storedVerified(tables, task, issued)) {
       adoptCompleted(task, issued, issued.evidence);
       task.updatedAt = stamp(now);
+      rememberVerifiedResult(tables, task, issued.evidence, now);
       continue;
     }
     let live = null;
@@ -1107,9 +1123,11 @@ export function recoverInterrupted(tables, now = Date.now()) {
         try { live = port.reconcileAssignment(home.runtimeDb, task.ownerUserId, issued.runtimeAssignmentId, location); } catch { live = null; }
       }
     }
-    if (live && evidenceOk(live)) {
+    if (live && issued) issued.evidence = preserveEvidence(live.evidence, issued.evidence) ?? issued.evidence;
+    if (live && acceptedEvidence(tables, task, live)) {
       adoptCompleted(task, issued, live.evidence);
       task.updatedAt = stamp(now);
+      rememberVerifiedResult(tables, task, issued.evidence, now);
       continue;
     }
     if (task.status === "verifying" && issued?.sideEffect === "done") continue;

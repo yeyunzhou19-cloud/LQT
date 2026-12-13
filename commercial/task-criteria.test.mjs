@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   applyCriteria,
   attachObservations,
+  cleanCommandResults,
   combineEvidence,
   desktopObservation,
   readCriteriaInput,
@@ -124,4 +125,33 @@ test("a desktop observation keeps server identity and drops client links", () =>
   assert.equal(prior.observations[19].tools[0].itemId, "n20");
   assert.equal(attachObservations(null, { observations: [observation] }), null);
   assert.equal(serverObservations([{ ...observation, source: "model", criterionId: "files" }]).length, 0);
+});
+
+test("command results keep real outcomes and redact credentials and self-reported flags", () => {
+  const rows = cleanCommandResults([
+    {
+      command: "npm test",
+      exitCode: 0,
+      stdout: "ok token=abcdef123456 Authorization: Bearer abcdefghijkl\n-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----",
+      passed: true,
+      criterionId: "cmd",
+    },
+    { command: "node script.js --api-key=abcdef123456", exitCode: 0, stdout: "must not persist" },
+    { command: "missing-result" },
+  ]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].command, "npm test");
+  assert.equal(rows[0].exitCode, 0);
+  assert.equal(rows[0].stdout.includes("ok"), true);
+  assert.equal(rows[0].stdout.includes("abcdef123456"), false);
+  assert.equal(rows[0].stdout.includes("abcdefghijkl"), false);
+  assert.equal(rows[0].stdout.includes("secret"), false);
+  assert.equal(Object.hasOwn(rows[0], "passed"), false);
+  assert.equal(Object.hasOwn(rows[0], "criterionId"), false);
+  const merged = combineEvidence(
+    { toolCalls: 0, okToolCalls: 1, commands: 0, filesChanged: [] },
+    null,
+    { commandResults: [{ command: "npm test", exitCode: 0, stdout: "ok" }] },
+  );
+  assert.deepEqual(merged.commandResults, [{ command: "npm test", exitCode: 0, stdout: "ok" }]);
 });

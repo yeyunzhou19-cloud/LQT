@@ -10,6 +10,10 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DESKTOP_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SECRET = /token|secret|password|authorization|bearer|api[-_]?key/i;
+const AUTHORIZATION = /\bauthorization\s*:\s*[^\r\n]+/gi;
+const SECRET_ASSIGNMENT = /\b(token|secret|password|api[-_]?key|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
+const BEARER_VALUE = /\bbearer\s+[a-z0-9._~+/=-]{8,}/gi;
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gi;
 const TEXT_MAX = 4000;
 const MAX_CRITERIA = 20;
 const CONFIG_CHARS = 4000;
@@ -184,6 +188,31 @@ function filterTools(list) {
   return tools;
 }
 
+/** Runtime-observed command results, never desktop-supplied pass claims. */
+export function cleanCommandResults(list) {
+  if (!Array.isArray(list)) return [];
+  const rows = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const command = typeof item.command === "string" ? item.command.trim() : "";
+    if (!command || command.length > 500 || SECRET.test(command) || command.includes("\0")) continue;
+    const row = { command };
+    if (Number.isInteger(item.exitCode)) row.exitCode = item.exitCode;
+    if (typeof item.stdout === "string") {
+      row.stdout = item.stdout.replaceAll("\0", "")
+        .replace(PRIVATE_KEY, "[redacted]")
+        .replace(AUTHORIZATION, "Authorization: [redacted]")
+        .replace(SECRET_ASSIGNMENT, (_match, key) => `${key}=[redacted]`)
+        .replace(BEARER_VALUE, "Bearer [redacted]")
+        .slice(0, TEXT_MAX);
+    }
+    if (!Object.hasOwn(row, "exitCode") && !Object.hasOwn(row, "stdout")) continue;
+    rows.push(row);
+    if (rows.length >= 20) break;
+  }
+  return rows;
+}
+
 function safeDesktopId(value) {
   if (typeof value !== "string" || !DESKTOP_ID.test(value) || SECRET.test(value)) return "";
   return value;
@@ -261,12 +290,19 @@ function keptObservations(prior, observation) {
   return all.length > OBSERVATION_CAP ? all.slice(all.length - OBSERVATION_CAP) : all;
 }
 
-/** Counts stay as `hostEvidence` returned them. Server observations append; a later write does not drop an earlier one. */
+/** Counts stay as `hostEvidence` returned them. Server observations and Runtime command results survive later writes. */
 export function combineEvidence(counts, observation, prior) {
   const observations = keptObservations(prior, observation);
-  if (!observations.length) return counts ?? null;
-  if (!counts) return { toolCalls: 0, okToolCalls: 0, commands: 0, filesChanged: [], observations };
-  return { ...counts, observations };
+  const priorResults = cleanCommandResults(prior?.commandResults);
+  const currentResults = cleanCommandResults(counts?.commandResults);
+  const commandResults = currentResults.length ? currentResults : priorResults;
+  if (!observations.length && !commandResults.length) return counts ?? null;
+  const base = counts
+    ? { ...counts }
+    : { toolCalls: 0, okToolCalls: 0, commands: 0, filesChanged: [] };
+  if (!cleanCommandResults(base.commandResults).length && commandResults.length) base.commandResults = commandResults;
+  if (observations.length) base.observations = observations;
+  return base;
 }
 
 /** Count view unchanged when the stored evidence has no server observation. */

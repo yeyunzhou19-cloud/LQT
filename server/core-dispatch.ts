@@ -174,11 +174,21 @@ function storedEvidence(value: TurnEvidence | null): TurnEvidence | null {
     const number = value[key];
     if (typeof number === "number" && Number.isInteger(number) && number >= 0 && number <= 10000) evidence[key] = number;
   }
+  if (Array.isArray(value.commandResults)) {
+    const commandResults = value.commandResults.flatMap((item) => {
+      if (!item || typeof item.command !== "string" || !item.command || item.command.length > 500 || item.command.includes("\0")) return [];
+      const row: NonNullable<TurnEvidence["commandResults"]>[number] = { command: item.command };
+      if (Number.isInteger(item.exitCode)) row.exitCode = item.exitCode;
+      if (typeof item.stdout === "string") row.stdout = item.stdout.replaceAll("\0", "").slice(0, 4000);
+      return row.exitCode === undefined && row.stdout === undefined ? [] : [row];
+    }).slice(0, 20);
+    if (commandResults.length) evidence.commandResults = commandResults;
+  }
   if (Array.isArray(value.filesChanged)) {
     const files = value.filesChanged.filter((item) => typeof item === "string" && item.length > 0 && item.length <= 200 && !item.startsWith("/") && !item.includes("..") && !item.includes("\\") && !item.includes("\0"));
     if (files.length) evidence.filesChanged = files.slice(0, 20);
   }
-  if (!evidence.toolCalls && !evidence.okToolCalls && !evidence.commands && !evidence.filesChanged?.length) return null;
+  if (!evidence.toolCalls && !evidence.okToolCalls && !evidence.commands && !evidence.commandResults?.length && !evidence.filesChanged?.length) return null;
   return evidence;
 }
 
@@ -191,6 +201,7 @@ export function recordAssignmentEvidence(runtimeDbPath: string, userId: string, 
   const row = live.store.get(assignmentId);
   if (!row) return null;
   const clean = storedEvidence(evidence);
+  if (clean && !clean.commandResults && row.evidence?.commandResults) clean.commandResults = row.evidence.commandResults;
   if (clean) row.evidence = clean;
   else delete row.evidence;
   live.store.update(row, { kind: "progress", at: Date.now(), detail: clean ? "evidence" : "no evidence" });

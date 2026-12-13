@@ -159,6 +159,8 @@ export type Answerer = { kind: "bot"; botId: string } | { kind: "default" };
 
 export interface TurnEvidence {
   commands?: number;
+  /** Runtime-observed command results used by structured task acceptance. */
+  commandResults?: Array<{ command: string; exitCode?: number; stdout?: string }>;
   filesChanged?: string[];
   toolCalls?: number;
   summary?: string;

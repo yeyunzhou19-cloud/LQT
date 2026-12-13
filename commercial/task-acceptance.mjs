@@ -9,7 +9,7 @@
  * The calculation is completed only when every required criterion is passed and no criterion failed.
  * `doneWhen` is not read. */
 
-import { serverObservations, storedCriteria } from "./task-criteria.mjs";
+import { cleanCommandResults, serverObservations, storedCriteria } from "./task-criteria.mjs";
 
 const IGNORED = new Set([
   "passed", "accepted", "ok", "verified", "status", "result",
@@ -286,14 +286,15 @@ export function evaluateAcceptance(input) {
     };
   }
   const observations = aligned.flatMap((dispatch) => usableObservations(dispatch, current));
+  const commandResults = aligned.flatMap((dispatch) => cleanCommandResults(dispatch.evidence?.commandResults));
   const evidence = {
     files: mergeFiles(filesFromObservations(observations), body.files),
-    commands: Array.isArray(body.commands) ? body.commands : [],
+    commands: commandResults.concat(Array.isArray(body.commands) ? body.commands : []),
     rereads: Array.isArray(body.rereads) ? body.rereads : [],
     confirmations: Array.isArray(body.confirmations) ? body.confirmations : [],
   };
   const items = current.criteria.map((item) => itemView(item, judgeCriterion(item, evidence)));
-  const used = observations.length;
+  const used = observations.length + commandResults.length;
   return {
     computed: true,
     outcome: outcomeOf(items),
