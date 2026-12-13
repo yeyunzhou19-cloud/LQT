@@ -367,7 +367,7 @@ export function ciOutputs({ checks }, oses) {
 export function moveLinuxIntoStatic(outputs) {
   const vitest = outputs.jobs.includes("vitest") ? outputs.vitest_matrix.include : [];
   const others = vitest.filter((entry) => entry.os !== "ubuntu-latest");
-  const packagedOs = outputs.packaged_server_os.filter((os) => os !== "macos-latest");
+  const packagedOs = outputs.packaged_server_os.filter((os) => os !== "ubuntu-latest");
   const packaged = outputs.jobs.includes("packaged-server");
   return {
     ...outputs,
