@@ -267,16 +267,21 @@ async function readLive(row) {
 }
 
 function acceptedEvidence(tables, task, view) {
-  if (!evidenceOk(view)) return false;
-  if (!storedCriteria(task.criteria)) return true;
+  if (!evidenceOk(view) || !storedCriteria(task.criteria)) return false;
   return taskAcceptance(tables, task).outcome === "completed";
+}
+
+/** The old path can close a task on observed counts, but it is not structured verification. */
+function legacyExecutionComplete(tables, task, view) {
+  return !storedCriteria(task.criteria) && evidenceOk(view);
 }
 
 function applyOutcome(tables, task, view) {
   const verified = acceptedEvidence(tables, task, view);
+  const legacyComplete = legacyExecutionComplete(tables, task, view);
   if (view.status === "cancelled") task.status = "cancelled";
   else if (view.status === "failed") task.status = "failed";
-  else if (view.status === "completed" && verified) task.status = "completed";
+  else if (view.status === "completed" && (verified || legacyComplete)) task.status = "completed";
   else if (view.status === "completed") task.status = "verifying";
   else if (view.status === "needs_input") task.status = "waiting_approval";
   else task.status = "running";
@@ -568,11 +573,12 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
     const row = tables.coreDispatches.get(dispatch.id);
     if (storedDone(row)) {
       const verified = storedVerified(tables, current, row);
-      current.status = verified ? "completed" : "blocked";
+      const legacyComplete = !verified && legacyExecutionComplete(tables, current, viewFromDispatch(row));
+      current.status = verified || legacyComplete ? "completed" : "blocked";
       current.updatedAt = stamp(now);
       if (verified) rememberVerifiedResult(tables, current, row.evidence, now);
-      if (!verified) row.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
-      return resultBody(account, tables, current, viewFromDispatch(row), verified, now, correlationId, capability, action, scope, row.next);
+      if (!verified && !legacyComplete) row.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
+      return resultBody(account, tables, current, viewFromDispatch(row), verified || legacyComplete, now, correlationId, capability, action, scope, row.next);
     }
     if (current.status !== "blocked" && current.status !== "cancelled" && current.status !== "paused") {
       current.status = "failed";
@@ -593,12 +599,13 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   dispatch.location = view.location;
   dispatch.runtimeStatus = view.status;
   dispatch.evidence = preserveEvidence(view.evidence, dispatch.evidence) ?? dispatch.evidence;
-  let verified = applyOutcome(tables, current, view);
+  const verified = applyOutcome(tables, current, view);
+  const legacyComplete = current.status === "completed" && !verified;
   current.updatedAt = stamp(now);
-  if (verified) dispatch.sideEffect = "done";
+  if (current.status === "completed") dispatch.sideEffect = "done";
   dispatch.verified = verified;
   if (verified && current.status === "completed") rememberVerifiedResult(tables, current, dispatch.evidence || view.evidence, now);
-  if (!verified && executor === "hosted" && view.status === "completed") {
+  if (!verified && !legacyComplete && executor === "hosted" && view.status === "completed") {
     current.status = "waiting_approval";
     tables.coreHolds.set(task.id, {
       taskId: task.id,
@@ -610,10 +617,10 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       confirmation: true,
     });
     dispatch.next = { kind: "confirm", reason: CONFIRM_REPLY, taskId: task.id };
-  } else if (!verified && (executor === "effect" || executor === "file") && view.status === "completed") {
+  } else if (!verified && !legacyComplete && (executor === "effect" || executor === "file") && view.status === "completed") {
     current.status = "blocked";
     dispatch.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
-  } else if (!verified && executor === "runtime" && view.status === "completed") {
+  } else if (!verified && !legacyComplete && executor === "runtime" && view.status === "completed") {
     if (dispatch.reported === true) {
       current.status = "blocked";
       dispatch.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
@@ -624,10 +631,10 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
       current.status = "blocked";
       dispatch.next = { kind: "blocked", reason: NO_EVIDENCE, taskId: task.id };
     }
-  } else if (verified && current.status === "completed" && executor === "runtime" && options.follow !== false) {
+  } else if (current.status === "completed" && executor === "runtime" && options.follow !== false) {
     dispatch.next = await followSame(account, tables, current, capability, action, now, options);
   }
-  return resultBody(account, tables, current, view, verified, now, correlationId, capability, action, scope, dispatch.next);
+  return resultBody(account, tables, current, view, verified || legacyComplete, now, correlationId, capability, action, scope, dispatch.next);
 }
 
 function viewFromDispatch(row) {
@@ -640,7 +647,8 @@ function viewFromDispatch(row) {
   };
 }
 
-function resultBody(account, tables, task, view, verified, now, correlationId, capability, action, scope, step) {
+function resultBody(account, tables, task, view, performed, now, correlationId, capability, action, scope, step) {
+  const verified = taskAcceptance(tables, task).outcome === "completed";
   const decision = task.status === "completed" ? "completed" : task.status === "failed" ? "failed" : task.status === "blocked" ? "blocked" : task.status === "waiting_approval" ? "needs_approval" : task.status === "running" ? "running" : step?.kind === "await_evidence" ? "dispatched" : "verifying";
   const row = audit(tables, account, {
     targetRef: `task:${task.id}`, capability: capability.id, action, resourceScope: scope, decision, correlationId,
@@ -653,7 +661,7 @@ function resultBody(account, tables, task, view, verified, now, correlationId, c
     status: 200,
     body: {
       ok: true,
-      performed: verified,
+      performed,
       task: taskBody(tables, account, task, now),
       goal: routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now).body?.goal ?? null,
       execution: {
@@ -1052,13 +1060,14 @@ async function reportEvidence(account, tables, taskId, body, now) {
   issued.evidence = clean;
   issued.runtimeStatus = view.status;
   const verified = acceptedEvidence(tables, task, { ...view, evidence: clean });
+  const legacyComplete = !verified && legacyExecutionComplete(tables, task, { ...view, evidence: clean });
   issued.verified = verified;
   const correlationId = issued.correlationId || crypto.randomUUID();
-  if (verified) {
+  if (verified || legacyComplete) {
     task.status = "completed";
     task.updatedAt = stamp(now);
     issued.sideEffect = "done";
-    rememberVerifiedResult(tables, task, clean, now);
+    if (verified) rememberVerifiedResult(tables, task, clean, now);
     issued.next = await followSame(account, tables, task, capability, issued.action, now, {});
     return resultBody(account, tables, task, { ...view, evidence: clean }, true, now, correlationId, capability, issued.action, issued.resourceScope, issued.next);
   }
@@ -1101,6 +1110,16 @@ function adoptCompleted(task, issued, evidence) {
   if (evidence) issued.evidence = preserveEvidence(evidence, issued.evidence);
 }
 
+function adoptLegacyCompleted(task, issued, evidence) {
+  task.status = "completed";
+  task.updatedAt = stamp(Date.now());
+  if (!issued) return;
+  issued.sideEffect = "done";
+  issued.verified = false;
+  issued.runtimeStatus = "completed";
+  if (evidence) issued.evidence = preserveEvidence(evidence, issued.evidence);
+}
+
 /** A restarted snapshot keeps a finished side effect and does not run it again.
  * Interrupted work that cannot be adopted becomes blocked. */
 export function recoverInterrupted(tables, now = Date.now()) {
@@ -1113,6 +1132,11 @@ export function recoverInterrupted(tables, now = Date.now()) {
       adoptCompleted(task, issued, issued.evidence);
       task.updatedAt = stamp(now);
       rememberVerifiedResult(tables, task, issued.evidence, now);
+      continue;
+    }
+    if (storedDone(issued) && legacyExecutionComplete(tables, task, { status: "completed", evidence: issued.evidence })) {
+      adoptLegacyCompleted(task, issued, issued.evidence);
+      task.updatedAt = stamp(now);
       continue;
     }
     let live = null;
@@ -1128,6 +1152,11 @@ export function recoverInterrupted(tables, now = Date.now()) {
       adoptCompleted(task, issued, live.evidence);
       task.updatedAt = stamp(now);
       rememberVerifiedResult(tables, task, issued.evidence, now);
+      continue;
+    }
+    if (live && legacyExecutionComplete(tables, task, live)) {
+      adoptLegacyCompleted(task, issued, live.evidence);
+      task.updatedAt = stamp(now);
       continue;
     }
     if (task.status === "verifying" && issued?.sideEffect === "done") continue;

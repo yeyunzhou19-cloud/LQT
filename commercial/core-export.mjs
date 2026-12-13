@@ -1,16 +1,20 @@
 /** Versioned package of one account's core agent.
  * schemaVersion 2 is the identity, the goals and their milestones, the task
- * history, and that account's memories. A credential-shaped dispatch value is
- * omitted. A secret-shaped memory is omitted. Payment credentials, engine keys,
- * and mail settings are not read. `redaction` says how those values are handled. */
+ * history, and that account's memories. It additively carries task criteria,
+ * acceptance state, and cleaned execution evidence so older readers can ignore
+ * those fields. A credential-shaped dispatch value is omitted. A secret-shaped
+ * memory is omitted. Payment credentials, engine keys, and mail settings are not read.
+ * `redaction` and `evidencePolicy` say how those values are handled. */
 
 import { memoriesForExport } from "./memory.mjs";
 import { isRetained } from "./retention.mjs";
+import { cleanCommandResults, cleanRelativePaths, serverObservations, storedCriteria } from "./task-criteria.mjs";
 
 export const CORE_EXPORT_SCHEMA_VERSION = 2;
 export const CORE_EXPORT_FORMAT = "core-agent";
 export const CORE_EXPORT_FILENAME = "lingqitu-core-agent.json";
 export const CORE_EXPORT_REDACTION = "密码、密钥、令牌和凭证不会写入这个文件。记忆内容里出现这类文本时，保存会被拒绝；导出再遇到时会整条去掉。过期、已停用和不再当作事实的记忆会标明状态。";
+export const CORE_EXPORT_EVIDENCE_POLICY = "任务条件和派发的条件快照会导出；命令证据只导出已清洗的 command、exitCode、stdout；桌面观察只导出服务器已规范化的工具行和相对路径；模型文本、事件正文和凭证不导出。完整本地备份仍保留服务器中的原始结构化记录。";
 
 const SECRET_KEY = /token|secret|password|authorization|bearer|api[-_]?key|cookie|session/i;
 const SECRET_VALUE = /(?:\b(?:bearer|token|secret|password|api[_-]?key)\b\s*[:=]\s*\S{4,}|\bbearer\s+[a-z0-9._~+/-]{12,}|sk-[a-z0-9]{8,})/i;
@@ -55,6 +59,72 @@ function dispatchValue(key, value) {
   return plain;
 }
 
+/** Structured values are copied only after credential-shaped keys and values are removed. */
+function cleanExportValue(value, key = "", depth = 0) {
+  if (depth > 8 || SECRET_KEY.test(key)) return undefined;
+  if (typeof value === "string") {
+    if (!value || value.length > 4000 || SECRET_VALUE.test(value) || OPAQUE.test(value.trim())) return undefined;
+    return value;
+  }
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "boolean" || value === null) return value;
+  if (Array.isArray(value)) {
+    if (value.length > 100) return undefined;
+    const copy = [];
+    for (const item of value) {
+      const cleaned = cleanExportValue(item, "", depth + 1);
+      if (cleaned !== undefined) copy.push(cleaned);
+    }
+    return copy;
+  }
+  if (!value || typeof value !== "object") return undefined;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const copy = {};
+  for (const [name, item] of Object.entries(value)) {
+    const cleaned = cleanExportValue(item, name, depth + 1);
+    if (cleaned !== undefined) copy[name] = cleaned;
+  }
+  return copy;
+}
+
+function exportCriteria(value) {
+  const criteria = storedCriteria(value);
+  if (!criteria) return null;
+  const copy = cleanExportValue(criteria);
+  if (!copy || copy.schemaVersion !== 1 || !Number.isInteger(copy.revision) || !Array.isArray(copy.criteria) || !copy.criteria.length) return null;
+  return copy;
+}
+
+function exportEvidence(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const copy = {};
+  for (const key of ["toolCalls", "okToolCalls", "commands"]) {
+    if (Number.isInteger(value[key]) && value[key] >= 0 && value[key] <= 10000) copy[key] = value[key];
+  }
+  const files = cleanRelativePaths(value.filesChanged);
+  if (files.length) copy.filesChanged = files;
+  const commandResults = cleanCommandResults(value.commandResults);
+  if (commandResults.length) copy.commandResults = commandResults;
+  const observations = serverObservations(value.observations)
+    .map((item) => cleanExportValue(item))
+    .filter((item) => item && Array.isArray(item.tools) && Array.isArray(item.filesChanged));
+  if (observations.length) copy.observations = observations;
+  return Object.keys(copy).length ? copy : null;
+}
+
+function exportAcceptance(value) {
+  const copy = cleanExportValue(value);
+  if (!copy || typeof copy.outcome !== "string" || !copy.outcome) return null;
+  return copy;
+}
+
+function exportStateSemantics(value) {
+  const copy = cleanExportValue(value);
+  if (!copy || typeof copy.task?.status !== "string" || typeof copy.runtime?.status !== "string" || typeof copy.acceptance?.outcome !== "string" || typeof copy.completion?.basis !== "string") return null;
+  return copy;
+}
+
 function dispatchView(row) {
   const copy = {};
   for (const key of DISPATCH_FIELDS) {
@@ -62,12 +132,23 @@ function dispatchView(row) {
     const value = dispatchValue(key, row[key]);
     if (value !== undefined) copy[key] = value;
   }
+  const criteria = exportCriteria(row.criteriaSnapshot);
+  if (criteria) copy.criteriaSnapshot = criteria;
+  const evidence = exportEvidence(row.evidence);
+  if (evidence) copy.evidence = evidence;
   if (typeof copy.id !== "string" || !copy.id || typeof copy.taskId !== "string" || !copy.taskId) return null;
   return copy;
 }
 
 function taskView(task) {
   const copy = copyFields(task, TASK_FIELDS);
+  const criteria = exportCriteria(task?.criteria);
+  if (criteria) copy.criteria = criteria;
+  if (Number.isInteger(task?.criteriaWatermark) && task.criteriaWatermark > 0) copy.criteriaWatermark = task.criteriaWatermark;
+  const acceptance = exportAcceptance(task?.acceptance);
+  if (acceptance) copy.acceptance = acceptance;
+  const semantics = exportStateSemantics(task?.stateSemantics);
+  if (semantics) copy.stateSemantics = semantics;
   const execution = copyFields(task?.execution, EXECUTION_FIELDS);
   if (Object.keys(execution).length > 0) copy.execution = execution;
   return copy;
@@ -169,6 +250,7 @@ export function coreAgentExport(agent, tables, userId, now) {
     format: CORE_EXPORT_FORMAT,
     exportedAt: stamp(now),
     redaction: CORE_EXPORT_REDACTION,
+    evidencePolicy: CORE_EXPORT_EVIDENCE_POLICY,
     identity: identityOf(agent),
     goals,
     taskHistory: {

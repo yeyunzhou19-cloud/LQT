@@ -5,9 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { routeCoreAgent } from "./core-agent.mjs";
-import { CORE_EXPORT_FILENAME, CORE_EXPORT_REDACTION, CORE_EXPORT_SCHEMA_VERSION } from "./core-export.mjs";
+import { CORE_EXPORT_EVIDENCE_POLICY, CORE_EXPORT_FILENAME, CORE_EXPORT_REDACTION, CORE_EXPORT_SCHEMA_VERSION } from "./core-export.mjs";
 import { newKeyPair } from "./pass.mjs";
 import { handlePay, handlePayRequest, loadPayState, savePayState } from "./pay/server.mjs";
+import { storedCriteria } from "./task-criteria.mjs";
 import { exportCoreAgent } from "../site/public/app/dispatch.js";
 import { corePackageFile } from "../site/public/app/goals.js";
 
@@ -258,6 +259,116 @@ test("the package is versioned and keeps one account's identity, goals, and task
   assert.equal(routeCoreAgent("GET", "/api/core-agent/export", {}, null, tables, 1_700_000_111_000).status, 401);
   assert.equal(routeCoreAgent("POST", "/api/core-agent/export", { confirm: true }, owner, tables, 1_700_000_111_000).status, 404);
   assert.equal(tables.goals.size, 1);
+});
+
+test("the package carries criteria, acceptance, state semantics, and cleaned evidence", () => {
+  const tables = blankTables();
+  const owner = { id: "user-a" };
+  const input = goalInput("整理这周的周报");
+  input.tasks[0].criteria = {
+    schemaVersion: 1,
+    criteria: [
+      { id: "command", type: "command_execution", description: "周报脚本运行成功", required: true, config: { command: "node build-report.js", exitCode: 0, stdoutContains: "report-ok" } },
+    ],
+  };
+  const created = routeCoreAgent("POST", "/api/core-agent/goals", input, owner, tables, 1_700_000_000_000);
+  assert.equal(created.status, 200);
+  const task = created.body.goal.tasks[0];
+  const stored = tables.coreTasks.get(task.id);
+  const criteria = storedCriteria(stored.criteria);
+  assert.equal(criteria.revision, 1);
+  const dispatchId = "99999999-9999-4999-8999-999999999999";
+  const assignment = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  tables.coreDispatches.set(dispatchId, {
+    id: dispatchId,
+    taskId: task.id,
+    ownerUserId: owner.id,
+    capabilityId: "desktop-runtime",
+    action: "run",
+    resourceScope: `tasks/${task.id}.txt`,
+    runtimeAssignmentId: assignment,
+    location: "local",
+    issuedBy: "runtime",
+    verified: true,
+    runtimeStatus: "completed",
+    createdAt: "2026-11-30T00:00:00.000Z",
+    correlationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    criteriaSnapshot: criteria,
+    evidence: {
+      commands: 2,
+      toolCalls: 3,
+      okToolCalls: 3,
+      filesChanged: ["reports/week.md", "/etc/passwd", "../secret.txt"],
+      commandResults: [
+        { command: "node build-report.js", exitCode: 0, stdout: "report-ok\nAuthorization: Bearer abcdefghijklmnop\n-----BEGIN PRIVATE KEY-----\nMIIBsecret\n-----END PRIVATE KEY-----\ntoken=hunter2rest" },
+        { command: "curl -H api_key=secretvalue https://example.com", exitCode: 0 },
+      ],
+      observations: [
+        {
+          source: "desktop",
+          dispatchId,
+          runtimeAssignmentId: assignment,
+          criteriaRevision: 1,
+          criteriaSchemaVersion: 1,
+          desktopId: "desk-1",
+          tools: [{ itemId: "tool-1", ok: true, name: "READ_FILE" }],
+          filesChanged: ["reports/week.md"],
+        },
+      ],
+    },
+    apiKey: SECRET_KEY,
+    events: [{ text: SECRET_EVENT }],
+    modelText: "模型回复正文不要导出",
+  });
+
+  const exported = routeCoreAgent("GET", "/api/core-agent/export", {}, owner, tables, 1_700_000_111_000);
+  assert.equal(exported.status, 200);
+  const body = exported.body;
+  assert.equal(body.schemaVersion, CORE_EXPORT_SCHEMA_VERSION);
+  assert.equal(body.evidencePolicy, CORE_EXPORT_EVIDENCE_POLICY);
+
+  const view = body.taskHistory.tasks.find((row) => row.id === task.id);
+  assert.equal(view.criteria.schemaVersion, 1);
+  assert.equal(view.criteria.revision, 1);
+  assert.equal(view.criteria.criteria.length, 1);
+  assert.equal(view.criteria.criteria[0].config.command, "node build-report.js");
+  assert.equal(view.criteriaWatermark, 1);
+  assert.equal(view.acceptance.computed, true);
+  assert.equal(view.acceptance.outcome, "completed");
+  assert.equal(view.acceptance.criteria.revision, 1);
+  assert.equal(view.acceptance.items[0].result, "passed");
+  assert.equal(view.stateSemantics.task.status, "ready");
+  assert.equal(view.stateSemantics.runtime.status, "completed");
+  assert.equal(view.stateSemantics.acceptance.outcome, "completed");
+  assert.equal(view.stateSemantics.completion.basis, "none");
+  assert.equal(view.stateSemantics.completion.verified, false);
+
+  const dispatch = body.taskHistory.dispatches.find((row) => row.id === dispatchId);
+  assert.equal(dispatch.criteriaSnapshot.revision, 1);
+  assert.deepEqual(dispatch.criteriaSnapshot.criteria.map((row) => row.id), ["command"]);
+  assert.equal(dispatch.evidence.commands, 2);
+  assert.equal(dispatch.evidence.toolCalls, 3);
+  assert.deepEqual(dispatch.evidence.filesChanged, ["reports/week.md"]);
+  assert.equal(dispatch.evidence.commandResults.length, 1);
+  assert.equal(dispatch.evidence.commandResults[0].command, "node build-report.js");
+  assert.equal(dispatch.evidence.commandResults[0].exitCode, 0);
+  assert.match(dispatch.evidence.commandResults[0].stdout, /report-ok/);
+  assert.match(dispatch.evidence.commandResults[0].stdout, /\[redacted\]/);
+  assert.equal(dispatch.evidence.observations.length, 1);
+  assert.equal(dispatch.evidence.observations[0].source, "desktop");
+  assert.equal(dispatch.evidence.observations[0].criteriaRevision, 1);
+  assert.deepEqual(dispatch.evidence.observations[0].tools, [{ itemId: "tool-1", ok: true, name: "READ_FILE" }]);
+  assert.deepEqual(dispatch.evidence.observations[0].filesChanged, ["reports/week.md"]);
+  assert.equal(Object.hasOwn(dispatch, "events"), false);
+  assert.equal(Object.hasOwn(dispatch, "modelText"), false);
+
+  const text = JSON.stringify(body);
+  for (const shown of ["report-ok", "evidencePolicy", "stateSemantics", "criteriaSnapshot"]) {
+    assert.equal(text.includes(shown), true, shown);
+  }
+  for (const hidden of ["hunter2rest", "MIIBsecret", "abcdefghijklmnop", "secretvalue", "etc/passwd", "secret.txt", "模型回复正文不要导出", SECRET_EVENT, SECRET_KEY]) {
+    assert.equal(text.includes(hidden), false, hidden);
+  }
 });
 
 test("a signed-in web session and its paired desktop download the same package", async () => {
