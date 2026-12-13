@@ -153,6 +153,8 @@
 
 **【当前代码实现（已核对）】** `commercial/notice.mjs` 被 core agent 用来在目标或任务完成时记录邮件通知，本次没有通读该文件的全部分支，只确认 `core-agent.mjs` 引入了 `recordSubjectOutcome`。例行状态机在 `server/routines.ts`。本次没有证明持续跟进已经接在 Core Agent 的长期目标上。
 
+**【当前代码实现（已核对）】** 2026-12-13 起，`GET /api/core-agent/goals/:id/follow-up` 提供目标级只读跟进视图：读取时先把 running／verifying 任务与 Runtime 记录对账，没有任何 Runtime 记录的步骤一律落 blocked 并写入中断原因与审计行；失败、待点头、待授权、阻塞、暂停进入 `attention` 并给出可解释下一步，失败不显示成仍在运行或已经完成；跟进记录由 `listAccountActivity` 按目标过滤派生，只含脱敏字段。本次没有新增主动对外动作，主动跟进触发条件与失败恢复策略仍是未决问题；harness 的 routines（`server/routines.ts`）因 bot 工作区模型与商用账户隔离不兼容，本次未复用。
+
 ## 阶段大纲
 
 **【1.0 要求】** 阶段按依赖排列。前一阶段没有验收记录，后一阶段就缺少前提。下面只给产品能看懂的顺序。每一阶段的任务、前提、验收、失败条件和交付物写在 [docs/engineering/DEVELOPMENT_ROADMAP.md](../engineering/DEVELOPMENT_ROADMAP.md)。两份文档不重复同一份长计划。

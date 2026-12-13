@@ -212,6 +212,30 @@
 
 交付物：一条跨越多步、含一次失败或一次提问的跟进记录。
 
+#### 2026-12-13 长期持续跟进实施记录
+
+本次对照分支是 `feat/stage6-long-term-followup`，基于阶段 5 的 PR #79（head `afe2058b6d76d4e2f8597da6103a6b6a634afef3`），环境为 Node `24.24.0`、pnpm `10.33.0`。PR #74、#75、#76、#77、#79 均未合并，本分支没有修改 `main`。
+
+动手前在 GitHub 检索了长期目标跟进视图与 agent follow-up 方向的可复用实现：代码检索服务返回分片错误，仓库检索无匹配结果，按复用约定未发现可引入的方案。按模块 6 的要求先读了 `server/routines.ts` 与 `docs/proactive-routines.md`：harness 的 routines 以 bot 工作区（botId、groupId、OwnedFile、DATA_DIR、已连接应用）为单位，与商用层的账户隔离和 pay 快照模型不兼容，本次不沿用 routines、也不另建节奏，只在商用层做只读派生的跟进视图；「复用 routines 还是另建节奏」与「主动跟进触发」两个未决问题保持未决。
+
+实现范围：
+
+- `GET /api/core-agent/goals/:goalId/follow-up`：只读派生的目标级跟进视图，不触发任何新的对外动作。返回目标本体、可解释的下一步 `next`、需要用户出现的停顿点 `attention`、是否仍有授权内可自主决定的下一步 `decideable`，以及收窄到该目标的跟进记录 `records`。
+- 读取时先对 running／verifying 任务做安全对账：有 Runtime 记录的按实况落状态与证据；没有任何 Runtime 记录的一律落 blocked，写入原因「这一步中断了，没有再次执行。」并写一条 decision 为 `blocked` 的审计行。没有沿用 `recoverInterrupted`——它在服务重启时把不可收养的 running 全部封掉是对的，但在存活读取上会把正常执行中的任务也封掉。
+- 失败、待点头、待授权、阻塞、暂停各自进入 `attention` 并给出可解释下一步：失败显示为失败并说明恢复方式还没有决定，不显示成仍在运行或已经完成；legacy 计数完成只显示为「观察到执行证据」，`completion.basis` 为 `legacy_execution_counts` 且不计为验收。
+- `records` 复用 `listAccountActivity`，为其新增可选的 targetRef 集合过滤参数，把账号级时间线收窄到一个目标及其任务；记录只含既有的脱敏字段，不含任务正文与密钥，目标之间相互隔离。
+- 仍有授权内、能力可用、非点头的下一步时 `decideable` 为 true、`next` 为 null（不需要打扰用户）；目标下没有要继续的步骤时 `next` 为 done。
+
+检查记录：
+
+- `node --test commercial/follow-up.test.mjs`：3 项全部通过。覆盖跨一次完成与一次失败的跟进记录（legacy 完成不计为验收、失败可解释、记录不含任务正文、其他目标的决定不混入）、无 Runtime 记录的 running 落 blocked 并记录原因、点头停止／授权内可自主决定／目标完成三种读法、陌生人访问 404。
+- 聚焦回归：`node --test commercial/core-agent.test.mjs commercial/core-plan.test.mjs commercial/core-decide.test.mjs commercial/follow-up.test.mjs commercial/task-criteria.test.mjs commercial/task-acceptance.test.mjs commercial/orchestration.test.mjs commercial/authorization.test.mjs`：34 项全部通过。
+- 既定 Runtime 生命周期回归（`server/core-dispatch.test.ts`、`server/runtime/store.test.ts`、`server/runtime/runtime.test.ts`、`server/runtime/scenarios.test.ts`、`server/runtime/import-legacy.test.ts`）：132 项全部通过。
+- `pnpm test:site`：217 项中 216 通过、0 失败、1 项因 PostgreSQL 不可达跳过；`follow-up.test.mjs` 已加入该固定入口。入口无失败不等于真实 Runtime、桌面／云联动或 1.0 产品场景已客观验收。
+- `pnpm lint`：0 warnings、0 errors。
+
+明确未做项：本次没有新增任何主动对外动作或定时触发，跟进视图只在被读取时派生；失败恢复策略、主动跟进触发条件、是否复用 harness routines 均按 OPEN_QUESTIONS.md 保持未决；没有实现阶段 7 的 1.0 产品验收。本记录只证明只读跟进视图与存活读取安全对账的局部检查，不把阶段 6 写成完整产品链已经验收。
+
 ### 阶段 7：1.0 产品化验收
 
 **【1.0 要求】** 任务：用核心验收场景做一次产品化验收。桌面和云都要出现在同一次长期目标里，除非该目标在授权上明确只使用其中一侧。
