@@ -260,7 +260,10 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(dispatched.status, 200);
     assert.equal(dispatched.body.performed, true);
     assert.equal(dispatched.body.task.status, "completed");
-    assert.equal(dispatched.body.execution.verified, true);
+    assert.equal(dispatched.body.execution.verified, false);
+    assert.equal(dispatched.body.task.acceptance.outcome, "no_criteria");
+    assert.equal(dispatched.body.task.stateSemantics.completion.basis, "legacy_execution_counts");
+    assert.equal(dispatched.body.task.stateSemantics.completion.verified, false);
     assert.ok(dispatched.body.execution.evidence.okToolCalls >= 1);
     assert.equal(typeof dispatched.body.execution.evidence.commands, "number");
     assert.equal(dispatched.body.goal.status, "active");
@@ -274,12 +277,7 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(mailed.text.includes("op-5-5"), false);
 
     const memories = await handlePayRequest("GET", "/api/core-agent/memories", {}, auth, clock);
-    const progress = memories.body.memories.find((row) => row.sourceRef === `task:${task.id}`);
-    assert.equal(progress.scope, "project");
-    assert.equal(progress.scopeRef, goal.id);
-    assert.equal(progress.type, "progress");
-    assert.equal(progress.sourceType, "verified");
-    assert.equal(progress.ownerUserId, owner.body.user.id);
+    assert.equal(memories.body.memories.some((row) => row.sourceRef === `task:${task.id}`), false);
     assert.equal(memories.body.memories.some((row) => row.sourceRef === `task:${other.id}`), false);
 
     const webAgent = await handlePayRequest("GET", "/api/core-agent", {}, auth, clock);
@@ -292,7 +290,12 @@ test("scenario A closes a long-running goal without a local computer", async () 
     assert.equal(exported.body.redaction, CORE_EXPORT_REDACTION);
     assert.equal(exported.body.format, "core-agent");
     assert.equal(exported.body.identity.id, agentId);
-    assert.equal(exported.body.memories.some((row) => row.sourceRef === `task:${task.id}` && row.scope === "project" && row.ownerUserId === owner.body.user.id), true);
+    assert.equal(exported.body.memories.some((row) => row.sourceRef === `task:${task.id}`), false);
+    const exportedTask = exported.body.goals.flatMap((row) => row.tasks).find((row) => row.id === task.id);
+    assert.equal(exportedTask.acceptance.outcome, "no_criteria");
+    assert.equal(exportedTask.stateSemantics.completion.basis, "legacy_execution_counts");
+    assert.equal(exportedTask.stateSemantics.completion.verified, false);
+    assert.equal(exportedTask.execution.verified, false);
     assert.equal(JSON.stringify(exported.body.memories).includes(paired.body.token), false);
     assert.equal(deskExport.body.schemaVersion, CORE_EXPORT_SCHEMA_VERSION);
     assert.equal(deskExport.body.identity.id, agentId);
@@ -302,6 +305,7 @@ test("scenario A closes a long-running goal without a local computer", async () 
     const activity = await handlePayRequest("GET", "/api/core-agent/activity", {}, auth, clock, { mailer: delivery });
     const done = activity.body.events.find((row) => row.decision === "completed" && row.targetRef === `task:${task.id}`);
     assert.equal(done.actor, "网页");
+    assert.equal(done.verified, false);
     assert.equal(done.notify.delivered, true);
     assert.ok(done.evidence.okToolCalls >= 1);
     assert.equal(typeof done.evidence.commands, "number");
@@ -482,7 +486,11 @@ test("scenario B holds spend, outbound, and delete until confirm, and a rejectio
     assert.equal(spent.status, 200);
     assert.equal(spent.body.performed, true);
     assert.equal(spent.body.task.status, "completed");
+    assert.equal(spent.body.task.acceptance.outcome, "no_criteria");
+    assert.equal(spent.body.task.stateSemantics.completion.basis, "legacy_execution_counts");
+    assert.equal(spent.body.task.stateSemantics.completion.verified, false);
     assert.equal(spent.body.execution.location, "cloud");
+    assert.equal(spent.body.execution.verified, false);
     assert.ok(spent.body.execution.evidence.okToolCalls >= 1);
     assert.equal(JSON.stringify(spent.body).includes("payUrl"), false);
     assert.equal(board().turns, 0);
@@ -496,7 +504,7 @@ test("scenario B holds spend, outbound, and delete until confirm, and a rejectio
     assert.equal(board().turns, 0);
     const activity = await handlePayRequest("GET", "/api/core-agent/activity", {}, auth, clock);
     const spentRow = activity.body.events.find((row) => row.action === "spend" && row.decision === "completed" && row.targetRef === `task:${spendTask.id}`);
-    assert.equal(spentRow.verified, true);
+    assert.equal(spentRow.verified, false);
     assert.ok(spentRow.evidence.okToolCalls >= 1);
 
     const broke = addTask(auth, goal.id, "没有额度");

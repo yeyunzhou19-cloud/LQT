@@ -47,5 +47,3 @@
 ## 验收与记忆之间尚未对齐的点
 
 **【未决问题】** `commercial/task-acceptance.mjs` 写明路径、工具 `ok` 和调用次数不是结构化条件的证据。`commercial/memory.mjs` 的 `rememberVerifiedResult` 在任务状态已经是 `completed` 时，会根据次数或 `summary` 写入一条项目进度记忆，文案可以是「执行证据已核对」。这两条路径是否应该共用同一套「已核对」含义，待确认。详见 [EXECUTION_ACCEPTANCE_STANDARD.md](EXECUTION_ACCEPTANCE_STANDARD.md) 与 [MEMORY_AND_CONTINUITY.md](MEMORY_AND_CONTINUITY.md)。
-
-**【未决问题】** 导出包 schemaVersion 2 和七日备份的字段名单没有带上 `criteria` 与桌面观察。活数据里已经有这些字段。正式发布前要不要补、怎样兼容旧导出，#72 正文把它写成必须补的兼容缺口。产品上何时补，本档案不排期。
