@@ -11,6 +11,17 @@ import * as coreDispatch from "../server/core-dispatch.ts";
 const INTERRUPTED = "这一步中断了，没有再次执行。";
 const NOT_CONFIRMED = "这一步还没有点头。";
 
+/** Serialized snapshot of the persisted business state a read must never change. */
+function snapshotState(tables) {
+  const pick = (map) => JSON.stringify([...(map?.entries?.() ?? [])].sort(([a], [b]) => String(a).localeCompare(String(b))));
+  return {
+    tasks: pick(tables.coreTasks),
+    dispatches: pick(tables.coreDispatches),
+    audit: pick(tables.coreAudit),
+    memories: pick(tables.coreMemories),
+  };
+}
+
 function world(now = 1) {
   const user = { id: crypto.randomUUID() };
   const other = { id: crypto.randomUUID() };
@@ -165,14 +176,33 @@ test("an interrupted step without a runtime record is shown blocked with its rea
       correlationId: crypto.randomUUID(),
     });
 
-    const seen = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up`, {}, account, tables, 3);
-    assert.equal(seen.status, 200);
-    // A step without any runtime record cannot stay running: it falls to blocked with a reason.
+    // GET is read-only: it must not reconcile, mutate, or audit, even repeatedly.
+    const before = snapshotState(tables);
+    const first = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up`, {}, account, tables, 3);
+    assert.equal(first.status, 200);
+    const again = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up`, {}, account, tables, 4);
+    assert.equal(again.status, 200);
+    assert.deepEqual(snapshotState(tables), before);
+    // Without reconciliation the stored running state is shown as stored.
+    assert.equal(tables.coreTasks.get(task.id).status, "running");
+    assert.equal(first.body.followUp.next.kind, "await_evidence");
+
+    // The reconcile path is not the read path: routing must tell them apart.
+    const wrongMethod = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up/reconcile`, {}, account, tables, 5);
+    assert.equal(wrongMethod.status, 404);
+    assert.deepEqual(snapshotState(tables), before);
+
+    // POST reconcile is the explicit operation: a step without any runtime record
+    // cannot stay running — it falls to blocked with a reason, and the audit is kept.
+    const reconciled = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/follow-up/reconcile`, {}, account, tables, 6);
+    assert.equal(reconciled.status, 200);
     assert.equal(tables.coreTasks.get(task.id).status, "blocked");
     const audited = [...tables.coreAudit.values()].find((item) => item?.targetRef === `task:${task.id}` && item.decision === "blocked");
     assert.ok(audited);
     assert.equal(audited.action, "work");
 
+    const seen = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up`, {}, account, tables, 7);
+    assert.equal(seen.status, 200);
     const followUp = seen.body.followUp;
     assert.equal(followUp.attention.length, 1);
     assert.equal(followUp.attention[0].kind, "blocked");
@@ -185,8 +215,46 @@ test("an interrupted step without a runtime record is shown blocked with its rea
     assert.equal(recorded.verified, false);
     assert.equal(JSON.stringify(followUp.records).includes("列出事项"), false);
 
-    const stranger = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up`, {}, { user: other, surface: "web" }, tables, 4);
+    const stranger = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up`, {}, { user: other, surface: "web" }, tables, 8);
     assert.equal(stranger.status, 404);
+    const strangerReconcile = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/follow-up/reconcile`, {}, { user: other, surface: "web" }, tables, 9);
+    assert.equal(strangerReconcile.status, 404);
+  } finally {
+    setRuntimeToolHost(null);
+    coreDispatch.closeDispatchRuntimes();
+  }
+});
+
+test("polling the follow-up view never persists a side effect", async () => {
+  const root = mkdtempSync(join(tmpdir(), "follow-up-readonly-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  const { user, tables, goal, task } = world();
+  paired(tables, user);
+  const account = { user, surface: "web" };
+  let executions = 0;
+  setRuntimeToolHost(async () => {
+    executions += 1;
+    return { evidence: { toolCalls: 1, okToolCalls: 1, commands: 0, filesChanged: [] } };
+  });
+  try {
+    const grant = await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "auto",
+    }, account, tables, 2);
+    assert.equal(grant.status, 200);
+
+    // Repeated reads of a granted, ready step: the classic page-refresh/polling case.
+    const before = snapshotState(tables);
+    for (let round = 0; round < 3; round += 1) {
+      const seen = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/follow-up`, {}, account, tables, 3 + round);
+      assert.equal(seen.status, 200);
+      assert.equal(seen.body.ok, true);
+      assert.equal(seen.body.followUp.decideable, true);
+    }
+    assert.deepEqual(snapshotState(tables), before);
+    // Reading never dispatches or executes anything by itself.
+    assert.equal(executions, 0);
+    assert.equal(tables.coreDispatches.size, 0);
   } finally {
     setRuntimeToolHost(null);
     coreDispatch.closeDispatchRuntimes();
