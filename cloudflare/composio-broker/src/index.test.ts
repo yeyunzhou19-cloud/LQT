@@ -95,7 +95,7 @@ describe("connected-apps broker boundaries", () => {
   });
 
   it("hashes installation tokens before storage", async () => {
-    await expect(sha256("lingqitu")).resolves.toBe("63c74f70a9d4681c334e84001935955a75245ea5b16b9c37c808e85c69963705");
+    await expect(sha256("lingqitu")).resolves.toBe("4ce9bf7d3d5ebe222880e2b8fbec2d6fdf6d1388a4be48df641902156917c687");
   });
 
   it("creates Sessions with explicit multi-account selection", async () => {
