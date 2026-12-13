@@ -31,6 +31,19 @@ function railPage(): Plugin {
   };
 }
 
+/** Keep existing gallery URLs stable after their HTML moved under previews/. */
+function previewPages(): Plugin {
+  const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
+    if (req.url && /^\/[^/]+-preview\.html(?:\?|$)/.test(req.url)) req.url = `/previews${req.url}`;
+    next();
+  };
+  return {
+    name: "preview-pages",
+    configureServer: (server) => void server.middlewares.use(rewrite),
+    configurePreviewServer: (server) => void server.middlewares.use(rewrite),
+  };
+}
+
 const include = [
   "evals/**/*.test.ts",
   "server/**/*.test.ts",
@@ -45,7 +58,7 @@ const include = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), railPage()],
+  plugins: [react(), tailwindcss(), railPage(), previewPages()],
   build: {
     rollupOptions: { input: { index: page("./index.html"), rail: page("./rail.html") } },
   },
