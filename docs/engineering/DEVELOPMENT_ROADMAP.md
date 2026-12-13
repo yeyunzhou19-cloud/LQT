@@ -101,6 +101,31 @@
 
 交付物：一条从用户原话到可存储计划的记录，以及用户修改计划的记录。
 
+#### 2026-12-13 显式目标计划实施记录
+
+本次对照分支是 `feat/stage3-goal-plans`，基于阶段 2 的 PR #75（head `118878081269c0ea17397496772126c4d01f6ff9`），环境为 Node `24.24.0`、pnpm `10.33.0`。PR #74 与 PR #75 均未合并，本分支没有修改 `main`。
+
+动手前在 GitHub 检索了 agent task plan DAG、undo/redo command pattern、TypeScript 以及 human-in-the-loop agent plan approval 等复用方向。结果没有能直接兼容 LQT 现有账户隔离、goal 校验、验收语义和 pay 快照的组件，因此没有引入外部框架；本次复用的是仓库自己的 `postGoal` 与 `readGoalInput` 路径，不建立第二套目标创建逻辑。
+
+实现范围：
+
+- `commercial/core-plan.mjs` 新增账户隔离的 `corePlans` 对象和 API。`sourceText` 保存用户原话，`proposal` 保存经过现有 goal 输入校验的解析计划；计划先于 goal 存在，创建 draft 不会创建 goal、Core Agent 或执行任务。
+- draft 可以通过账户隔离的 API 列表和单项视图查看，可以编辑或拒绝。每次编辑递增 `revision`，`history` 记录 create/edit/accept/reject/revoke，edit 项保留修改前的 proposal；rejected 计划不能再编辑或接受。
+- 接受 draft 复用现有 `postGoal`，只物化一个 active goal，任务仍为 ready，结构化任务条件的 revision 与未验收状态保持原义。重复接受返回冲突，不会重复建 goal。模型回复形状仍由 `routeCoreAgent` 统一拒绝，不能代替用户创建、编辑或接受计划，也不能把目标标完成。
+- accepted 计划仅在目标的任何任务都没有 dispatch 触及时可以撤销；撤销归档 goal，不删除执行证据。已有 dispatch 时返回冲突，goal 保持 active，不能把已执行工作撤销掉。
+- `corePlans` 注册进现有 `TABLES`，随 pay 快照保存和恢复；账户删除沿用现有保留流程。计划不接触真实用户应用或数据，测试全部使用内存表、隔离账户和临时目录。
+- Goal、Project、Task、Thread 的划分、自动拆分粒度、用户确认层级和 Thread 上下文共享仍按 `OPEN_QUESTIONS.md` 保持未决，本次没有替这些问题选定唯一模型。
+
+检查记录：
+
+- `node --test commercial/core-plan.test.mjs`：3 项全部通过，覆盖原话到 draft、查看与账户隔离、修改历史、拒绝、接受只建一个 goal、模型文本拒绝、执行后的撤销防护和快照往返。
+- 阶段 1／2 聚焦回归：26 项全部通过；Runtime 的 5 个 Vitest 文件共 130 项全部通过。
+- `pnpm test:site`：208 项中 205 通过、2 失败、1 项因 PostgreSQL 不可达而跳过。两个失败分别是 `commercial/acceptance-1.0.test.mjs` 的 scenario A 第 263 行和 scenario B 第 499 行，均为期望 `verified=true`、实际为 `false`。在未包含本次改动的阶段 2 head `1188780` 隔离 worktree 中重跑同一文件，得到相同两项失败，因此记录为阶段 2 基线既有失败，不归因于本次计划改动，也不写成全站测试通过。
+- `core-plan.test.mjs` 已加入 `package.json` 的 `test:site`，后续固定入口会包含这三项计划测试。
+- `pnpm lint`：0 warnings、0 errors。
+
+明确未做项：本次没有自动模型规划器，调用方需要同时提交用户原话和解析后的 proposal；没有图形界面的计划看板，当前“可查看”是账户隔离的 API 计划视图；`core-export` 暂未导出 plans，导出结构与兼容策略需另行决定，不在本次悄悄扩展；没有实现阶段 4—7 的长期记忆、授权内自主决定、持续跟进或 1.0 产品验收。本记录只证明显式计划对象及用户动作流和上述局部检查，不把阶段 3 写成完整产品链已经验收。
+
 ### 阶段 4：长期记忆与连续身份
 
 **【1.0 要求】** 任务：把用户级记忆接到持续身份上。纠正、过期、冲突和导出按记忆文档里的 1.0 要求工作。Bot 文件记忆是否并入，仍要单独决定。

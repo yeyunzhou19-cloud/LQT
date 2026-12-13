@@ -7,9 +7,12 @@
  * Client-supplied assignee and runtime ids are dropped. A dispatch row is the only
  * source of a runtime assignment id.
  * Optional criteria sit beside doneWhen. They are not parsed from that sentence.
- * A task view includes a calculated acceptance. That calculation is not the task status. */
+ * A task view includes a calculated acceptance. That calculation is not the task status.
+ * A plan is a stored, revocable draft beside goals: accepting one creates its goal
+ * through the same creation path, and a model reply cannot accept or edit a plan. */
 
 import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
+import { routeCorePlan } from "./core-plan.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
 import { listAccountActivity, publicStep, taskTurnRecords } from "./authorization.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
@@ -254,7 +257,7 @@ function readTasks(value) {
       title: title.value,
       brief: brief.value,
       doneWhen: doneWhen.value,
-      parentIndex,
+      ...(parentIndex !== undefined ? { parentIndex } : {}),
       criteria: criteria.value,
       criteriaWatermark: criteria.watermark,
     });
@@ -467,9 +470,7 @@ function postAgent(tables, userId, input, now) {
   return { status: 200, body: { ok: true, coreAgent: agentView(existing) } };
 }
 
-function postGoal(tables, userId, input, now) {
-  const creating = createIntent(input);
-  if (creating.status) return creating;
+function readGoalInput(tables, userId, input) {
   const title = requiredText(input.title, TITLE_MAX, "先写目标标题。");
   if (title.status) return title;
   const description = requiredText(input.description, TEXT_MAX, "先写目标描述。");
@@ -486,27 +487,47 @@ function postGoal(tables, userId, input, now) {
   if (tasks.status) return tasks;
   const source = readSource(tables, userId, input);
   if (source.status) return source;
+  return {
+    value: {
+      title: title.value,
+      description: description.value,
+      successCriteria: successCriteria.value,
+      priority: priority.value,
+      dueAt: due.value,
+      milestones: milestones.items,
+      tasks: tasks.items,
+      sourceConversationId: source.id,
+    },
+  };
+}
+
+function postGoal(tables, userId, input, now) {
+  const creating = createIntent(input);
+  if (creating.status) return creating;
+  const read = readGoalInput(tables, userId, input);
+  if (read.status) return read;
+  const proposal = read.value;
   if (countWhere(tables.goals, (row) => row?.ownerUserId === userId) >= MAX_GOALS) return fail(400, "目标太多了。");
   const ensured = ensureAgent(tables, userId, input, now);
   if (ensured.status) return ensured;
-  const avoid = avoidIds(input, [userId, ensured.agent.id, source.id]);
+  const avoid = avoidIds(input, [userId, ensured.agent.id, proposal.sourceConversationId]);
   const at = stamp(now);
   const goal = {
     id: freshId(avoid),
     coreAgentId: ensured.agent.id,
     ownerUserId: userId,
-    title: title.value,
-    description: description.value,
-    successCriteria: successCriteria.value,
+    title: proposal.title,
+    description: proposal.description,
+    successCriteria: proposal.successCriteria,
     status: "active",
-    priority: priority.value,
-    dueAt: due.value,
-    sourceConversationId: source.id,
+    priority: proposal.priority,
+    dueAt: proposal.dueAt,
+    sourceConversationId: proposal.sourceConversationId,
     createdAt: at,
     updatedAt: at,
   };
   avoid.push(goal.id);
-  const milestoneRows = milestones.items.map((item) => {
+  const milestoneRows = proposal.milestones.map((item) => {
     const row = {
       id: freshId(avoid),
       goalId: goal.id,
@@ -520,7 +541,7 @@ function postGoal(tables, userId, input, now) {
     avoid.push(row.id);
     return row;
   });
-  const taskRows = tasks.items.map((item) => {
+  const taskRows = proposal.tasks.map((item) => {
     const row = {
       id: freshId(avoid),
       goalId: goal.id,
@@ -540,8 +561,8 @@ function postGoal(tables, userId, input, now) {
     avoid.push(row.id);
     return row;
   });
-  for (let index = 0; index < tasks.items.length; index += 1) {
-    const parentIndex = tasks.items[index].parentIndex;
+  for (let index = 0; index < proposal.tasks.length; index += 1) {
+    const parentIndex = proposal.tasks[index].parentIndex;
     if (parentIndex === undefined) continue;
     taskRows[index].parentTaskId = taskRows[parentIndex].id;
   }
@@ -789,6 +810,11 @@ export function routeCoreAgent(method, path, body, user, tables, now = Date.now(
   if (method === "POST" && modelReply(input)) return fail(400, MODEL_REFUSAL);
   const memory = routeMemory(method, path, input, user, tables, now);
   if (memory) return memory;
+  const plan = routeCorePlan(method, path, input, user, tables, now, {
+    readGoal: (value) => readGoalInput(tables, user.id, value),
+    createGoal: (value) => postGoal(tables, user.id, value, now),
+  });
+  if (plan) return plan;
   if (method === "GET" && path === "/api/core-agent/notices") {
     return { status: 200, body: { ok: true, notices: listNotices(tables, user.id) } };
   }
@@ -842,6 +868,6 @@ export function clearTaskExecutors(table) {
 
 export function forgetCoreAgent(tables, userId, deletedAt = Date.now()) {
   if (!tables || !userId) return;
-  retainOwned(tables, userId, deletedAt, ["coreAgents", "goals", "milestones", "coreTasks"]);
+  retainOwned(tables, userId, deletedAt, ["coreAgents", "goals", "milestones", "coreTasks", "corePlans"]);
   forgetMemories(tables, userId);
 }
