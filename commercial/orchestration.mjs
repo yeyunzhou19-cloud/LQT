@@ -1396,49 +1396,23 @@ function followUpAttention(tables, account, goal, tasks, now) {
   return { attention, decideable };
 }
 
-/** The goal keeps being answered for after single tasks end. The follow-up view only
- * derives from stored state: a failed or interrupted step is shown with its reason and
- * an explainable next stop, never as still running or as accepted work. Reading it
- * reconciles open tasks against the runtime record first; a step without any runtime
- * record cannot stay running. No new proactive action is triggered here. */
-async function followUpGoal(account, tables, goalId, now) {
+/** The goal and its open tasks, owned by this account, or null when not readable. */
+function followUpContext(account, tables, goalId) {
   const id = UUID.test(goalId) ? goalId.toLowerCase() : "";
   const goal = id ? tables.goals?.get(id) : null;
-  if (!goal || goal.retainUntil || goal.ownerUserId !== account.user.id) return fail(404, "没有这个目标。");
+  if (!goal || goal.retainUntil || goal.ownerUserId !== account.user.id) return null;
   const tasks = [];
   for (const row of tables.coreTasks.values()) {
     if (row && !row.retainUntil && row.goalId === goal.id && row.ownerUserId === account.user.id) tasks.push(row);
   }
   tasks.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
-  if (mutableGoal(goal)) {
-    for (const task of tasks) {
-      if (task.status !== "running" && task.status !== "verifying") continue;
-      const issued = latestDispatch(tables, task);
-      if (!issued?.runtimeAssignmentId) continue;
-      const live = await readLive(issued);
-      if (live) {
-        issued.runtimeStatus = live.status;
-        issued.evidence = preserveEvidence(live.evidence, issued.evidence) ?? issued.evidence;
-        issued.verified = acceptedEvidence(tables, task, live);
-        applyOutcome(tables, task, live);
-        task.updatedAt = stamp(now);
-        if (task.status === "completed" && issued.verified) rememberVerifiedResult(tables, task, issued.evidence, now);
-        continue;
-      }
-      issued.verified = false;
-      task.status = "blocked";
-      task.updatedAt = stamp(now);
-      issued.next = { kind: "blocked", reason: INTERRUPTED, taskId: task.id };
-      audit(tables, account, {
-        targetRef: `task:${task.id}`,
-        capability: issued.capabilityId,
-        action: issued.action || "recover",
-        resourceScope: issued.resourceScope,
-        decision: "blocked",
-        correlationId: issued.correlationId || crypto.randomUUID(),
-      }, now);
-    }
-  }
+  return { goal, tasks };
+}
+
+/** The goal keeps being answered for after single tasks end. The follow-up view only
+ * derives from stored state: a failed or interrupted step is shown with its reason and
+ * an explainable next stop, never as still running or as accepted work. */
+function followUpView(account, tables, goal, tasks, now) {
   const { attention, decideable } = mutableGoal(goal) ? followUpAttention(tables, account, goal, tasks, now) : { attention: [], decideable: false };
   const targets = new Set([`goal:${goal.id}`]);
   for (const task of tasks) targets.add(`task:${task.id}`);
@@ -1472,6 +1446,58 @@ async function followUpGoal(account, tables, goalId, now) {
   };
 }
 
+/** GET follow-up is strictly read-only: it derives the view from stored state and
+ * never touches tasks, dispatches, audit, or memory, and never asks the runtime
+ * anything. Polling or refreshing a page must not change business state; runtime
+ * reconciliation is the explicit POST follow-up/reconcile operation below. */
+async function followUpGoal(account, tables, goalId, now) {
+  const context = followUpContext(account, tables, goalId);
+  if (!context) return fail(404, "没有这个目标。");
+  return followUpView(account, tables, context.goal, context.tasks, now);
+}
+
+/** POST follow-up/reconcile is the explicit state-reconciliation operation: it reads
+ * the live runtime record for each open task and settles stored state against it.
+ * The same ownership check, status transitions, evidence acceptance, and audit rules
+ * apply as before — a runtime that merely ended never completes a task without
+ * accepted evidence, and a step without any runtime record cannot stay running.
+ * After reconciling it returns the same read-only follow-up view. */
+async function reconcileFollowUpGoal(account, tables, goalId, now) {
+  const context = followUpContext(account, tables, goalId);
+  if (!context) return fail(404, "没有这个目标。");
+  const { goal, tasks } = context;
+  if (mutableGoal(goal)) {
+    for (const task of tasks) {
+      if (task.status !== "running" && task.status !== "verifying") continue;
+      const issued = latestDispatch(tables, task);
+      if (!issued?.runtimeAssignmentId) continue;
+      const live = await readLive(issued);
+      if (live) {
+        issued.runtimeStatus = live.status;
+        issued.evidence = preserveEvidence(live.evidence, issued.evidence) ?? issued.evidence;
+        issued.verified = acceptedEvidence(tables, task, live);
+        applyOutcome(tables, task, live);
+        task.updatedAt = stamp(now);
+        if (task.status === "completed" && issued.verified) rememberVerifiedResult(tables, task, issued.evidence, now);
+        continue;
+      }
+      issued.verified = false;
+      task.status = "blocked";
+      task.updatedAt = stamp(now);
+      issued.next = { kind: "blocked", reason: INTERRUPTED, taskId: task.id };
+      audit(tables, account, {
+        targetRef: `task:${task.id}`,
+        capability: issued.capabilityId,
+        action: issued.action || "recover",
+        resourceScope: issued.resourceScope,
+        decision: "blocked",
+        correlationId: issued.correlationId || crypto.randomUUID(),
+      }, now);
+    }
+  }
+  return followUpView(account, tables, goal, tasks, now);
+}
+
 /** Null when `path` is not a dispatch, grant, or capability route. */
 export async function routeOrchestration(method, path, body, account, tables, now = Date.now(), options = {}) {
   if (typeof path !== "string") return null;
@@ -1479,6 +1505,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
     || path === "/api/core-agent/decisions"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
     || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up)$/.test(path)
+    || /^\/api\/core-agent\/goals\/[^/]+\/follow-up\/reconcile$/.test(path)
     || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/.test(path);
   if (!handled) return null;
   ensureMaps(tables);
@@ -1504,6 +1531,8 @@ export async function routeOrchestration(method, path, body, account, tables, no
   }
   const decide = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/decide$/);
   if (method === "POST" && decide) return decideGoalNext(account, tables, pathId(decide[1]), input, now);
+  const followUpReconcile = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up\/reconcile$/);
+  if (method === "POST" && followUpReconcile) return reconcileFollowUpGoal(account, tables, pathId(followUpReconcile[1]), now);
   const followUp = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up$/);
   if (method === "GET" && followUp) return followUpGoal(account, tables, pathId(followUp[1]), now);
   const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/);
