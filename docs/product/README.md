@@ -85,4 +85,4 @@
 
 ## 本档案没有做的事
 
-**【当前代码实现（已核对）】** 本次没有修改应用代码、测试、配置、部署、CI 或依赖版本。没有重跑 `pnpm test` 或 `pnpm test:site`。没有把简报里的调查线索升级成已确认缺陷。没有给未决的数据模型问题挑选答案。改动限于 `docs/product/`、`docs/engineering/`、`AGENTS.md` 和 `HANDOFF.md`。
+**【当前代码实现（已核对）】** 2026-12-04 初建档案时没有修改应用代码、测试、配置、部署、CI 或依赖版本，改动限于 `docs/product/`、`docs/engineering/`、`AGENTS.md` 和 `HANDOFF.md`。2026-12-14 叙事整理同样只改文档，范围是对外 README、HANDOFF、仓库地图和产品档案；没有重跑 `pnpm test` 或 `pnpm test:site`，没有把简报里的调查线索升级成已确认缺陷，也没有给未决的数据模型问题挑选答案。
