@@ -108,6 +108,8 @@
 
 **【当前代码实现（已核对）】** `decideNod` 只在 `confirm === true` 时授予 spend、outbound、delete。`evaluatePolicy` 对不可执行动作、越界 scope、以及需要 nod 却未确认的动作返回拒绝。审计保留常量是 7 天。本次没有在真实界面上点击确认来复核。
 
+**【当前代码实现（已核对）】** 2026-12-13：`POST /api/core-agent/goals/:goalId/decide` 让 Core Agent 在授权范围内自主选下一步：只从该任务 scope 仍有效的授权中选择动作并复用同一策略与派发，审批级别只收紧不放宽；花钱、对外发送和删除即使有 full 授权也停下等点头，撤销或过期授权使重放被拒绝，没有授权时停下要求授权。每次决定写一条 actorRef 为 `core-agent:<agentId>` 的审计行；`GET /api/core-agent/decisions` 返回允许、拒绝、撤销与停止的审计样本，不含密钥和对话正文。decide 由 API 调用驱动，还没有主动触发。
+
 ## 模块 5：统一执行与调度
 
 **【1.0 要求】** 产品目标：用户提出目标之后，由系统选择 Runtime 和工具。用户不手工把每一小步指派给某一个 Agent 或某一台电脑。

@@ -330,6 +330,38 @@ export function listAccountActivity(tables, userId) {
   return events.slice(0, 100);
 }
 
+const DECIDE_CATEGORY = {
+  allowed: "allowed",
+  refused: "refused",
+  revoked: "revoked",
+  needs_approval: "stopped",
+  blocked: "stopped",
+};
+
+/** Autonomous-decision audit samples for one account. No secrets and no conversation text. */
+export function decisionSamples(tables, userId) {
+  if (!userId || !tables) return [];
+  const rows = [];
+  for (const row of tables.coreAudit?.values?.() ?? []) {
+    if (!row || row.ownerUserId !== userId || row.retainUntil) continue;
+    if (typeof row.actorRef !== "string" || !row.actorRef.startsWith("core-agent:")) continue;
+    const category = DECIDE_CATEGORY[row.decision];
+    if (!category) continue;
+    rows.push({
+      id: row.id,
+      at: clipText(row.timestamp, 40),
+      category,
+      decision: clipText(row.decision, 40),
+      targetRef: clipText(row.targetRef, 80),
+      capability: clipText(row.capability, 80),
+      action: clipText(row.action, 40),
+      resourceScope: clipText(row.resourceScope, 200),
+    });
+  }
+  rows.sort((a, b) => String(b.at).localeCompare(String(a.at)) || String(a.id).localeCompare(String(b.id)));
+  return rows.slice(0, 100);
+}
+
 export function retainAccountAudit(tables, userId, deletedAt) {
   const table = tables?.coreAudit;
   if (!table || typeof table.values !== "function") return;
