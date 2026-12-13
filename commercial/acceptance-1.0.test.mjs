@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import test from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { readAccountFile, writeAccountFile } from "./account-runtime.mjs";
 import { paintActivity, presentActivity } from "../site/public/app/activity.js";
 import { CORE_EXPORT_REDACTION, CORE_EXPORT_SCHEMA_VERSION } from "./core-export.mjs";
 import { credit, handlePay, handlePayRequest, loadPayState, savePayState, useCompanyHostedCall } from "./pay/server.mjs";
 import { newKeyPair } from "./pass.mjs";
-import { setCoreRuntimePort, setHostedCall, setRuntimeRoot } from "./orchestration.mjs";
+import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost } from "./orchestration.mjs";
 import * as coreDispatch from "../server/core-dispatch.ts";
 
 const shenzhen = newKeyPair();
@@ -944,6 +946,215 @@ test("scenario F marks an offline local environment and requires authorization b
   assert.equal(moved.body.execution.location, "cloud");
   assert.notEqual(moved.body.task.status, "completed");
   assert.equal(JSON.stringify(moved.body).includes("只在授权之后"), false);
+});
+
+test("scenario G walks one long-term promise across desktop and cloud with reviewable evidence at every step", async (t) => {
+  reset();
+  setRuntimeToolHost(null);
+  const owner = signUp("acceptance-g@b.c");
+  const auth = `Bearer ${owner.body.token}`;
+  const userId = owner.body.user.id;
+  assert.equal(credit(userId, 1, clock), true);
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, auth, clock);
+  assert.equal(paired.status, 200);
+
+  // Understanding and planning: the person's own sentence becomes a draft plan,
+  // and accepting it materializes exactly one goal with four tasks.
+  const output = "acceptance-g-command-ok";
+  const script = `process.stdout.write(${JSON.stringify(output)})`;
+  const command = `${process.execPath} -e ${JSON.stringify(script)}`;
+  const created = handlePay("POST", "/api/core-agent/plans", {
+    sourceText: "帮我长期负责整理季度复盘。",
+    proposal: {
+      title: "整理季度复盘",
+      description: "把这个季度做过的事收成可以核对的记录",
+      successCriteria: "每件事都能对上原始记录",
+      milestones: [{ title: "收集", order: 0 }, { title: "核对", order: 1 }],
+      tasks: [
+        {
+          title: "收集材料",
+          brief: "在隔离 fixture 中运行收集命令",
+          doneWhen: "命令退出码为零且输出匹配",
+          criteria: {
+            schemaVersion: 1,
+            criteria: [{ id: "command", type: "command_execution", description: "收集命令必须成功", required: true, config: { command, exitCode: 0, stdoutContains: output } }],
+          },
+        },
+        { title: "核对一笔开销", brief: "把核对记成一笔账", doneWhen: "账目有一次记录" },
+        { title: "整理记录", brief: "把材料归类", doneWhen: "每类都有对应材料" },
+        { title: "跟进归档", brief: "把结果归档", doneWhen: "归档有回执" },
+      ],
+    },
+  }, auth, clock);
+  assert.equal(created.status, 200);
+  assert.equal(created.body.plan.status, "draft");
+  const plan = created.body.plan;
+  const accepted = handlePay("POST", `/api/core-agent/plans/${plan.id}`, { action: "accept" }, auth, clock);
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.plan.status, "accepted");
+  const goal = accepted.body.goal;
+  assert.equal(accepted.body.plan.goalId, goal.id);
+  assert.equal(goal.status, "active");
+  assert.equal(goal.tasks.length, 4);
+  const byTitle = (title) => goal.tasks.find((row) => row.title === title);
+  const collect = byTitle("收集材料");
+  const spending = byTitle("核对一笔开销");
+  const organize = byTitle("整理记录");
+  const archive = byTitle("跟进归档");
+  assert.ok(collect && spending && organize && archive);
+  assert.equal(goal.tasks.every((row) => row.status === "ready"), true);
+  assert.equal(collect.criteria.revision, 1);
+  assert.equal(collect.acceptance.outcome, "incomplete");
+  assert.deepEqual(handlePay("GET", `/api/core-agent/plans/${plan.id}`, {}, auth, clock).body.plan.history.map((row) => row.action), ["create", "accept"]);
+
+  async function settle(taskId) {
+    const deadline = Date.now() + 5000;
+    let seen = await handlePayRequest("GET", `/api/core-agent/tasks/${taskId}/execution`, {}, auth, clock);
+    while (seen.body.task?.status === "running" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      seen = await handlePayRequest("GET", `/api/core-agent/tasks/${taskId}/execution`, {}, auth, clock);
+    }
+    return seen;
+  }
+
+  const executeFileAsync = promisify(execFile);
+  setRuntimeToolHost(async ({ taskId }) => {
+    if (taskId === organize.id) throw new Error("tool broke");
+    if (taskId === archive.id) return { unavailable: true };
+    const { stdout } = await executeFileAsync(process.execPath, ["-e", script], { timeout: 5000 });
+    return { evidence: { toolCalls: 1, okToolCalls: 1, commands: 1, filesChanged: [], commandResults: [{ command, exitCode: 0, stdout, passed: false }] } };
+  });
+  try {
+    // Desktop step: the runtime really runs the command, structured acceptance passes,
+    // and only then memory is written.
+    const grantCollect = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${collect.id}.txt`, decisionMode: "ask",
+    }, auth, clock);
+    assert.equal(grantCollect.status, 200);
+    await handlePayRequest("POST", `/api/core-agent/tasks/${collect.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, auth, clock);
+    const doneCollect = await settle(collect.id);
+    assert.equal(doneCollect.body.task.status, "completed");
+    assert.equal(doneCollect.body.task.acceptance.outcome, "completed");
+    assert.equal(doneCollect.body.task.acceptance.criteria.revision, 1);
+    assert.equal(doneCollect.body.task.stateSemantics.completion.basis, "structured_acceptance");
+    assert.equal(doneCollect.body.task.stateSemantics.completion.verified, true);
+    assert.equal(doneCollect.body.execution.verified, true);
+    assert.equal(doneCollect.body.execution.location, "local");
+    const memories = await handlePayRequest("GET", "/api/core-agent/memories", {}, auth, clock);
+    const verifiedMemory = memories.body.memories.find((row) => row.sourceRef === `task:${collect.id}`);
+    assert.equal(verifiedMemory.sourceType, "verified");
+    assert.equal(verifiedMemory.scope, "project");
+
+    // Cloud step in the same goal: spend waits for the nod, then completes on observed
+    // counts only — shown honestly as legacy, not verified acceptance.
+    const heldSpend = await handlePayRequest("POST", `/api/core-agent/tasks/${spending.id}/dispatch`, {
+      capabilityId: "company-hosted-chat", action: "spend", approvalMode: "full", confirm: true,
+    }, auth, clock);
+    assert.equal(heldSpend.body.task.status, "waiting_approval");
+    const approvedSpend = await handlePayRequest("POST", `/api/core-agent/tasks/${spending.id}/approve`, { confirm: true }, auth, clock);
+    assert.equal(approvedSpend.status, 200);
+    assert.equal(approvedSpend.body.performed, true);
+    assert.equal(approvedSpend.body.task.status, "completed");
+    assert.equal(approvedSpend.body.execution.location, "cloud");
+    assert.equal(approvedSpend.body.execution.verified, false);
+    assert.equal(approvedSpend.body.task.stateSemantics.completion.basis, "legacy_execution_counts");
+
+    // One step fails for real: it is shown as failed, never as running or done.
+    const grantOrganize = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${organize.id}.txt`, decisionMode: "ask",
+    }, auth, clock);
+    assert.equal(grantOrganize.status, 200);
+    await handlePayRequest("POST", `/api/core-agent/tasks/${organize.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, auth, clock);
+    assert.equal((await settle(organize.id)).body.task.status, "failed");
+
+    // The last ready step is the one the core agent can decide on its own: an auto grant
+    // makes POST decide dispatch it, and it stays mid-flight awaiting desktop evidence.
+    const grantArchive = await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${archive.id}.txt`, decisionMode: "auto",
+    }, auth, clock);
+    assert.equal(grantArchive.status, 200);
+    const decided = await handlePayRequest("POST", `/api/core-agent/goals/${goal.id}/decide`, {}, auth, clock);
+    assert.equal(decided.body.decided, "allowed");
+    assert.equal(decided.body.task.status, "verifying");
+    assert.equal(decided.body.next.kind, "await_evidence");
+
+    // Follow-up: repeated reads are pure reads, and the mid-flight step is shown as stored.
+    const snapshot = () => { savePayState(state); return readFileSync(state, "utf8"); };
+    const followUpPath = `/api/core-agent/goals/${goal.id}/follow-up`;
+    const before = snapshot();
+    const first = await handlePayRequest("GET", followUpPath, {}, auth, clock);
+    assert.equal(first.status, 200);
+    const second = await handlePayRequest("GET", followUpPath, {}, auth, clock);
+    assert.equal(second.status, 200);
+    assert.equal(snapshot(), before);
+    assert.equal(first.body.followUp.next.kind, "blocked");
+    assert.equal(first.body.followUp.next.reason, "执行没有完成。恢复方式还没有决定。");
+    assert.equal(first.body.followUp.next.taskId, organize.id);
+    assert.equal(first.body.followUp.attention.some((row) => row.kind === "failed" && row.taskId === organize.id), true);
+    assert.equal(handlePay("GET", `/api/core-agent/goals/${goal.id}`, {}, auth, clock).body.goal.tasks.find((row) => row.id === archive.id).status, "verifying");
+
+    // The explicit reconcile settles the step whose runtime record is gone, with audit.
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(join(root, userId, "runtime.db"), { force: true });
+    const reconciled = await handlePayRequest("POST", `${followUpPath}/reconcile`, {}, auth, clock);
+    assert.equal(reconciled.status, 200);
+    assert.equal(reconciled.body.goal.tasks.find((row) => row.id === archive.id).status, "blocked");
+    assert.equal(reconciled.body.followUp.attention.some((row) => row.kind === "blocked" && row.taskId === archive.id && row.reason === "这一步中断了，没有再次执行。"), true);
+    const seen = await handlePayRequest("GET", followUpPath, {}, auth, clock);
+    assert.equal(seen.status, 200);
+    assert.equal(seen.body.followUp.decideable, false);
+    assert.equal(seen.body.followUp.attention.some((row) => row.kind === "failed" && row.taskId === organize.id), true);
+    assert.equal(seen.body.followUp.attention.some((row) => row.kind === "blocked" && row.taskId === archive.id), true);
+    assert.equal(seen.body.followUp.records.some((row) => row.targetRef === `task:${archive.id}` && row.decision === "blocked"), true);
+
+    // Every step left reviewable evidence: desktop and cloud both appear in this goal's record.
+    const activity = await handlePayRequest("GET", "/api/core-agent/activity", {}, auth, clock);
+    const events = activity.body.events;
+    const capabilitiesOf = (taskId) => new Set(events.filter((row) => row.targetRef === `task:${taskId}`).map((row) => row.capability));
+    assert.equal(capabilitiesOf(collect.id).has("desktop-runtime"), true);
+    assert.equal(capabilitiesOf(spending.id).has("company-hosted-chat"), true);
+    // The desktop step's completion settles asynchronously: the same dispatch row carries
+    // the verified evidence, and the autonomous decide on the last step is audited.
+    assert.equal(events.some((row) => row.targetRef === `task:${collect.id}` && row.verified === true && row.evidence?.okToolCalls >= 1), true);
+    assert.equal(events.some((row) => row.targetRef === `task:${archive.id}` && row.decision === "allowed"), true);
+    assert.equal(events.some((row) => row.targetRef === `task:${spending.id}` && row.decision === "completed" && row.verified === false), true);
+    assert.equal(events.some((row) => row.targetRef === `task:${organize.id}` && row.decision === "failed"), true);
+    assert.equal(events.some((row) => row.targetRef === `task:${archive.id}` && row.decision === "blocked"), true);
+    assert.equal(JSON.stringify(activity.body).includes(paired.body.token), false);
+
+    // The export keeps the same honest semantics and carries the verified memory.
+    const exported = handlePay("GET", "/api/core-agent/export", {}, auth, clock);
+    const exportedGoal = exported.body.goals.find((row) => row.id === goal.id);
+    const exportedCollect = exportedGoal.tasks.find((row) => row.id === collect.id);
+    assert.equal(exportedCollect.stateSemantics.completion.basis, "structured_acceptance");
+    assert.equal(exportedCollect.execution.verified, true);
+    const exportedSpend = exportedGoal.tasks.find((row) => row.id === spending.id);
+    assert.equal(exportedSpend.stateSemantics.completion.basis, "legacy_execution_counts");
+    assert.equal(exportedSpend.execution.verified, false);
+    assert.equal(exported.body.memories.some((row) => row.sourceRef === `task:${collect.id}` && row.sourceType === "verified"), true);
+    assert.equal(JSON.stringify(exported.body).includes(paired.body.token), false);
+
+    // Another account reads none of it.
+    const stranger = `Bearer ${signUp("acceptance-g-other@b.c").body.token}`;
+    assert.equal((await handlePayRequest("GET", followUpPath, {}, stranger, clock)).status, 404);
+    assert.equal((await handlePayRequest("POST", `${followUpPath}/reconcile`, {}, stranger, clock)).status, 404);
+    assert.equal(handlePay("GET", `/api/core-agent/goals/${goal.id}`, {}, stranger, clock).status, 404);
+
+    t.diagnostic(JSON.stringify({
+      stage: 7,
+      planId: plan.id,
+      goalId: goal.id,
+      tasks: { collect: collect.id, spending: spending.id, organize: organize.id, archive: archive.id },
+      verifiedMemoryId: verifiedMemory.id,
+    }));
+  } finally {
+    setRuntimeToolHost(null);
+    coreDispatch.closeDispatchRuntimes();
+  }
 });
 
 function saveSnapshot() {

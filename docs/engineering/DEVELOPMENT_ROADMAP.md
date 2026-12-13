@@ -247,3 +247,32 @@
 失败条件：用聊天界面的功能数量代替场景。用 `test:site` 通过代替这次验收。用 `471f0a6d` 的存在代替验收记录。
 
 交付物：一份验收记录，写明提交、环境、授权、证据、验收 outcome 和仍未关闭的未决问题。
+
+#### 2026-12-14 1.0 产品化验收记录
+
+本次对照分支是 `feat/stage7-product-acceptance`，基于合并 PR #81 后的 `main` 顶点 `25208f071746bffbd9185a4e92213adb46540dff`（阶段 1–6 交付物与 follow-up GET 只读化修复都在主干）。环境为 Node `24.4.1`、pnpm `10.33.0`、Linux x64 沙箱。本记录对应的验收场景以测试形式固定在 `commercial/acceptance-1.0.test.mjs`，可用 `node --test --test-name-pattern='scenario G' commercial/acceptance-1.0.test.mjs` 重跑；本次没有修改任何产品代码，唯一改动文件是该测试与本文件。
+
+核心场景「帮我长期负责某件事情。」以用户原话「帮我长期负责整理季度复盘。」进入，在同一个长期目标里同时出现桌面与云两侧，并在授权内走完整条链：
+
+- 理解与规划：原话经 `POST /api/core-agent/plans` 成为草稿计划（拒绝模型代答伪造的同意不是本场景步骤，已由 `core-plan.test.mjs` 覆盖），用户 `accept` 后物化为恰好一个目标、四个 ready 任务，计划历史为 `create → accept`。
+- 执行·桌面侧：「收集材料」带结构化验收条件（真实命令、退出码 0、输出匹配）。工具宿主实际启动 Node 子进程执行该命令，Runtime 留存 `commandResults`（不含任何 `passed` 自报字段），`acceptance.outcome` 为 `completed`，`completion.basis` 为 `structured_acceptance`、`verified` 为 `true`，随后才写入项目级 verified 记忆。
+- 执行·云侧：同一目标内「核对一笔开销」走 `company-hosted-chat` 的云端 spend，先点头再执行，`execution.location` 为 `cloud`；该任务没有结构化条件，如实显示 `completion.basis` 为 `legacy_execution_counts`、`verified` 为 `false`，不算验收。
+- 失败：「整理记录」的工具宿主真实抛错，任务进入 `failed`，跟进视图把失败显示为失败并给出可解释下一步（恢复方式还没有决定），不显示成仍在运行或已经完成。
+- 授权内自主决定：「跟进归档」是唯一 ready 任务时，`POST /api/core-agent/goals/:id/decide` 在 auto 授权内返回 `decided: allowed` 并派发，任务停在 `verifying` 等待桌面回写证据。
+- 跟进：重复调用 `GET /api/core-agent/goals/:id/follow-up`，前后对 pay 快照全文比对完全一致（tasks／dispatches／audit／memories 无任何写入），verifying 任务按存储状态如实展示；删除 Runtime 记录文件后，显式调用 `POST …/follow-up/reconcile` 才把它对账为 `blocked` 并写入 `decision: blocked` 审计，再次 GET 能看到 blocked 停顿点与原因「这一步中断了，没有再次执行。」。
+- 证据可复查：`GET /api/core-agent/activity` 里同一目标的记录同时出现 `desktop-runtime`（桌面）与 `company-hosted-chat`（云），覆盖允许、执行、失败、对账 blocked 各决策，且不包含桌面配对令牌；`GET /api/core-agent/export` 保持同样的状态语义并携带 verified 记忆；另一个账号对目标、跟进视图与 reconcile 全部得到 404。
+
+一次实际运行的样本为：plan id `a2f315a6-29dc-4fcc-a402-4b3fd8601c2e`，goal id `d0a86738-d83c-41b1-8629-648b7d0e402f`，任务 id 依次为 collect `9abb918e-7dfd-45fb-b5bd-f788625771c1`、spend `c1e97f1e-a89e-4acb-850a-afb552a937b7`、failed `31212bff-092e-4cb2-b1a1-32dab6e4eaa4`、reconciled `5e794716-ca98-40ad-b74c-0d57ea142280`，verified 记忆 id `c23d85fc-cbcc-4b71-ab5e-2225a5560376`（测试每次重跑都会生成新的 id，样本仅说明一次实跑的形状）。
+
+检查记录：
+
+- `node --test commercial/acceptance-1.0.test.mjs`：8 项全部通过（场景 A–G 与支付进程注入检查）。
+- `pnpm test:site`：219 项，218 通过、0 失败、1 项因 PostgreSQL 不可达跳过（既有基线，与合并前一致）。
+- 既定 Runtime 生命周期回归（`server/core-dispatch.test.ts`、`server/runtime/store.test.ts`、`server/runtime/runtime.test.ts`、`server/runtime/scenarios.test.ts`、`server/desktop-runtime-turns.test.ts`）：130 项全部通过。
+- `pnpm lint`：0 warnings、0 errors。
+- `pnpm broker:test` 在本沙箱为 102 项中 43 通过、59 失败；失败以沙箱对外网隔离导致的上游 503／`network connection lost` 为主，另含阶段 1 已分类的既有安装令牌哈希断言失败（`hashes installation tokens before storage`）。本次改动文件与 `cloudflare/composio-broker` 无交集，该结果不是本次改动的回归。
+- `pnpm test:electron`（既有文案断言与缺 X Server）、完整 `typecheck`（2.5GB 堆内存耗尽）、全量 Vitest（无最终汇总）维持阶段 1 记录的既有分类，本次未复跑，不能用本记录关闭。
+
+仍未关闭的未决问题：主动跟进触发条件、失败恢复策略、是否复用 harness routines，均按 OPEN_QUESTIONS.md 保持未决。本次新观察到一条已知语义，记录但不扩大范围：桌面任务异步完成时，最后一条审计决策停在派发时的 `running`／`allowed`，verified 证据挂在同一 dispatch 行上一并展示；`completed` 决策只在同步完成路径写审计。跟进取景与导出展示的任务状态以存储状态为准，不受审计措辞影响。
+
+明确未做项：购买开关仍以源码 `PAYMENTS_OPEN = false` 为准，安装包签名与线上部署是否打开不由本记录推断；场景 G 是隔离环境里的产品化验收，不等于真实桌面客户端、真实云主机与真实支付链路的上线验收。本记录没有引用 `test:site` 通过数代替场景验收，也没有用功能数量代替场景；`471f0a6d` 仍不是可靠工程基线。
