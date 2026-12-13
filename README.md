@@ -1,37 +1,51 @@
 <div align="center">
 
-# lingqitu
+# 灵启途 / lingqitu
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![Electron](https://img.shields.io/badge/Electron-macOS%20%C2%B7%20Windows%20%C2%B7%20Ubuntu-2B2E3A?logo=electron&logoColor=9FEAF9)
-![Agents](https://img.shields.io/badge/agents-Claude%20·%20Codex-d97757)
-![PRs](https://img.shields.io/badge/PRs-welcome-38d591)
+![Electron](https://img.shields.io/badge/Electron-Windows%20first-2B2E3A?logo=electron&logoColor=9FEAF9)
+![Site](https://img.shields.io/badge/site-vgyryo.com-111111)
 
 <br>
 
-<img src="docs/screenshots/hero.png" alt="lingqitu — a Telegram-style chat app where every chat is a real AI agent" width="900">
+<img src="docs/screenshots/hero.png" alt="灵启途 — 常驻桌面的队友" width="900">
 
 </div>
 
 ---
 
+## 灵启途（中国）
+
+面向用户的产品是 **[灵启途](https://vgyryo.com/)**：常驻桌面的队友。默认用公司提供的云端模型，每个账号一台国内云电脑，不用先填模型密钥。对话记录默认保存在国内；美国路径只作备用。本机执行默认关闭，购买并确认截图说明后才能打开。花钱、对外发送、删除即使在完全访问下也要先批准。
+
+| | 现状 |
+|---|---|
+| 官网与网页端 | [vgyryo.com](https://vgyryo.com/) · [网页端](https://vgyryo.com/app/) |
+| 桌面 | 阶段一先提供 **Windows 64 位**（默认中文）；安装包可能没有数字签名 |
+| 套餐 | 70 / 140 / 700 / 1400 元对应同样次数的对话；支付宝一次性付款 |
+| 购买 | **尚未开放**（`PAYMENTS_OPEN = false`） |
+| 国内云电脑 | 阶段一先在深圳账号进程里提供；真机镜像与阿里云配置就绪后再切 |
+| 协议与隐私 | 草案；主体、退款、保存期限等仍有〔待填写〕 |
+
+用户下载与说明以官网为准，不要把下面的「自带引擎 / BYO」当成中国默认产品叙事。
+
 > **No affiliation with any cryptocurrency.** lingqitu has no token. Any coin using the lingqitu name is not created, endorsed, or affiliated with this project.
 
-## Why
+## Why (open harness)
 
-lingqitu is a local-first messaging app for AI agents: a roster of bots you chat with, each with its own personality,
-memory of its thread, model, computer, and apps, running on the agents you already have:
+The same codebase also ships a local-first messaging harness for AI agents: a roster of bots you chat with, each with its own personality,
+memory of its thread, model, computer, and apps. On the China product path those defaults are company models and a domestic cloud computer after purchase. The open harness path still supports engines you already have:
 
-- **Bring your own agents.** Bots run on the `claude`, `codex`, and `grok` CLIs installed on your own machine
-  — your existing logins and subscriptions, no new accounts, no proxy in the middle. Point any engine at a
-  custom CLI binary (a versioned build or wrapper) in **Settings → Engines**.
+- **Bring your own agents (after purchase on the China path).** Bots can run on the `claude`, `codex`, and `grok` CLIs installed on your own machine
+  — your existing logins and subscriptions, no proxy in the middle. Point any engine at a
+  custom CLI binary (a versioned build or wrapper) in **Settings → Engines**. Unpaid China accounts cannot connect their own engines.
 - **Local first.** One small harness server on `127.0.0.1` owns every agent process. Transcripts, keys, and
-  events live in `~/.lingqitu`, not a cloud.
+  events live in `~/.lingqitu` for the desktop harness; China hosted chat and account state live on the company domestic servers.
 - **Agents with hands.** Each bot can use a cloud Linux desktop, an isolated Local VM, or—where the platform
-  safety boundary is currently certified—your own computer, plus 500+ apps through Composio. Host control is
+  safety boundary is currently certified—your own computer, plus 500+ apps through Composio on the open path. Host control is
   available on macOS and Ubuntu Xorg after explicit opt-in. Ubuntu Wayland host control remains disabled while
-  issue #345 is resolved.
+  issue #345 is resolved. On the China Windows path, local host control stays off until the account is paid and the screenshot notice is confirmed.
 
 ## Features
 
@@ -260,7 +274,7 @@ See [Run lingqitu from scripts and CI](docs/headless-cli.md).
 |---|---|---|
 | **macOS** (Apple silicon) | [lingqitu.dmg](https://downloads.vgyryo.com/desktop/lingqitu.dmg) | Drag it to Applications, open it. Signed & notarized. |
 | **macOS** (Intel) | [lingqitu-intel.dmg](https://downloads.vgyryo.com/desktop/lingqitu-intel.dmg) | Same app, built for Intel Macs. Signed & notarized. |
-| **Windows** (x64) | [lingqitu-setup.exe](https://downloads.vgyryo.com/desktop/lingqitu-setup.exe) | Run it — one-click, per-user, no admin rights. The installer isn't code-signed yet, so SmartScreen shows "unknown publisher": **More info → Run anyway**. |
+| **Windows** (x64, China stage 1) | [lingqitu-0.1.151-setup.exe](https://vgyryo.com/packages/lingqitu-0.1.151-setup.exe) | One-click, per-user. The stage-1 installer isn't code-signed yet, so SmartScreen shows "unknown publisher": **More info → Run anyway**. Prefer the button on [vgyryo.com](https://vgyryo.com/#client). |
 | **Ubuntu 24.04** (x64) | [lingqitu-amd64.deb](https://downloads.vgyryo.com/desktop/lingqitu-amd64.deb) · [lingqitu.AppImage](https://downloads.vgyryo.com/desktop/lingqitu.AppImage) | Install the `.deb` with APT (recommended), or make the AppImage executable and run it. Beta; GNOME is the supported desktop. |
 
 See the [Ubuntu Desktop guide](docs/linux-desktop.md) for installation, capabilities, and troubleshooting.
@@ -373,8 +387,10 @@ dedicated receiver through a hosted relay or a tool such as Tailscale Funnel.
 
 ## Status
 
-Early but real — the loop works end to end: message → agent → streamed reply → tools → approvals →
-computer use. macOS, Windows, and Ubuntu 24.04 x64 have released builds; Ubuntu remains a beta with the
+**China product (灵启途):** stage 1 is Windows-first with company models, domestic chat archive, payment gate, and a per-account domestic cloud computer. Checkout is still closed; legal pages are draft; the Windows installer may be unsigned. See the table under [灵启途（中国）](#灵启途中国).
+
+**Open harness:** the loop works end to end — message → agent → streamed reply → tools → approvals →
+computer use. macOS, Windows, and Ubuntu 24.04 x64 package scripts exist; Ubuntu remains a beta with the
 capability limits above. Rough edges to expect: hosted/mobile connectivity is still being built, and webhook
 triggers currently use the local receiver rather than an always-on hosted relay.
 Hosted voice needs an ElevenLabs, Fish Audio, or xAI key; built-in Mac and local Chatterbox voices need no cloud key. Take-turns calls and the composer mic listen on-device on macOS and through Fish Audio speech-to-text on Windows and Linux (the same Fish Audio key as voices). See [`docs/voice-mode.md`](docs/voice-mode.md) for the design and the known gaps.
