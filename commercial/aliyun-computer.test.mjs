@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
+import { createAliyunEcsStub, createLingqituAccountStub } from "../server/testing/aliyun-ecs-stub.ts";
 import { commandOnInstance, computerConfigured, computerSettings, deleteComputer, findComputer, instanceNameFor, openComputer, percentEncode, rpcSignature, sleepComputer } from "./aliyun-computer.mjs";
 
 const SECRET = "test-secret";
@@ -176,4 +177,99 @@ test("a command runs on that instance and is read again until it finishes", asyn
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+async function localEcs(t, options = {}) {
+  const ecs = await createAliyunEcsStub({ accessKeySecret: SECRET, ...options });
+  t.after(() => ecs.close());
+  assert.equal(new URL(ecs.url).hostname, "127.0.0.1");
+  const opts = {
+    allowed: true,
+    env: ecs.env(),
+    fetch(url, init) {
+      assert.equal(new URL(url).origin, ecs.url);
+      return fetch(url, { ...init, redirect: "error" });
+    },
+  };
+  return { ecs, opts };
+}
+
+test("ECS rejects a wrong signature and quota denial makes no RPC", async (t) => {
+  const { ecs, opts } = await localEcs(t);
+  await assert.rejects(openComputer("alpha", { ...opts, allowed: false }), { code: "quota" });
+  assert.equal(ecs.calls.length, 0);
+  const env = { ...opts.env, LINGQITU_ALIYUN_ACCESS_KEY_SECRET: "incorrect" };
+  await assert.rejects(openComputer("alpha", { ...opts, env }), { code: "provider", status: 403 });
+  assert.equal(ecs.instances.size, 0);
+});
+
+test("concurrent accounts keep separate instances through sleep, resume and deletion", async (t) => {
+  const { ecs, opts } = await localEcs(t);
+  const [a, b] = await Promise.all(["alpha", "beta"].map((id) => openComputer(id, opts)));
+  assert.notEqual(a.id, b.id);
+  assert.equal(ecs.instances.size, 2);
+  await sleepComputer("alpha", opts);
+  assert.equal((await findComputer("alpha", opts)).state, "archived");
+  assert.deepEqual(await openComputer("alpha", opts), a);
+  await deleteComputer("alpha", opts);
+  assert.equal(await findComputer("alpha", opts), null);
+  assert.deepEqual(await findComputer("beta", opts), b);
+  await deleteComputer("beta", opts);
+  assert.equal(ecs.instances.size, 0);
+});
+
+test("a failed response after creation does not cause a second create on retry", async (t) => {
+  const { ecs, opts } = await localEcs(t);
+  ecs.failAction("RunInstances", { applyState: true, status: 503 });
+  await assert.rejects(openComputer("alpha", opts), { code: "provider", status: 503 });
+  ecs.failAction("RunInstances", null);
+  const recovered = await openComputer("alpha", opts);
+  assert.equal(recovered.state, "idle");
+  assert.equal(ecs.callsTo("RunInstances").length, 1);
+});
+
+test("cancelled command polling releases the gate and later results retain output and errors", { timeout: 5000 }, async (t) => {
+  const result = { stdout: "测试", stderr: "fixture error", exitCode: 7 };
+  const { ecs, opts } = await localEcs(t, { onCommand: () => result });
+  const { id } = await openComputer("alpha", opts);
+  const gate = ecs.gateAction("DescribeInvocationResults");
+  const controller = new AbortController();
+  const pending = commandOnInstance(id, "fixture", { ...opts, signal: controller.signal });
+  try {
+    await Promise.race([gate.entered, pending]);
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+  } finally {
+    gate.release();
+  }
+  assert.deepEqual(await commandOnInstance(id, "fixture", opts), { ...result, timedOut: false });
+});
+
+test("account fixture rejects another session and reports zero turns without granting credit", async (t) => {
+  const token = "a".repeat(64);
+  const account = await createLingqituAccountStub({ token, turns: 0 });
+  t.after(() => account.close());
+  assert.equal(new URL(account.url).hostname, "127.0.0.1");
+  const board = (value) => fetch(account.url + "/api/board", {
+    headers: { authorization: "Bearer " + value }, redirect: "error",
+  });
+  assert.equal((await board("b".repeat(64))).status, 401);
+  const response = await board(token);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).turns, 0);
+});
+
+test("a polling deadline permits cleanup of the affected instance", { timeout: 5000 }, async (t) => {
+  const { ecs, opts } = await localEcs(t);
+  const { id } = await openComputer("alpha", opts);
+  const gate = ecs.gateAction("DescribeInvocationResults");
+  try {
+    const signal = AbortSignal.timeout(500);
+    await assert.rejects(commandOnInstance(id, "fixture", { ...opts, signal }), { name: "TimeoutError" });
+    assert.equal(ecs.callsTo("DescribeInvocationResults").length, 1);
+  } finally {
+    gate.release();
+  }
+  await deleteComputer("alpha", opts);
+  assert.equal(ecs.instances.size, 0);
 });
