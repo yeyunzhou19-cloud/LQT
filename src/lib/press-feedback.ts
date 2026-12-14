@@ -67,6 +67,10 @@ export function installPressFeedback(doc: Document): () => void {
     holdPress(doc, target);
   };
   const onPointerUp = () => clearPress(doc);
+  const onWindowBlur = () => clearPress(doc);
+  const onVisibilityChange = () => {
+    if (doc.hidden) clearPress(doc);
+  };
   const onBlur = (event: FocusEvent) => {
     const current = held.get(doc);
     const target = asElement(event.target);
@@ -79,6 +83,9 @@ export function installPressFeedback(doc: Document): () => void {
   doc.addEventListener("pointerup", onPointerUp, true);
   doc.addEventListener("pointercancel", onPointerUp, true);
   doc.addEventListener("blur", onBlur, true);
+  doc.addEventListener("lostpointercapture", onPointerUp, true);
+  doc.addEventListener("visibilitychange", onVisibilityChange);
+  doc.defaultView?.addEventListener("blur", onWindowBlur);
   return () => {
     clearPress(doc);
     doc.removeEventListener("keydown", onKeyDown, true);
@@ -87,5 +94,8 @@ export function installPressFeedback(doc: Document): () => void {
     doc.removeEventListener("pointerup", onPointerUp, true);
     doc.removeEventListener("pointercancel", onPointerUp, true);
     doc.removeEventListener("blur", onBlur, true);
+    doc.removeEventListener("lostpointercapture", onPointerUp, true);
+    doc.removeEventListener("visibilitychange", onVisibilityChange);
+    doc.defaultView?.removeEventListener("blur", onWindowBlur);
   };
 }
