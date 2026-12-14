@@ -11,3 +11,12 @@ Node 24.22.3 执行 `node --test commercial/aliyun-computer.test.mjs`，10 通�
 ## 仍需验证
 
 替身按名称覆盖记录，无法靠最终数量证明同账户并发创建幂等，须额外统计 RunInstances 调用。当前按名称查询没有分页，替身也不校验标签归属、区域、访问密钥 ID 或分页。不能用它证明云侧隔离。账户替身需固定 token 才区分会话，零额度响应与 allowed=false 测试分别成立，尚未串联真实服务端会话及购买门控。进入 Provider 改造前仍需隔离服务端集成验证。未改生产逻辑。
+
+## 桌面服务端复核（基于 6a4231ed）
+
+通过真实 installAccountComputerSync、provisionBoat 和本机回环 HTTP 替身串联账户、额度和 ECS。修复前两个机器人同时开机，RunInstances 实测为 2，断言期望 1。桌面服务现在按账户共享正在进行的开机请求，每次调用先重新检查额度，成功或失败均释放记录。
+
+- `vitest run server/account-computer-*.test.ts` 共 3 个文件、12 项通过。新增 5 项覆盖零额度、额度接口 503、缺失或无效会话、同账户并发、在途请求期间额度耗尽、不同账户隔离及失败重试。
+- `node --test commercial/aliyun-computer.test.mjs` 10 项通过。`oxlint --deny-warnings .` 与 `tsc -p tsconfig.server.json` 均通过。
+- 仅限同一桌面服务进程内的开机请求。未验证跨进程幂等、真实支付服务、实际云资源或完整桌面 UI。未更改购买条件。
+- 回滚时同时撤销本次服务端修改和对应测试文件，保留之前的商业适配器测试与替身。

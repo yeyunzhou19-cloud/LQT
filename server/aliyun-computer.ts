@@ -82,10 +82,22 @@ function accountOf(ownerId: string): string {
   return computerOwnerForBot(ownerId);
 }
 
+const pendingBoots = new Map<string, Promise<ComputerView>>();
+
 async function boot(ownerId: string): Promise<ComputerView> {
   await beforeBoot();
   const accountId = accountOf(ownerId);
-  return openComputer(accountId, { allowed: quota(accountId), fetch: transport });
+  const allowed = quota(accountId);
+  if (!allowed) return openComputer(accountId, { allowed, fetch: transport });
+  const pending = pendingBoots.get(accountId);
+  if (pending) return pending;
+  const opening = openComputer(accountId, { allowed, fetch: transport });
+  pendingBoots.set(accountId, opening);
+  try {
+    return await opening;
+  } finally {
+    pendingBoots.delete(accountId);
+  }
 }
 
 export async function findBoat(_cfg: AppConfig, ownerId: string) {
