@@ -279,6 +279,11 @@ export async function startPairedDesktopRuntime(
     payOrigin: deps.origins.pay,
     fetchImpl: deps.fetch,
     integrations: deps.integrations,
+    bots: () => [{
+      id: input.instanceId,
+      ...(typeof input.displayName === "string" && input.displayName.trim() ? { name: input.displayName.trim() } : {}),
+      enabled: input.enabled !== false,
+    }],
     sendTurn: (turn) => {
       deps.observeTurn?.(turn);
       return runtime.adapter.sendTurn(turn);
