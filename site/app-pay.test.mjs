@@ -180,7 +180,7 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
   assert.equal(packageTurns("700.00"), 700);
   assert.equal(packageTurns("1400.00"), 1400);
   assert.equal(packageTurns("140"), null);
-  assert.equal(quotaLine({ turns: 3, total: 0 }), "还可对话 3 次。");
+  assert.equal(quotaLine({ turns: 3, total: 0 }), "剩余额度 3 点。");
   assert.equal(quotaLine({ turns: 0, total: 0 }), "购买尚未开放。");
   assert.equal(paymentsOpen({ payments: true }), true);
   assert.equal(paymentsOpen({ payments: false }), false);
@@ -188,8 +188,12 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
   assert.equal(home.includes("登录后购买"), false);
   assert.equal(home.includes("Issue"), false);
   assert.equal(/额度 total 是 0/.test(home + help + app), false);
-  assert.equal(quotaLine({ turns: 0, total: 70 }), "已购 70 次，还可对话 0 次。");
-  assert.equal(quotaLine({ quota: { turns: 70, total: 70 } }), "已购 70 次，还可对话 70 次。");
+  assert.equal(quotaLine({ turns: 0, total: 70 }), "已购额度 70 点，剩余额度 0 点。");
+  assert.equal(quotaLine({ quota: { turns: 70, total: 70 } }), "已购额度 70 点，剩余额度 70 点。");
+  assert.equal(quotaLine({ total: 70 }), "已购额度 70 点，剩余额度暂不可用。");
+  assert.equal(quotaLine({}), "");
+  assert.match(app, /70 点额度/);
+  assert.doesNotMatch(app, /次对话|对话次数/);
   assert.equal(paymentNote({ status: "paid" }), "已支付。");
   assert.equal(paymentNote({ status: "pending" }), "待支付。");
   assert.equal(paymentNote({ status: "closed" }), "还不能确认已支付。");
