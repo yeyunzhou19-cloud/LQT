@@ -9,6 +9,7 @@ import { readAccountFile } from "../commercial/account-runtime.mjs";
 import { setCoreRuntimePort, setHostedCall, setRuntimeRoot } from "../commercial/orchestration.mjs";
 import { credit, handlePay, handlePayRequest, loadPayState, savePayState } from "../commercial/pay/server.mjs";
 import * as coreDispatch from "./core-dispatch.ts";
+import { openRuntimeStore } from "./runtime/store.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const root = mkdtempSync(join(tmpdir(), "core-dispatch-"));
@@ -230,4 +231,69 @@ it("web and a paired desktop share one core agent and one real runtime task", as
   expect(reloaded.body.goal.tasks.find((row) => row.id === parked.body.task.id).status).toBe("ready");
   expect(reloaded.body.goal.tasks.find((row) => row.id === parked.body.task.id).runtimeAssignmentId).toBe("");
   expect(readFileSync(new URL("../commercial/pay/server.mjs", import.meta.url), "utf8").includes("const PAYMENTS_OPEN = false;")).toBe(true);
+});
+
+it("a task dispatched to an inventory bot lands on that bot's own work thread", async () => {
+  loadPayState(join(root, "missing-bot-dispatch.json"));
+  const owner = signUp("dispatch-bot@b.c");
+  const auth = `Bearer ${owner.body.token}`;
+  const made = handlePay("POST", "/api/core-agent/goals", {
+    title: "整理季度复盘",
+    description: "把季度材料收成一份复盘",
+    successCriteria: "材料齐全",
+    tasks: [{ title: "收集材料", brief: "列出本季度事项", doneWhen: "事项都有来源" }],
+  }, auth, clock);
+  const task = made.body.goal.tasks[0];
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, auth, clock);
+  expect(paired.status).toBe(200);
+  const desktop = `Bearer ${paired.body.token}`;
+
+  const reported = await handlePayRequest("POST", "/api/core-agent/inventory", {
+    bots: [{ id: "bot-7", name: "小七" }],
+  }, desktop, clock);
+  expect(reported.status).toBe(200);
+  const capability = reported.body.capabilities.find((row) => row.id === "bot:bot-7");
+  expect(capability.kind).toBe("bot");
+  expect(capability.botId).toBe("bot-7");
+  expect(capability.availability).toBe("available");
+  expect(capability.actions.map((row) => row.name)).toEqual(["work"]);
+
+  const granted = await handlePayRequest("POST", "/api/core-agent/grants", {
+    capability: "bot:bot-7",
+    action: "work",
+    resourceScope: `tasks/${task.id}.txt`,
+    decisionMode: "ask",
+  }, auth, clock);
+  expect(granted.status).toBe(200);
+
+  const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+    capabilityId: "bot:bot-7",
+    action: "work",
+  }, auth, clock);
+  expect(dispatched.status).toBe(200);
+  expect(dispatched.body.performed).toBe(false);
+  expect(dispatched.body.task.status).toBe("verifying");
+  expect(dispatched.body.task.assigneeRef).toBe("bot:bot-7");
+  expect(dispatched.body.execution.runtimeAssignmentId).toMatch(UUID);
+  expect(dispatched.body.execution.location).toBe("local");
+  expect(dispatched.body.execution.verified).toBe(false);
+
+  const store = openRuntimeStore(join(root, owner.body.user.id, "runtime.db"));
+  const row = store.get(dispatched.body.execution.runtimeAssignmentId);
+  expect(row.assignee.botId).toBe("bot-7");
+  expect(row.assignee.destination).toEqual({ kind: "work_thread", threadId: "bot-bot-7-work" });
+  const requester = store.get(row.parentId);
+  expect(requester.assignee.botId).toBe("core-agent");
+
+  const evidence = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+    toolCalls: 1,
+    okToolCalls: 1,
+    commands: 0,
+  }, desktop, clock);
+  expect(evidence.status).toBe(200);
+  expect(evidence.body.task.status).toBe("completed");
+  expect(evidence.body.execution.verified).toBe(false);
+
+  const tree = await handlePayRequest("GET", "/api/core-agent", {}, auth, clock);
+  expect(tree.body.coreAgent.goals[0].tasks.find((row) => row.id === task.id).assigneeRef).toBe("bot:bot-7");
 });
