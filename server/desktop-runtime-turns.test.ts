@@ -9,6 +9,7 @@ import { resetDesktopEvidence } from "../commercial/desktop-evidence.mjs";
 import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost } from "../commercial/orchestration.mjs";
 import { credit, handlePay, handlePayRequest, loadPayState } from "../commercial/pay/server.mjs";
 import * as coreDispatch from "./core-dispatch.ts";
+import { syncDesktopRuntimeTurns } from "./desktop-runtime-turns.ts";
 import { createLingqituRuntime, startPairedDesktopRuntime } from "./drivers/lingqitu.ts";
 
 const SESSION = "a".repeat(64);
@@ -476,3 +477,54 @@ it("records a failed desktop turn without accepting the task", async () => {
   expect(task.execution.verified).toBe(false);
   expect(task.execution.records.map((row) => row.kind)).toEqual(["dispatched", "turn_opened", "turn_failed"]);
 }, 30_000);
+
+it("reports the desktop's bots and opens a bot-dispatched task on that bot's own thread", async () => {
+  const desk = world("desktop-bot-turn@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  expect(paired.status).toBe(200);
+  const desktopToken = paired.body.token;
+  const { fetchImpl, seen } = transport(desk);
+  const turns = [];
+  const host = {
+    token: () => desktopToken,
+    payOrigin: ORIGIN,
+    fetchImpl,
+    bots: () => [{ id: "bot-7", name: "小七" }],
+    sendTurn: async (turn) => { turns.push(turn); },
+  };
+
+  await syncDesktopRuntimeTurns(host);
+  const inventories = seen.filter((entry) => entry.path === "/api/core-agent/inventory");
+  expect(inventories.length).toBe(1);
+  expect(inventories[0].method).toBe("POST");
+  expect(inventories[0].authorization).toBe(`Bearer ${desktopToken}`);
+  expect(inventories[0].body).toEqual({ bots: [{ id: "bot-7", name: "小七" }] });
+
+  await syncDesktopRuntimeTurns(host);
+  expect(seen.filter((entry) => entry.path === "/api/core-agent/inventory").length).toBe(1);
+
+  desk.clock.now += 1000;
+  const granted = await handlePayRequest("POST", "/api/core-agent/grants", {
+    capability: "bot:bot-7",
+    action: "work",
+    resourceScope: `tasks/${desk.first.id}.txt`,
+    decisionMode: "full",
+  }, desk.auth, desk.clock.now);
+  expect(granted.status).toBe(200);
+  desk.clock.now += 1000;
+  const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${desk.first.id}/dispatch`, {
+    capabilityId: "bot:bot-7",
+    action: "work",
+  }, desk.auth, desk.clock.now);
+  expect(dispatched.body.task.status).toBe("verifying");
+  expect(dispatched.body.task.assigneeRef).toBe("bot:bot-7");
+
+  turns.length = 0;
+  await syncDesktopRuntimeTurns(host);
+  expect(turns.length).toBe(1);
+  expect(turns[0].botId).toBe("bot-7");
+  expect(turns[0].threadId).toBe(`bot-bot-7-task-${desk.first.id}`);
+  expect(turns[0].companyTask).toEqual({ taskId: desk.first.id, action: "work" });
+  expect(turns[0].text).toContain("列出事项");
+  expect(turns[0].approvalMode).toBe("full");
+});
