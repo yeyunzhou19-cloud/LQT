@@ -287,7 +287,7 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
               <input className={inputClass} inputMode="numeric" pattern="1\d{10}" required value={phone} onChange={(event) => setPhone(event.target.value)} />
             </Field>
             <Field label={t("lingqitu.gate.code")}>
-              <input className={inputClass} inputMode="numeric" pattern="\d{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value)} />
+              <input className={inputClass} inputMode="numeric" pattern="\d{6}" required value={code} onChange={(event) => setCode(event.target.value)} />
             </Field>
           </>
         )}
