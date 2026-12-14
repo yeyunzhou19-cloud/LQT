@@ -26,13 +26,18 @@ function usePaymentsOpen(): boolean {
   return open;
 }
 
-/** Turns left on the signed-in account, or null while unknown or signed out. */
+/** Turns left on the signed-in account, or null while unknown or signed out. A new or removed session drops the old number first. */
 export function useLingqituTurns(): number | null {
   const [turns, setTurns] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
+    let seenToken = readLingqituSession();
     const load = () => {
       const token = readLingqituSession();
+      if (token !== seenToken) {
+        seenToken = token;
+        if (live) setTurns(null);
+      }
       if (!token) return;
       void fetchLingqituBoard(lingqituPayOrigin(), token)
         .then((board) => { if (live) setTurns(typeof board?.quota.turns === "number" ? board.quota.turns : null); })

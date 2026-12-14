@@ -287,7 +287,7 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
               <input className={inputClass} inputMode="numeric" pattern="1\d{10}" required value={phone} onChange={(event) => setPhone(event.target.value)} />
             </Field>
             <Field label={t("lingqitu.gate.code")}>
-              <input className={inputClass} inputMode="numeric" pattern="\d{6}" required value={code} onChange={(event) => setCode(event.target.value)} />
+              <input className={inputClass} inputMode="numeric" pattern="\d{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value)} />
             </Field>
           </>
         )}
@@ -307,11 +307,19 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   );
 }
 
-function quotaLine(quota: LingqituQuota): string {
-  if (typeof quota.total === "number" && quota.total > 0) return t("lingqitu.account.purchased", { total: String(quota.total) });
+/** Purchased, used and remaining come from the same board answer; used is derived only when both totals are real numbers. */
+function quotaLine(quota: LingqituQuota, signedIn: boolean): string {
+  if (typeof quota.total === "number" && quota.total > 0) {
+    if (typeof quota.turns === "number") return t("lingqitu.account.purchasedUsed", { total: String(quota.total), used: String(quota.total - quota.turns) });
+    return t("lingqitu.account.purchased", { total: String(quota.total) });
+  }
   if (quota.turns === 0) return t("lingqitu.account.gift");
+  if (signedIn) return t("lingqitu.account.unknown");
   return "";
 }
+
+/** What the panel can honestly say about the balance: still reading, a real answer, or a failed read. */
+type QuotaState = "loading" | "ready" | "error";
 
 const PAY_WATCH_MS = 10 * 60 * 1000;
 const PAY_WATCH_EVERY_MS = 5000;
@@ -343,6 +351,8 @@ export function LingqituAccountPanel() {
   const [packages, setPackages] = useState<LingqituPackage[]>([]);
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [quota, setQuota] = useState<LingqituQuota>({});
+  const [quotaState, setQuotaState] = useState<QuotaState>("loading");
+  const quotaSession = useRef<string | null>(null);
   const [note, setNote] = useState("");
   const [paid, setPaid] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -358,10 +368,28 @@ export function LingqituAccountPanel() {
         setPackages(Array.isArray(body.packages) ? body.packages : []);
       })
       .catch(() => { setPaymentsOpen(false); setPackages([]); });
-    if (!token) return;
+    if (!token) {
+      quotaSession.current = null;
+      setQuota({});
+      setQuotaState("ready");
+      return;
+    }
+    // A different account must never see the previous account's balance, not even while the read is in flight.
+    if (quotaSession.current !== token) {
+      quotaSession.current = token;
+      setQuota({});
+      setQuotaState("loading");
+    }
     void fetchLingqituBoard(lingqituPayOrigin(), token)
-      .then((board) => setQuota(board?.quota ?? {}))
-      .catch(() => setQuota({}));
+      .then((board) => {
+        if (!board) {
+          setQuotaState("error");
+          return;
+        }
+        setQuota(board.quota ?? {});
+        setQuotaState("ready");
+      })
+      .catch(() => setQuotaState("error"));
   }, [token]);
   const arrived = useCallback(() => {
     setPaid(true);
@@ -381,7 +409,12 @@ export function LingqituAccountPanel() {
   }, [arrived]);
   useEffect(() => {
     load();
-    return window.ogb?.onPaySuccess?.((orderId) => refreshOrder(orderId || readLingqituOrder()));
+    window.addEventListener(LINGQITU_QUOTA_CHANGED, load);
+    const unsubscribe = window.ogb?.onPaySuccess?.((orderId) => refreshOrder(orderId || readLingqituOrder()));
+    return () => {
+      window.removeEventListener(LINGQITU_QUOTA_CHANGED, load);
+      unsubscribe?.();
+    };
   }, [load, refreshOrder]);
   const buy = async (packageId: string) => {
     setPaid(false);
@@ -434,8 +467,12 @@ export function LingqituAccountPanel() {
     }
     await signOut();
   };
-  const turns = typeof quota.turns === "number" ? quota.turns : null;
-  const line = quotaLine(quota);
+  const turns = quotaState === "ready" && typeof quota.turns === "number" ? quota.turns : null;
+  const line = quotaState === "loading"
+    ? (token ? t("lingqitu.account.loading") : "")
+    : quotaState === "error"
+      ? t("lingqitu.account.loadError")
+      : quotaLine(quota, Boolean(token));
   return (
     <section data-lingqitu-account className="space-y-4">
       <div className="flex items-start justify-between gap-3">
@@ -451,13 +488,13 @@ export function LingqituAccountPanel() {
       </div>
       <div className="rounded-2xl border border-hairline/60 bg-card p-4">
         <p className="text-[13px] text-ink-secondary">{t("lingqitu.account.left")}</p>
-        <p className="mt-1 text-[32px] font-semibold leading-none text-ink" data-lingqitu-turns>
-          {turns ?? "–"}
+        <p className="mt-1 text-[32px] font-semibold leading-none text-ink" data-lingqitu-turns data-lingqitu-quota-state={quotaState}>
+          {quotaState === "loading" && token ? "…" : turns ?? "–"}
           <span className="ml-1.5 text-[14px] font-normal text-ink-secondary">{t("lingqitu.account.unit")}</span>
         </p>
         {line && <p className="mt-2 text-[13px] text-ink-secondary">{line}</p>}
         {paid && <p role="status" className="mt-3 rounded-xl bg-success/10 px-3 py-2 text-[13px] text-success">{t("lingqitu.pay.paid")}</p>}
-        {turns === 0 && !paid && <p className="mt-3 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t(paymentsOpen ? "lingqitu.account.empty" : "lingqitu.quota.cardBodyClosed")}</p>}
+        {quotaState === "ready" && turns === 0 && !paid && <p className="mt-3 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t(paymentsOpen ? "lingqitu.account.empty" : "lingqitu.quota.cardBodyClosed")}</p>}
       </div>
       {packages.length > 0 && (
         <div>
