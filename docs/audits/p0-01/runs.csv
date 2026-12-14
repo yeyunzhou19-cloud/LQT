@@ -1,0 +1,10 @@
+target,sha,workflow,event,utc,conclusion,failures,url
+main,2aed29dc8f2115675d32327e244d57192383156a,CI,schedule,2026-12-14T09:32:05Z,failure,29,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49255190294
+main,2aed29dc8f2115675d32327e244d57192383156a,CI,push,2026-12-13T21:15:31Z,failure,19,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49164845473
+84,ac9bf12ebbd493b135341f364944ec479a242e4c,Docs,pull_request,2026-12-13T21:51:04Z,success,0,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49168633202
+84,ac9bf12ebbd493b135341f364944ec479a242e4c,CI,pull_request,2026-12-13T21:51:04Z,failure,23,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49168633204
+85,5b811678caf4755f4eecb6b5bdef90a3ccf2d2ed,CI,pull_request,2026-12-13T22:08:51Z,failure,12,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49170523558
+86,25688427895fe236307df0d8af2da42f7c67be24,CI,pull_request,2026-12-14T07:48:39Z,failure,12,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49238395327
+87,d02f6fd7f5714d3e41b52964fdb699d8e955d932,CI,pull_request,2026-12-14T13:55:38Z,failure,,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49302571041
+88,e29dccf9f585c1088a2692f27e3da79bc950b232,CI,pull_request,2026-12-14T14:21:06Z,failure,,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49307733996
+89,1ed7afc1b9805138f8e8a5cdd5071899ec70d815,CI,pull_request,2026-12-14T16:18:31Z,success,,https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49333006930
