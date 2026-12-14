@@ -105,7 +105,7 @@ function liveRuntime(path: string): Live {
 function eventView(store: RuntimeStore, id: string): ExecutionView["events"] {
   return store.events(id).map((event) => {
     const detail = event.detail && event.detail.length <= 200 ? event.detail : undefined;
-    return { kind: event.kind, at: number, ...(detail ? { detail } : {}) };
+    return { kind: event.kind, at: event.at, ...(detail ? { detail } : {}) };
   });
 }
 
