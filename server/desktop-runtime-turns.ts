@@ -9,23 +9,36 @@ import { onLingqituDesktopSessionChange } from "./lingqitu-desktop.ts";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LEVELS = new Set<ApprovalMode>(["ask", "edits", "auto", "full"]);
 
+export interface BotInventoryEntry {
+  id: string;
+  name?: string;
+  enabled?: boolean;
+}
+
 export interface DesktopRuntimeHost {
   token: () => string;
   payOrigin: string;
   fetchImpl?: typeof fetch;
   sendTurn: (turn: SendTurnInput) => Promise<unknown>;
   integrations?: () => SendTurnInput["integrations"] | undefined;
+  /** The existing bots on this desktop, reported to the cloud so tasks can be dispatched to them. */
+  bots?: () => BotInventoryEntry[];
   running?: boolean;
   stopped?: boolean;
   seenToken?: string;
   opened?: Set<string>;
+  reportedBots?: string;
 }
 
 interface AwaitingTask {
   taskId: string;
   action: string;
   text: string;
+  /** The existing bot this task was dispatched to, when the assignee is a `bot:<id>` capability. */
+  botId?: string;
 }
+
+const BOT_REF = /^bot:([A-Za-z0-9._:-]{1,80})$/;
 
 interface GrantRow {
   action?: string;
@@ -54,7 +67,8 @@ function awaitingFrom(payload: unknown): AwaitingTask[] {
       if (!taskId || (named && named !== taskId) || !companyTaskTurnAllowed(action)) continue;
       const brief = typeof task.brief === "string" ? task.brief.trim() : "";
       const title = typeof task.title === "string" ? task.title.trim() : "";
-      tasks.push({ taskId, action, text: (brief || title).slice(0, 4000) });
+      const botId = BOT_REF.exec(typeof task.assigneeRef === "string" ? task.assigneeRef : "")?.[1] ?? "";
+      tasks.push({ taskId, action, text: (brief || title).slice(0, 4000), ...(botId ? { botId } : {}) });
     }
   }
   return tasks;
@@ -85,6 +99,37 @@ async function readJson(fetchImpl: typeof fetch, origin: string, token: string, 
 function grantsFrom(payload: unknown): GrantRow[] {
   const grants = record(payload)?.grants;
   return Array.isArray(grants) ? grants.filter((row): row is GrantRow => Boolean(record(row))) : [];
+}
+
+/** Report this desktop's bots to the cloud capability inventory, once per change. */
+async function syncBotInventory(host: DesktopRuntimeHost, transport: { token: string; payOrigin: string; fetchImpl: typeof fetch }): Promise<void> {
+  if (!host.bots) return;
+  const bots = host.bots().flatMap((bot) => {
+    const id = typeof bot?.id === "string" && BOT_REF.test(`bot:${bot.id}`) ? bot.id : "";
+    if (!id) return [];
+    const row: BotInventoryEntry = { id };
+    if (typeof bot.name === "string" && bot.name.trim()) row.name = bot.name.trim().slice(0, 80);
+    if (bot.enabled === false) row.enabled = false;
+    return [row];
+  });
+  const fingerprint = JSON.stringify(bots.map((bot) => [bot.id, bot.name ?? "", bot.enabled === false]).sort());
+  if (host.reportedBots === fingerprint) return;
+  try {
+    const response = await transport.fetchImpl(`${transport.payOrigin}/api/core-agent/inventory`, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        authorization: `Bearer ${transport.token}`,
+      },
+      body: JSON.stringify({ bots }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response?.ok) host.reportedBots = fingerprint;
+  } catch {
+    return;
+  }
 }
 
 /** Tell the company cloud that this desktop opened a turn, or that the turn failed. Neither call is evidence. */
@@ -127,7 +172,10 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
     if (host.seenToken !== token) {
       host.seenToken = token;
       host.opened.clear();
+      host.reportedBots = undefined;
     }
+    const transport = { token, payOrigin: origin, fetchImpl };
+    await syncBotInventory(host, transport);
     const tasks = awaitingFrom(await readJson(fetchImpl, origin, token, "/api/core-agent"));
     if (host.stopped) return 0;
     const waiting = new Set(tasks.map((task) => task.taskId));
@@ -141,12 +189,12 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
       host.opened.add(task.taskId);
       opened += 1;
       const integrations = host.integrations?.();
-      const transport = { token, payOrigin: origin, fetchImpl };
       try {
         await host.sendTurn({
-          threadId: `company-task-${task.taskId}`,
+          threadId: task.botId ? `bot-${task.botId}-task-${task.taskId}` : `company-task-${task.taskId}`,
           text: task.text,
           companyTask: { taskId: task.taskId, action: task.action },
+          ...(task.botId ? { botId: task.botId } : {}),
           approvalMode: approvalFor(grants, task.taskId, task.action),
           ...(integrations ? { integrations } : {}),
         });
