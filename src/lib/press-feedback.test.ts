@@ -89,3 +89,29 @@ describe("press feedback events", () => {
     window.close();
   });
 });
+
+describe("press feedback cleanup", () => {
+  it("clears a held control on lost capture, window blur and uninstall", () => {
+    const window = new Window();
+    const document = window.document;
+    document.body.innerHTML = '<button id="go">Go</button>';
+    const stopListening = installPressFeedback(document as unknown as Document);
+    const go = document.querySelector("#go")!;
+    const press = () => {
+      go.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      expect(go.getAttribute("data-pressing")).toBe("true");
+    };
+    press();
+    go.dispatchEvent(new window.Event("lostpointercapture", { bubbles: true }));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    press();
+    window.dispatchEvent(new window.Event("blur"));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    press();
+    stopListening();
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    go.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    window.close();
+  });
+});
