@@ -588,7 +588,7 @@
         const code = auth.code.value.trim()
         if (!email || !auth.email.checkValidity()) return sayLogin("先填写正确的邮箱", true)
         if (stage !== "login" && !/^\d{6}$/.test(code)) return sayLogin("请填写邮件里的 6 位验证码", true)
-        if (stage !== "login" && password.length < 8) return sayLogin("密码至少 8 位", true)
+        if (stage !== "register" && password.length < 8) return sayLogin("密码至少 8 位", true)
         if (!password) return sayLogin("请填写密码", true)
         if (stage === "register" && !auth.agreed.checked) return sayLogin("请先勾选同意用户协议和隐私政策", true)
         sayLogin("", false)
@@ -614,6 +614,7 @@
         token = ""
         userId = ""
         board = null
+        clearQuota()
         clearChat()
         resetGoalForm()
         goalTree = null
@@ -646,6 +647,7 @@
         gate.hidden = true
         desk.hidden = false
         logout.hidden = false
+        paintQuotaLoading()
         await loadMe()
         await loadPackages()
         await refreshPay()
@@ -745,11 +747,31 @@
         const result = await getJson(ends.pay + "/api/board", token)
         if (!result || result.ok !== true) {
           if (result && result.ok === false) chatNote.textContent = messageOf(result)
+          paintQuotaError(result && result.ok === false ? messageOf(result) : "")
           applyGate()
           return
         }
         board = result
         paintQuota(result)
+      }
+
+      function paintQuotaLoading() {
+        document.querySelector("#turns-left").textContent = "…"
+        document.querySelector("#quota").textContent = ""
+        document.querySelector("#empty-quota").hidden = true
+      }
+
+      function clearQuota() {
+        document.querySelector("#turns-left").textContent = "–"
+        document.querySelector("#quota").textContent = ""
+        document.querySelector("#empty-quota").hidden = true
+      }
+
+      // A failed read is not a zero balance: keep a known number, otherwise show "–", and say the read failed.
+      function paintQuotaError(message) {
+        if (!board) document.querySelector("#turns-left").textContent = "–"
+        document.querySelector("#quota").textContent = message || "网络异常，暂时读不到额度。"
+        document.querySelector("#empty-quota").hidden = true
       }
 
       function paintQuota(result) {

@@ -167,8 +167,13 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
     ["700.00", 700, "CNY", "credit"],
     ["1400.00", 1400, "CNY", "credit"],
   ]);
-  assert.match(home, /70<small>元<\/small><\/div><p>70 次对话<\/p>[\s\S]*140<small>元<\/small><\/div><p>140 次对话<\/p>[\s\S]*700<small>元<\/small><\/div><p>700 次对话<\/p>[\s\S]*1400<small>元<\/small><\/div><p>1400 次对话<\/p>/);
-  assert.match(home, /现有额度是 70、140、700、1400 次，购买尚未开放。/);
+  assert.match(home, /70<small>元<\/small><\/div><p>70 点额度<\/p>[\s\S]*140<small>元<\/small><\/div><p>140 点额度<\/p>[\s\S]*700<small>元<\/small><\/div><p>700 点额度<\/p>[\s\S]*1400<small>元<\/small><\/div><p>1400 点额度<\/p>/);
+  assert.match(home, /多少元就是多少点额度，一点额度就是一次对话。/);
+  assert.doesNotMatch(home, /次对话<\/p>/);
+  assert.match(home, /现有额度是 70、140、700、1400 点，购买尚未开放。/);
+  assert.doesNotMatch(home, /1400 次/);
+  assert.match(help, /还可使用 \$\{result\.usage\.turns\} 点。/);
+  assert.doesNotMatch(help, /还可使用 \$\{result\.usage\.turns\} 次。/);
   assert.match(terms, /现有额度是 70、140、700、1400 元对应的 70、140、700、1400 次对话。购买尚未开放。/);
   assert.equal(home.includes("99 次"), false);
   assert.equal(terms.includes("99、"), false);
@@ -194,6 +199,11 @@ test("hosts, package turns, and the Alipay link stay narrow", () => {
   assert.equal(quotaLine({}), "");
   assert.match(app, /70 点额度/);
   assert.doesNotMatch(app, /次对话|对话次数/);
+  assert.match(app, /网络异常，暂时读不到额度。/);
+  assert.match(app, /function paintQuotaLoading\(\)/);
+  assert.match(app, /function paintQuotaError\(message\)/);
+  assert.match(app, /function clearQuota\(\)/);
+  assert.match(app, /board = null\n        clearQuota\(\)/);
   assert.equal(paymentNote({ status: "paid" }), "已支付。");
   assert.equal(paymentNote({ status: "pending" }), "待支付。");
   assert.equal(paymentNote({ status: "closed" }), "还不能确认已支付。");
