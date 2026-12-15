@@ -169,7 +169,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     expect(ecs.instances.size).toBe(0);
     expect(ecs.calls.length - callsBeforeAuto).toBe(0);
 
-    ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
+    ecs.failAction("RunInstances", { status: 400, code: "OperationDenied", message: "could not be created or reached" });
     const { bot: fenced } = await control(["new-bot", "--name", "Fenced fixture"]);
     await control(["set-model", "--bot", fenced.id, "--instance", "claude", "--model", model]);
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: "cloud" });
