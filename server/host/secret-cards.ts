@@ -536,6 +536,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       return { status: 400, body: { error: "unsupported credential id" } };
     }
     const credentialId: CredentialTargetId = body.credentialId;
+    if (credentialId === "boxToken") return { status: 400, body: { error: "Account cloud computers do not accept Boat API keys." } };
     const target = CREDENTIAL_TARGETS[credentialId];
     if (credentialIsConfigured(botLogins.credentialConfig(cfg), credentialId)) {
       return { status: 200, body: { alreadyConfigured: true, label: target.label } };
