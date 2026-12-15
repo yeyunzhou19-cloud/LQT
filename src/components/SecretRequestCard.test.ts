@@ -291,7 +291,7 @@ describe("SecretRequestCard key analytics", () => {
 
   it("keeps legacy Boat requests dismissible without a credential entry", () => {
     const html = view({ target: "boxToken", label: "Boat token" });
-    expect(html).toContain("Your account provides its cloud computer");
+    expect(html).toContain("Your account provides its cloud desktop");
     expect(html).not.toContain('type="password"');
   });
 
