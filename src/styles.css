@@ -363,6 +363,7 @@
 
   /* Two accent tones: the fill carries white, the text stands on white. */
   --color-accent: #a05f25;        /* #b06a2c darkened → 5.05:1 */
+  --color-blush: #fec1c9;
   --color-accent-border: #b06a2c; /* the original tone lives on as the border */
   --color-accent-text: #96551f;   /* for links on a light ground — 5.81:1 */
   --color-focus: #96551f;         /* the ring rides the accent */
@@ -439,6 +440,7 @@
 
   /* Brass. Bright fill, dark lettering — the inversion described above. */
   --color-accent: #d99a3e;
+  --color-blush: #fec1c9;
   --color-accent-border: #e8b25e;
   --color-accent-text: #e0a44c;   /* 8.6:1 on the ground, for links */
   --color-focus: #e0a44c;         /* the ring rides the accent */
@@ -522,6 +524,7 @@
   --color-ink-tertiary: #566564;
 
   --color-accent: #11736d;        /* deep teal, carries white at 5.68:1 */
+  --color-blush: #fec1c9;
   --color-accent-border: #14807a;
   --color-accent-text: #0d5f5a;   /* 7.5:1 on a card */
   --color-focus: #0d5f5a;         /* the ring rides the accent */
@@ -584,6 +587,7 @@
   --color-ink-tertiary: #9fa4ad;
 
   --color-accent: #4f75a2;
+  --color-blush: #fec1c9;
   --color-accent-border: #698fbb;
   --color-accent-text: #8fb4df;
   --color-focus: #8fb4df;
@@ -647,6 +651,7 @@
   --color-ink-tertiary: #5f6671;
 
   --color-accent: #355f8a;
+  --color-blush: #fec1c9;
   --color-accent-border: #4978a6;
   --color-accent-text: #2c5680;
   --color-focus: #2c5680;
@@ -708,6 +713,7 @@
   --color-ink-tertiary: #a199a5;
 
   --color-accent: #765683;
+  --color-blush: #fec1c9;
   --color-accent-border: #9670a3;
   --color-accent-text: #c49bd2;
   --color-focus: #c49bd2;
@@ -837,6 +843,7 @@
   --color-ink-tertiary: #4f5c54;
 
   --color-accent: #1a7a48;
+  --color-blush: #fec1c9;
   --color-accent-border: #1f8a52;
   --color-accent-text: #176b3f;
   --color-focus: #1a7a48;
@@ -902,6 +909,7 @@
   --color-ink-tertiary: #5f5650;
 
   --color-accent: #7f52f0;
+  --color-blush: #fec1c9;
   --color-accent-border: #8b5cf6;
   --color-accent-text: #6d28d9;
   --color-focus: #7f52f0;
@@ -964,6 +972,7 @@
   --color-ink-tertiary: #a898b4;
 
   --color-accent: #ff7f1f;
+  --color-blush: #fec1c9;
   --color-accent-border: #ff8f3a;
   --color-accent-text: #ffa060;
   --color-focus: #ff8f3a;
@@ -1021,6 +1030,7 @@
   --color-ink-tertiary: #ab9dc0;
 
   --color-accent: #ffb22e;
+  --color-blush: #fec1c9;
   --color-accent-border: #ffc04f;
   --color-accent-text: #ffc861;
   --color-focus: #ffc04f;
@@ -1079,6 +1089,7 @@
   --color-ink-tertiary: #f2f5f291;
 
   --color-accent: #3ccf73;
+  --color-blush: #fec1c9;
   --color-accent-border: #5ad98a;
   --color-accent-text: #6ee69a;
   --color-focus: #5ad98a;

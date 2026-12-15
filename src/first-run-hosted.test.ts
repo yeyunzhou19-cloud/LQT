@@ -127,7 +127,7 @@ it("lands a signed-in first run in the 灵启途 chat, with no page error and no
     expect(text).not.toContain("Connect claude");
     expect(text).not.toContain("连接 claude");
     expect(text).toContain("灵启途");
-    expect(text).toContain("发送一条消息即可开始对话。");
+    expect(text).toContain("还没有对话。发一条消息，灵启途就开始办。");
     expect(container.querySelector("textarea")).not.toBeNull();
     expect(container.querySelector("[data-welcome]")).toBeNull();
   } finally {
