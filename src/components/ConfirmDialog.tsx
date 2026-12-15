@@ -41,17 +41,23 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        cancelAction.current();
+        if (dialog.getAttribute("aria-busy") !== "true") cancelAction.current();
         return;
       }
       if (event.key === "Tab") {
-        const controls = dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])");
+        const controls = dialog.querySelectorAll<HTMLElement>("button:not([disabled])");
         if (!controls?.length) { event.preventDefault(); dialogRef.current?.focus(); return; }
         const first = controls[0]!;
         const last = controls[controls.length - 1]!;
-        if (event.shiftKey && document.activeElement === first) {
+        if (!dialog.contains(document.activeElement) || document.activeElement === dialog) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && document.activeElement === first) {
           event.preventDefault();
           last.focus();
         } else if (!event.shiftKey && document.activeElement === last) {
@@ -80,7 +86,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   return createPortal(
     <div
       className={`fixed inset-0 ${props.layer ?? "z-50"} flex items-center justify-center bg-black/55 p-6`}
-      onMouseDown={(event) => event.target === event.currentTarget && onCancel()}
+      onMouseDown={(event) => !props.pending && event.target === event.currentTarget && onCancel()}
     >
       <ConfirmDialogCard ref={dialogRef} cancelRef={cancelRef} {...props} />
     </div>,
