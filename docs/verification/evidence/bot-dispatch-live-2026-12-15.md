@@ -1,6 +1,6 @@
 # 指定 Bot 在线模型执行验证
 
-2026-12-15，在 Linux Cloud 隔离环境，对 PR #87 提交 `304414a001c6dbfa780569c0e854c9c9f964cdc5` 执行验证。结论为未通过。在线模型未成功返回结果，工具调用数为 0。
+2026-12-15，在 Linux Cloud 隔离环境验证 PR #87。用户重新完成官方登录后，两个指定 Bot 已通过正常产品入口成功调用在线模型及 shell 工具。Core Agent 账户任务调度、证据回传及客观验收仍未形成真实成功闭环。
 
 使用仓库 `launchVerificationServer` 创建临时 HOME 和数据目录，通过现有 `/api/instances/codex` 配置入口将 Codex 实例切换到真实可执行文件 `/opt/codex/bin/codex`。版本为 `codex-cli 0.172.0-alpha.2`。仅将已有登录凭证复制到临时目录，未加载个人会话或浏览器资料。凭证副本在退出时删除。
 
@@ -24,3 +24,17 @@
 离线契约复核单独记录。桌面证据、Bot 注册表、任务验收相关 16 项 Node 测试通过。这些测试使用隔离测试数据，无法替代在线模型执行验收。
 
 Runtime 调度及桌面任务桥接的 10 项 Vitest 测试通过，同样属于离线契约复核。
+
+## 重新登录后的真实执行
+
+用户本人完成官方 `codex login --device-auth` 后，创建新的隔离 HOME，复制最新凭证并配置当前 Cloud 出站代理。真实在线服务拒绝 `gpt-5.4`，说明该模型不支持此 ChatGPT 账号。随后通过 `/api/instances?fresh=1` 读取真实模型目录，采用目录默认 `gpt-6.3-astra`。
+
+通过正常 `/api/bots` 创建两个 Bot，经 `/api/bots/:id/messages` 分别请求执行 `printf researcher-391` 和 `printf reviewer-verified`。两个 Bot 都使用真实 Codex app-server 和原生 shell 工具。产品保存的 `turnSucceeded=true`，回合结束后 `busy=false`。
+
+完整的精简结果见 [实际工具结果](bot-dispatch-live-2026-12-15.json)，包括 Bot、线程、回合、工具 item ID、实际命令、独立工作目录、退出码、输出及模型用量。Researcher 使用一次工具。Reviewer 首次通过登录 shell 执行时出现隔离 PATH 中 `id` 不可用的 shell 初始化提示，命令仍返回退出码 0；模型随后用非登录 shell 再次执行，返回干净结果。因此 Reviewer 实际调用两次工具，归档保留了两次输出。
+
+该成功记录覆盖两个独立 Bot 的真实模型与工具执行。当前账户任务观察器挂在 `LingqituDriver`，生产库存只注册同一个公司模型实例下的 Bot，执行也走该公司的 `createLingqituRuntime`。Codex Bot 的直接成功回合没有被关联到 Core Agent 账户任务，本次未人工补写账户任务或构造工具证据。公司模型密钥未配置，现有公司执行路径仍待真实环境验证。
+
+核对当前进程环境时，`LINGQITU_LK666_KEY` 与 `LK666_API_KEY` 均未设置。未搜索用户私人文件取得公司模型凭证。
+
+连接点位于 `server/index.ts` 对 `setLingqituDesktopBots` 的注册，`server/drivers/lingqitu.ts` 的 `botsForInstance`、`botTurn` 和 `startPairedDesktopRuntime`，以及 `server/desktop-runtime-turns.ts` 的 `syncDesktopRuntimeTurns`。`server/core-dispatch.ts` 的 `tightenHandoff` 明确拒绝 own-engine 类别，公司侧入口也声明个人引擎不属于商业执行选项。此次保持这些契约。完整账户闭环需要可用的公司模型受控环境，重新验证 Bot 库存归属、账户任务 dispatch、真实工具观察、自动 evidence 回传及 criteria 验收，再判断任务能否完成。
