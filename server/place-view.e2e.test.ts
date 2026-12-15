@@ -196,7 +196,7 @@ describe("a cloud computer that can't start, against the real server", () => {
 
   it("J7: a relay that can't start one says so plainly, with Try again and no Boat words", async () => {
     await start();
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Down Bot" });
+    const { bot } = await apiOk("POST", "/api/bots", { name: "Down Bot", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
     await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" });
     ecs.failAction("DescribeInstances", { status: 503, code: "ServiceUnavailable", message: "down" });
@@ -222,7 +222,7 @@ describe("a cloud computer that can't start, against the real server", () => {
 
   it("an automatic pin that fails is cleared, and the row says the conversation is back on Auto", async () => {
     await start();
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Pinned Bot" });
+    const { bot } = await apiOk("POST", "/api/bots", { name: "Pinned Bot", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
     await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     await stop();
     editSavedBot(bot.id, saved => {
