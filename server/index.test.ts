@@ -6216,8 +6216,9 @@ describe("harness HTTP API", () => {
         messageId,
       })).status).toBe(200);
 
-      // The bot now works on a cloud computer with no Box account connected, so the execution cannot start.
+      // The bot now works on a cloud computer whose provisioning fails, so the execution cannot start.
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
+      ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/secret-cards/${messageId}/dismiss`, {
         threadId: bot.threadId,
@@ -6238,6 +6239,9 @@ describe("harness HTTP API", () => {
       if (botId) await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
       stream?.close();
       if (botId) await api("DELETE", `/api/bots/${botId}`);
+      ecs.failAction("RunInstances", null);
+      ecs.reset();
+      ecs.instances.clear();
       await api("PUT", "/api/config", { box: { token: "" } });
       rmSync(fakeClaudeDump, { force: true });
     }
@@ -8094,6 +8098,7 @@ describe("harness HTTP API", () => {
       expect(JSON.stringify(rotated.body)).not.toContain("box_route_rotated");
 
       expect((await api("POST", "/api/computers/boxes/bx_23456789/delete", { confirmName: name })).status).toBe(202);
+      managedBoatRows = [];
       expect((await api("DELETE", `/api/bots/${bot.id}`)).status).toBe(200);
       botId = "";
       expect((await api("PUT", "/api/config", { box: { token: "" } })).status).toBe(200);
@@ -8113,10 +8118,14 @@ describe("harness HTTP API", () => {
       botId = bot.id;
       if (provisioned) {
         await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", cloudBackend: "box" });
-        managedBoatCreateMode = "success";
         managedBoatCreateId = "bx_hjkmnpqr";
         managedBoatCreateName = managedBoatNameForFixture(bot.id);
-        expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
+        managedBoatRows = [{ id: managedBoatCreateId, name: managedBoatCreateName, state: "idle" }];
+        mkdirSync(join(home, ".lingqitu"), { recursive: true });
+        writeFileSync(join(home, ".lingqitu", "box-create-requests.json"), JSON.stringify({
+          version: 1,
+          requests: [{ botId: bot.id, requestBody: "{}", idempotencyKey: randomUUID(), createdAt: Date.now(), boxId: managedBoatCreateId, resolved: true }],
+        }));
       }
       managedBoatRejectedTokens.add("Bearer box_route");
       if (provisioned) {
@@ -8140,6 +8149,7 @@ describe("harness HTTP API", () => {
       managedBoatCreateName = "";
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
+      rmSync(join(home, ".lingqitu", "box-create-requests.json"), { force: true });
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
     }
   });
@@ -8152,10 +8162,13 @@ describe("harness HTTP API", () => {
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", cloudBackend: "box" })).status).toBe(200);
-      managedBoatCreateMode = "success";
       managedBoatCreateId = "bx_hjkmnpqr";
       managedBoatCreateName = managedBoatNameForFixture(bot.id);
-      expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
+      mkdirSync(join(home, ".lingqitu"), { recursive: true });
+      writeFileSync(join(home, ".lingqitu", "box-create-requests.json"), JSON.stringify({
+        version: 1,
+        requests: [{ botId: bot.id, requestBody: "{}", idempotencyKey: randomUUID(), createdAt: Date.now(), boxId: managedBoatCreateId, resolved: true }],
+      }));
 
       // The person removed it in boat.dev: LIST and direct GET both prove absence while the credential is active.
       managedBoatRows = [];
@@ -8174,6 +8187,7 @@ describe("harness HTTP API", () => {
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      rmSync(join(home, ".lingqitu", "box-create-requests.json"), { force: true });
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
       boatRouteCalls.length = 0;
     }
@@ -8247,7 +8261,7 @@ describe("harness HTTP API", () => {
       expect(boatPromptBodies).toHaveLength(0);
       expect((await api("GET", `/api/bots/${bot.id}/computer?threadId=${bot.threadId}`)).body.surface).toBe("cloud");
       const joined = await api("POST", `/api/bots/${bot.id}/computer/join?threadId=${bot.threadId}`, {});
-      expect(joined).toMatchObject({ status: 200, body: { joinUrl: "https://desktop.invalid/bx_3456789a" } });
+      expect(joined).toMatchObject({ status: 200, body: { joinUrl: expect.stringMatching(/^https:\/\/203\.0\.113\.10:\d+\/$/) } });
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle();
       const before = boatRouteCalls.length;
       expect((await api("POST", `/api/bots/${bot.id}/computer/provision?threadId=${bot.threadId}`, {})).status).toBe(409);
@@ -8259,6 +8273,8 @@ describe("harness HTTP API", () => {
       managedBoatRows = [];
       await api("DELETE", `/api/bots/${bot.id}`).catch(() => {});
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => {});
+      ecs.reset();
+      ecs.instances.clear();
       rmSync(fakeClaudeDump, { force: true });
       boatPromptBodies.length = 0;
     }
@@ -8300,6 +8316,7 @@ describe("harness HTTP API", () => {
 
   it("rejects a Boat token change while create and rename own the lifecycle lane", async () => {
     let botId = "";
+    let createGate: ReturnType<AliyunEcsStub["gateAction"]> | undefined;
     try {
       managedBoatRows = [];
       expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
@@ -8312,13 +8329,13 @@ describe("harness HTTP API", () => {
       managedBoatRenameDelayMs = 1_000;
       boatRouteCalls.length = 0;
 
+      createGate = ecs.gateAction("RunInstances");
       const provisioning = api("POST", `/api/bots/${bot.id}/computer/provision`, {});
-      await expect.poll(() => boatRouteCalls.some(
-        (call) => call.method === "PATCH" && call.path === `/sandboxes/${managedBoatCreateId}`,
-      )).toBe(true);
+      await createGate.entered;
       const racedChange = await api("PUT", "/api/config", { box: { token: "box_fixture_good" } });
       expect(racedChange.status).toBe(409);
       expect(racedChange.body.error).toMatch(/cloud computer actions/i);
+      createGate.release();
       expect((await provisioning).status).toBe(200);
       managedBoatRenameDelayMs = 0;
 
@@ -8334,6 +8351,9 @@ describe("harness HTTP API", () => {
       managedBoatCreateName = "";
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
+      createGate?.release();
+      ecs.reset();
+      ecs.instances.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
       boatRouteCalls.length = 0;

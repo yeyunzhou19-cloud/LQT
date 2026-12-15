@@ -80,7 +80,7 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { approvalMode: "ask" });
     stream = await openSse(`${url}/api/events`);
     const socket = await start(bot);
-    const wipe = "rm -rf /";
+    const wipe = "mkfs.ext4 /dev/sda";
 
     // Off by default. A person answers the card and saves the command; the
     // saved command then answers the next request, exactly as before.
@@ -115,7 +115,7 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     }
     expect((await api("GET", "/api/config")).safetyFloor).toEqual({ enabled: true });
     const guarded = await ask(socket, wipe);
-    await expectFloored(bot, guarded, "recursive delete of the filesystem root", "delete-root");
+    await expectFloored(bot, guarded, "formatting a disk", "format-disk");
     expect(await notices(bot.threadId)).toHaveLength(1);
 
     // A card a person answers is not overridden: at Ask an unsaved never-list
@@ -152,8 +152,8 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     const fullSocket = await start(bot);
 
     // Full access answers every request except one on the never-list.
-    const atFull = await ask(fullSocket, "sudo rm -rf /etc");
-    await expectFloored(bot, atFull, "recursive delete of /etc", "delete-system-directory");
+    const atFull = await ask(fullSocket, "dd if=/dev/zero of=/dev/sda");
+    await expectFloored(bot, atFull, "overwriting a disk device", "overwrite-disk");
     const ordinary = await ask(fullSocket, "printf 'safety floor fixture'");
     expect(await ordinary.reply).toMatchObject({ id: ordinary.id, behavior: "allow" });
     expect(await card(bot.threadId, ordinary.id)).toBeUndefined();
