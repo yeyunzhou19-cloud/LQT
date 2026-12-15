@@ -26,7 +26,7 @@ import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveThreadRefAddress, rema
 import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFailureText, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { ThreadLink, ThreadRefsContext, threadLinkFromProps, type ThreadRefsValue } from "./ThreadRefs";
 import { MarkdownTable } from "./MarkdownTable";
-import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
+import { CodeBlock, CodePlate } from "./CodeBlock";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS, type CodeBlockProps } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
@@ -34,9 +34,10 @@ import { useRevealOriginalMenu } from "./RevealOriginalMenu";
 
 const mermaidCache = new Map<string, string>();
 const MERMAID_CACHE_MAX = 50;
+const MERMAID_CACHE_MAX_CHARS = 4 * 1024 * 1024;
 // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
 let mermaidRenderId = 0;
-const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
+const mermaidKey = (scheme: "dark" | "light", code: string) => JSON.stringify([scheme, code]);
 
 const WINDOWS_PATH = /^[a-zA-Z]:[\\/]/;
 const absolutePath = (value: string): string | null => {
@@ -236,11 +237,16 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
       })
       .then((out) => {
         if (!alive) return;
-        if (mermaidCache.size >= MERMAID_CACHE_MAX) {
-          const first = mermaidCache.keys().next().value;
-          if (first) mermaidCache.delete(first);
+        if (key.length + out.svg.length <= MERMAID_CACHE_MAX_CHARS) {
+          mermaidCache.set(key, out.svg);
+          let chars = 0;
+          for (const [cachedKey, cachedSvg] of mermaidCache) chars += cachedKey.length + cachedSvg.length;
+          for (const [oldest, oldestSvg] of mermaidCache) {
+            if (mermaidCache.size <= MERMAID_CACHE_MAX && chars <= MERMAID_CACHE_MAX_CHARS) break;
+            mermaidCache.delete(oldest);
+            chars -= oldest.length + oldestSvg.length;
+          }
         }
-        mermaidCache.set(key, out.svg);
         setResult({ code, epoch: skinEpoch, svg: out.svg, error: null });
       })
       .catch((cause: unknown) => {
