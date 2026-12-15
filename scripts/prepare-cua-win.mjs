@@ -32,13 +32,17 @@ if (expectedVersion !== release.version) {
   );
 }
 
+let lastProbeDetail = "";
 async function binaryVersion(candidate) {
-  if (!candidate || !existsSync(candidate)) return null;
+  if (!candidate || !existsSync(candidate)) { lastProbeDetail = `missing: ${candidate}`; return null; }
   try {
     const { stdout, stderr } = await run(candidate, ["--version"], { timeout: 15_000, windowsHide: true });
-    const output = `${stdout ?? ""}\n${stderr ?? ""}`;
-    return output.match(/cua[-_]driver(?:-rs)?\s+v?([\d.]+)/i)?.[1] ?? null;
-  } catch {
+    const output = `${stdout ?? ""}\n${stderr ?? ""}`.trim();
+    const matched = output.match(/cua[-_]driver(?:-rs)?\s+v?([\d.]+)/i)?.[1] ?? null;
+    if (!matched) lastProbeDetail = `unmatched output=${JSON.stringify(output.slice(0, 300))}`;
+    return matched;
+  } catch (err) {
+    lastProbeDetail = `exec error=${err?.code ?? ""} signal=${err?.signal ?? ""} msg=${String(err?.message ?? err).slice(0, 200)} stdout=${JSON.stringify(String(err?.stdout ?? "").slice(0, 150))} stderr=${JSON.stringify(String(err?.stderr ?? "").slice(0, 150))}`;
     return null;
   }
 }
@@ -71,7 +75,7 @@ async function officialBinary() {
     windowsHide: true,
   });
   if ((await binaryVersion(cachedBinary)) !== expectedVersion) {
-    throw new Error(`downloaded CUA Driver does not report version ${expectedVersion}`);
+    throw new Error(`downloaded CUA Driver does not report version ${expectedVersion} (${lastProbeDetail})`);
   }
   return cachedBinary;
 }
