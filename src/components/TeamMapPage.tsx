@@ -104,9 +104,10 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !savingRef.current) {
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape") {
         event.preventDefault();
-        requestClose();
+        if (!savingRef.current) requestClose();
         return;
       }
       if (event.key !== "Tab") return;
@@ -122,7 +123,10 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (!dialog.contains(document.activeElement) || document.activeElement === dialog) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -162,7 +166,8 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
   }, [section]);
 
   const save = async () => {
-    if (bytes > maxBytes) return;
+    if (savingRef.current || loading || bytes > maxBytes || !dirty) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -177,6 +182,7 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -228,6 +234,7 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
               <textarea
                 ref={textareaRef}
                 value={text}
+                readOnly={saving}
                 onChange={(event) => setText(event.target.value)}
                 placeholder={t("team.instructionsPlaceholder")}
                 aria-label={t("team.instructionsTitle", { name: label })}
