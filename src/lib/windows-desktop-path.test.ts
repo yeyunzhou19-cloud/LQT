@@ -68,6 +68,15 @@ it("lets a paid Windows desktop finish one company chat, open the domestic compu
     return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "先做这一件。" }] }) };
   };
   const clientCalls: string[] = [];
+  let issuedPairingToken = "";
+  let localPairingHeld = false;
+  const localFetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url !== "/api/lingqitu/desktop") return new Response(null, { status: 404 });
+    if (init?.method === "GET") return Response.json({ paired: localPairingHeld });
+    if (init?.method !== "PUT") return new Response(null, { status: 405 });
+    localPairingHeld = !!issuedPairingToken && JSON.parse(String(init.body)).token === issuedPairingToken;
+    return Response.json({ paired: localPairingHeld }, { status: localPairingHeld ? 200 : 400 });
+  });
   const fetchImpl = async (url: unknown, init?: RequestInit) => {
     const href = String(url);
     clientCalls.push(href);
@@ -84,6 +93,7 @@ it("lets a paid Windows desktop finish one company chat, open the domestic compu
       return new Response(JSON.stringify(result.body), { status: result.status });
     }
     const result = handlePay(method, parsed.pathname, body, auth);
+    if (method === "POST" && parsed.pathname === "/api/cloud/desktops") issuedPairingToken = result.body.token;
     const payload = typeof result.body === "string" ? result.body : JSON.stringify(result.body);
     return new Response(payload, { status: result.status });
   };
@@ -95,7 +105,7 @@ it("lets a paid Windows desktop finish one company chat, open the domestic compu
       message: "还没有购买套餐，这次没有开始对话。",
     });
     expect(upstream).toEqual([]);
-    expect(await openAccountComputerFrame({ session: token, payOrigin: PAY, usOrigin: "https://us.vgyryo.com", fetchImpl, storage })).toBeNull();
+    expect(await openAccountComputerFrame({ session: token, payOrigin: PAY, usOrigin: "https://us.vgyryo.com", fetchImpl, localFetch, storage })).toBeNull();
     let asked = false;
     const unpaidLocal = await allowLocalExecutionTurnOn({
       session: token,
@@ -115,7 +125,7 @@ it("lets a paid Windows desktop finish one company chat, open the domestic compu
     expect(clientCalls.some((href) => href.includes("api.openai.com") || href.includes("us.vgyryo.com") || href.includes(":8788"))).toBe(false);
     expect(JSON.stringify(spoken).includes(CHAT_KEY)).toBe(false);
 
-    const frame = await openAccountComputerFrame({ session: token, payOrigin: PAY, usOrigin: "https://us.vgyryo.com", fetchImpl, storage });
+    const frame = await openAccountComputerFrame({ session: token, payOrigin: PAY, usOrigin: "https://us.vgyryo.com", fetchImpl, localFetch, storage });
     expect(frame?.startsWith(`${PAY}/computer#`)).toBe(true);
     expect(frame?.includes("us.vgyryo.com")).toBe(false);
     const computer = handlePay("GET", "/api/cloud/computer", {}, authorization).body.computer;
@@ -156,6 +166,14 @@ it("lets a paid Windows desktop finish one company chat, open the domestic compu
     expect(remembered).toBe(true);
     expect(handlePay("GET", "/api/cloud/local-computer", {}, authorization).body.enabled).toBe(true);
     expect(handlePay("POST", "/api/cloud/local-computer", { confirm: true }, authorization).body.notice).toContain("屏幕截图会发给模型");
+    expect(clientCalls.every((href) => new URL(href).origin === PAY)).toBe(true);
+    expect(localFetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ["/api/lingqitu/desktop", "PUT"],
+      ["/api/lingqitu/desktop", "GET"],
+    ]);
+    expect(issuedPairingToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(localPairingHeld).toBe(true);
+    expect(new Headers(localFetch.mock.calls[0]![1]?.headers).has("authorization")).toBe(false);
   } finally {
     vi.unstubAllGlobals();
   }
