@@ -12,10 +12,16 @@ export function WindowCaptionButtons({ visible }: { visible: boolean }) {
     const controls = window.ogb?.windowControls;
     if (!controls) return;
     let alive = true;
-    void controls.state().then(({ maximized }) => {
-      if (alive) setMaximized(maximized);
+    let receivedChange = false;
+    const unsubscribe = controls.onMaximizedChanged((value) => {
+      if (!alive) return;
+      receivedChange = true;
+      setMaximized(value);
     });
-    const unsubscribe = controls.onMaximizedChanged((value) => setMaximized(value));
+    // An earlier state request must not overwrite a newer native window event.
+    void controls.state().then(({ maximized }) => {
+      if (alive && !receivedChange) setMaximized(maximized);
+    }).catch(() => {});
     return () => {
       alive = false;
       unsubscribe();
@@ -35,7 +41,7 @@ export function WindowCaptionButtons({ visible }: { visible: boolean }) {
 
   return (
     <div
-      aria-hidden
+      role="group"
       style={noDrag}
       // z-40: above docked panels (z-20/z-40, earlier in the DOM); centre-screen modals (z-50) still paint over.
       className="absolute right-0 top-0 z-40 flex items-stretch"
@@ -45,7 +51,7 @@ export function WindowCaptionButtons({ visible }: { visible: boolean }) {
         aria-label={t("window.minimize")}
         title={t("window.minimize")}
         className={captionButton}
-        onClick={() => void controls?.minimize()}
+        onClick={() => void controls?.minimize().catch(() => {})}
       >
         <Minus size={14} />
       </button>
@@ -54,7 +60,7 @@ export function WindowCaptionButtons({ visible }: { visible: boolean }) {
         aria-label={maximized ? t("window.restore") : t("window.maximize")}
         title={maximized ? t("window.restore") : t("window.maximize")}
         className={captionButton}
-        onClick={() => void controls?.toggleMaximize()}
+        onClick={() => void controls?.toggleMaximize().catch(() => {})}
       >
         {maximized ? <Copy size={11} /> : <Square size={11} />}
       </button>
@@ -63,7 +69,7 @@ export function WindowCaptionButtons({ visible }: { visible: boolean }) {
         aria-label={t("window.close")}
         title={t("window.close")}
         className={cn(captionButton, "hover:bg-danger/25 hover:text-danger")}
-        onClick={() => void controls?.close()}
+        onClick={() => void controls?.close().catch(() => {})}
       >
         <X size={15} />
       </button>
