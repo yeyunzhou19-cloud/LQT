@@ -351,6 +351,7 @@ function taskView(tables, row) {
   if (!issued) return view;
   const execution = {
     runtimeAssignmentId: issued.runtimeAssignmentId,
+    ...(issued.botDesktopId ? { botDesktopId: issued.botDesktopId } : {}),
     location: issued.location,
     verified: issued.verified === true,
     status: typeof issued.runtimeStatus === "string" ? issued.runtimeStatus : status,

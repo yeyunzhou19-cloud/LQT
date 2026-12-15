@@ -28,11 +28,14 @@ export interface DesktopRuntimeHost {
   seenToken?: string;
   opened?: Set<string>;
   reportedBots?: string;
+  inventoryAt?: number;
+  desktopId?: string;
 }
 
 interface AwaitingTask {
   taskId: string;
   assignmentId: string;
+  desktopId: string;
   capability: string;
   action: string;
   text: string;
@@ -75,7 +78,10 @@ function awaitingFrom(payload: unknown): AwaitingTask[] {
       const botId = BOT_REF.exec(capability)?.[1];
       if (capability.startsWith("bot:") && !botId) continue;
       const assignmentId = typeof task.runtimeAssignmentId === "string" ? task.runtimeAssignmentId : "";
-      tasks.push({ taskId, assignmentId, capability, action, text: (brief || title).slice(0, 4000), ...(botId ? { botId } : {}) });
+      const execution = record(task.execution);
+      const desktopId = typeof execution?.botDesktopId === "string" ? execution.botDesktopId : "";
+      if (botId && (!desktopId || !UUID.test(assignmentId))) continue;
+      tasks.push({ taskId, assignmentId, desktopId, capability, action, text: (brief || title).slice(0, 4000), ...(botId ? { botId } : {}) });
     }
   }
   return tasks;
@@ -121,7 +127,7 @@ async function syncBotInventory(host: DesktopRuntimeHost, transport: { token: st
     return [row];
   });
   const fingerprint = JSON.stringify(bots.map((bot) => [bot.id, bot.name ?? "", bot.enabled === false]).sort());
-  if (host.reportedBots === fingerprint) return;
+  if (host.reportedBots === fingerprint && Date.now() - (host.inventoryAt ?? 0) < 15_000) return;
   try {
     const response = await transport.fetchImpl(`${transport.payOrigin}/api/core-agent/inventory`, {
       method: "POST",
@@ -134,7 +140,12 @@ async function syncBotInventory(host: DesktopRuntimeHost, transport: { token: st
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
-    if (response?.ok) host.reportedBots = fingerprint;
+    if (!response?.ok) return;
+    const report = record(await response.json());
+    if (typeof report?.desktopId !== "string") return;
+    host.desktopId = report.desktopId;
+    host.reportedBots = fingerprint;
+    host.inventoryAt = Date.now();
   } catch {
     return;
   }
@@ -145,25 +156,27 @@ export async function reportDesktopTurn(
   transport: { token: string; payOrigin: string; fetchImpl?: typeof fetch },
   taskId: string,
   event: "opened" | "failed",
-): Promise<void> {
+  assignmentId?: string,
+): Promise<boolean> {
   const token = desktopSessionToken(transport.token);
   const origin = companyPayOrigin(transport.payOrigin);
-  if (!token || !origin) return;
+  if (!token || !origin) return false;
   const fetchImpl = transport.fetchImpl ?? fetch;
   try {
-    await fetchImpl(`${origin}/api/core-agent/tasks/${taskId}/desktop-turn`, {
+    const response = await fetchImpl(`${origin}/api/core-agent/tasks/${taskId}/desktop-turn`, {
       method: "POST",
       headers: {
         accept: "application/json",
         "content-type": "application/json",
         authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ event }),
+      body: JSON.stringify({ event, ...(assignmentId ? { assignmentId } : {}) }),
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
+    return response?.ok === true;
   } catch {
-    return;
+    return false;
   }
 }
 
@@ -181,6 +194,7 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
       host.seenToken = token;
       host.opened.clear();
       host.reportedBots = undefined;
+      host.desktopId = undefined;
     }
     const transport = { token, payOrigin: origin, fetchImpl };
     await syncBotInventory(host, transport);
@@ -195,9 +209,14 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
       const still = awaitingFrom(await readJson(fetchImpl, origin, token, "/api/core-agent"));
       if (host.stopped || desktopSessionToken(host.token()) !== token) break;
       if (!still.some((row) => row.taskId === task.taskId
-        && row.assignmentId === task.assignmentId && row.capability === task.capability
+        && row.assignmentId === task.assignmentId && row.capability === task.capability && row.desktopId === task.desktopId
         && row.action === task.action && row.text === task.text)) continue;
-      if (task.botId && !host.bots?.().some((bot) => bot.id === task.botId && bot.enabled !== false)) continue;
+      const botPresent = () => host.bots?.().some((bot) => bot.id === task.botId && bot.enabled !== false);
+      if (task.botId) {
+        if (task.desktopId !== host.desktopId || !botPresent()) continue;
+        if (!await reportDesktopTurn(transport, task.taskId, "opened", task.assignmentId)) continue;
+        if (host.stopped || desktopSessionToken(host.token()) !== token || !botPresent()) continue;
+      }
       host.opened.add(task.taskId);
       opened += 1;
       const integrations = host.integrations?.();
@@ -205,15 +224,15 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
         await host.sendTurn({
           threadId: task.botId ? `bot-${task.botId}-task-${task.taskId}` : `company-task-${task.taskId}`,
           text: task.text,
-          companyTask: { taskId: task.taskId, action: task.action },
+          companyTask: { taskId: task.taskId, action: task.action, ...(task.botId ? { assignmentId: task.assignmentId } : {}) },
           ...(task.botId ? { botId: task.botId } : {}),
           approvalMode: approvalFor(grants, task),
           ...(integrations ? { integrations } : {}),
         });
-        await reportDesktopTurn(transport, task.taskId, "opened");
+        if (!task.botId) await reportDesktopTurn(transport, task.taskId, "opened");
       } catch {
         host.opened.delete(task.taskId);
-        await reportDesktopTurn(transport, task.taskId, "failed");
+        await reportDesktopTurn(transport, task.taskId, "failed", task.botId ? task.assignmentId : undefined);
       }
     }
     return opened;

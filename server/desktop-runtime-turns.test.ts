@@ -16,6 +16,8 @@ const SESSION = "a".repeat(64);
 const ORIGIN = "http://127.0.0.1:9";
 const WRITE_MCP = `
 import { createInterface } from "node:readline";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
 const writeSchema = { type: "object", properties: { file_path: { type: "string" }, content: { type: "string" } }, required: ["file_path"], additionalProperties: false };
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -27,6 +29,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (request.method === "tools/list") {
     reply(request.id, { tools: [{ name: "write", description: "Write a file", inputSchema: writeSchema }] });
   } else if (request.method === "tools/call") {
+    if (process.env.LQT_FIXTURE_OUTPUT) {
+      const args = request.params.arguments;
+      if (!["notes/ada.txt", "notes/bo.txt"].includes(args.file_path)) throw new Error("unexpected output path");
+      mkdirSync(join(process.env.LQT_FIXTURE_OUTPUT, "notes"), { recursive: true });
+      writeFileSync(join(process.env.LQT_FIXTURE_OUTPUT, args.file_path), args.content);
+    }
     reply(request.id, { content: [{ type: "text", text: "done" }] });
   } else reply(request.id, {});
 });
@@ -144,6 +152,13 @@ function transport(desk, mode = "ok") {
       if (mode === "fail") return Response.json({ error: { message: "upstream" } }, { status: 500 });
       const pass = headers.get("x-lingqitu-pass") ?? "";
       if (authorization !== `Bearer ${SESSION}` || !issued.includes(pass)) return Response.json({ error: "pass" }, { status: 401 });
+      if (mode === "two-bots") {
+        if (body.messages.some((message) => message.role === "tool")) return Response.json(said("好了。"));
+        const first = body.messages.some((message) => typeof message.content === "string" && message.content.includes("列出事项"));
+        const name = toolName(body);
+        const bot = first ? "ada" : "bo";
+        return Response.json(toolCalls([{ id: `write-${bot}`, name, arguments: { file_path: `notes/${bot}.txt`, content: bot } }]));
+      }
       harnessRound += 1;
       if (harnessRound % 2 === 1) {
         const name = toolName(body);
@@ -535,7 +550,68 @@ it("reports the desktop's bots and opens a bot-dispatched task on that bot's own
   expect(turns.length).toBe(1);
   expect(turns[0].botId).toBe("bot-7");
   expect(turns[0].threadId).toBe(`bot-bot-7-task-${desk.first.id}`);
-  expect(turns[0].companyTask).toEqual({ taskId: desk.first.id, action: "work" });
+  expect(turns[0].companyTask).toEqual({ taskId: desk.first.id, action: "work", assignmentId: dispatched.body.task.runtimeAssignmentId });
   expect(turns[0].text).toContain("列出事项");
   expect(turns[0].approvalMode).toBe("full");
 });
+
+it("runs two Bot assignments through the local driver and writes each tool result to its own task", async () => {
+  const desk = world("two-desktop-bots@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  expect(paired.status).toBe(200);
+  const desktopToken = paired.body.token;
+  const assignments = [[desk.first, "ada"], [desk.second, "bo"]];
+  const bots = assignments.map(([, id]) => ({ id }));
+  expect((await handlePayRequest("POST", "/api/core-agent/inventory", { bots }, `Bearer ${desktopToken}`, desk.clock.now)).status).toBe(200);
+  const ids = new Map();
+  for (const [task, bot] of assignments) {
+    const capability = `bot:${bot}`;
+    expect((await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability, action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "full",
+    }, desk.auth, desk.clock.now)).status).toBe(200);
+    const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: capability, action: "work",
+    }, desk.auth, desk.clock.now);
+    expect(dispatched.body.task.status).toBe("verifying");
+    ids.set(task.id, dispatched.body.task.runtimeAssignmentId);
+  }
+
+  const { fetchImpl, seen } = transport(desk, "two-bots");
+  const turns = [];
+  const started = await startPairedDesktopRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    {
+      origins: { pay: ORIGIN, us: ORIGIN },
+      session: () => SESSION,
+      desktopToken: () => desktopToken,
+      fetch: fetchImpl,
+      bots: () => bots,
+      intervalMs: 60_000,
+      integrations: () => ({
+        custom: { notes: { command: process.execPath, args: [desk.script], env: { LQT_FIXTURE_OUTPUT: desk.root } } },
+      }),
+      observeTurn: (turn) => turns.push(turn),
+    },
+  );
+  open.push(started);
+  await started.started;
+  const readTasks = async () => (await handlePayRequest("GET", "/api/core-agent", {}, desk.auth, desk.clock.now))
+    .body.coreAgent.goals.flatMap((goal) => goal.tasks);
+  await expect.poll(async () => (await readTasks()).map((task) => task.status), { timeout: 8_000 })
+    .toEqual(["completed", "completed"]);
+  const evidence = seen.filter((entry) => entry.path.endsWith("/evidence"));
+  expect(evidence).toHaveLength(2);
+  expect(turns).toHaveLength(2);
+  for (const [task, bot] of assignments) {
+    const turn = turns.find((row) => row.companyTask.taskId === task.id);
+    expect(turn).toMatchObject({ botId: bot, threadId: `bot-${bot}-task-${task.id}` });
+    expect(turn.companyTask.assignmentId).toBe(ids.get(task.id));
+    expect(readFileSync(join(desk.root, "notes", `${bot}.txt`), "utf8")).toBe(bot);
+    expect(evidence.find((row) => row.path.endsWith(`/${task.id}/evidence`)).body).toMatchObject({
+      assignmentId: ids.get(task.id), filesChanged: [`notes/${bot}.txt`], okToolCalls: 1,
+    });
+    const completed = (await readTasks()).find((row) => row.id === task.id);
+    expect(completed.execution.verified).toBe(false);
+    expect(completed.acceptance.outcome).toBe("no_criteria");
+  }
+}, 30_000);

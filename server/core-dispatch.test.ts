@@ -285,11 +285,22 @@ it("a task dispatched to an inventory bot lands on that bot's own work thread", 
   const requester = store.get(row.parentId);
   expect(requester.assignee.botId).toBe("core-agent");
 
-  const evidence = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
-    toolCalls: 1,
-    okToolCalls: 1,
-    commands: 0,
-  }, desktop, clock);
+  const assignmentId = dispatched.body.execution.runtimeAssignmentId;
+  const turnPath = `/api/core-agent/tasks/${task.id}/desktop-turn`;
+  const evidencePath = `/api/core-agent/tasks/${task.id}/evidence`;
+  const observation = { assignmentId, toolCalls: 1, okToolCalls: 1, commands: 0 };
+  const otherPair = handlePay("POST", "/api/cloud/desktops", {}, auth, clock);
+  const otherDesktop = `Bearer ${otherPair.body.token}`;
+  const claim = (bearer = desktop, id = assignmentId) => handlePayRequest("POST", turnPath, { event: "opened", assignmentId: id }, bearer, clock);
+  expect((await claim(otherDesktop)).status).toBe(409);
+  expect((await claim(desktop, crypto.randomUUID())).status).toBe(409);
+  expect((await handlePayRequest("POST", evidencePath, observation, desktop, clock)).status).toBe(409);
+  const claims = await Promise.all([claim(), claim()]);
+  expect(claims.map((result) => result.status).sort()).toEqual([200, 409]);
+  expect((await handlePayRequest("POST", evidencePath, observation, otherDesktop, clock)).status).toBe(409);
+  expect((await handlePayRequest("POST", evidencePath, { ...observation, assignmentId: crypto.randomUUID() }, desktop, clock)).status).toBe(409);
+
+  const evidence = await handlePayRequest("POST", evidencePath, observation, desktop, clock);
   expect(evidence.status).toBe(200);
   expect(evidence.body.task.status).toBe("completed");
   expect(evidence.body.execution.verified).toBe(false);

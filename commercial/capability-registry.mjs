@@ -201,12 +201,13 @@ export function sanitizeInventory(body) {
   return { skills, mcp, bots };
 }
 
-export function buildRegistry({ desktopPaired = false, localExecution = null, inventory = null, hostedReady = false } = {}) {
+export function buildRegistry({ desktopPaired = false, localExecution = null, inventory = null, hostedReady = false, botDesktops = null } = {}) {
   const clean = sanitizeInventory(inventory);
   const capabilities = [companyHostedChat(hostedReady === true), desktopRuntime(desktopPaired), localComputer(localExecution)];
   for (const bot of clean.bots) {
-    const row = botCapability(bot, desktopPaired);
-    if (row) capabilities.push(row);
+    const desktop = botDesktops?.get(bot.id);
+    const row = botCapability(bot, botDesktops ? Boolean(desktop?.online) : desktopPaired);
+    if (row) capabilities.push(desktop ? { ...row, desktopId: desktop.id } : row);
   }
   for (const skill of clean.skills) {
     const row = skillCapability(skill, desktopPaired);

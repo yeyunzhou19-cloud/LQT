@@ -105,7 +105,8 @@ export function bindDesktopRuntimeTask(threadId, task) {
   }
   if (!taskId || !action || action.length > 80) return false;
   quiet.delete(threadId);
-  bindings.set(threadId, { taskId, action });
+  const assignmentId = uuidOf(task.assignmentId);
+  bindings.set(threadId, { taskId, action, ...(assignmentId ? { assignmentId } : {}) });
   return true;
 }
 
@@ -251,6 +252,8 @@ async function sendEvidence(input, taskId) {
   if (!origin || typeof input.fetchImpl !== "function") return { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" };
   const body = evidenceFromObservation(input.observation);
   if (!body) return { ok: false, sent: false, reason: "empty" };
+  const assignmentId = uuidOf(input.assignmentId);
+  if (assignmentId) body.assignmentId = assignmentId;
   const fingerprint = JSON.stringify(body);
   const prior = remembered(taskId, fingerprint);
   if (prior) return prior;
@@ -391,5 +394,5 @@ export async function flushDesktopTurn(threadId, transport) {
       return { ok: false, sent: false, reason: "cancelled" };
     }
   }
-  return reportRuntimeEvidence({ ...transport, taskId: held.taskId, action: held.action, observation });
+  return reportRuntimeEvidence({ ...transport, taskId: held.taskId, action: held.action, assignmentId: held.assignmentId, observation });
 }
