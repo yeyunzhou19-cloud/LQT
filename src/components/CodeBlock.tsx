@@ -15,14 +15,14 @@ const highlightCache = new Map<string, string>();
 export const HIGHLIGHT_CACHE_MAX = 200;
 export const HIGHLIGHT_CACHE_MAX_CHARS = 4 * 1024 * 1024;
 function rememberHighlight(key: string, html: string) {
-  if (html.length > HIGHLIGHT_CACHE_MAX_CHARS) return;
+  if (key.length + html.length > HIGHLIGHT_CACHE_MAX_CHARS) return;
   highlightCache.set(key, html);
   let chars = 0;
-  for (const cached of highlightCache.values()) chars += cached.length;
+  for (const [cachedKey, cached] of highlightCache) chars += cachedKey.length + cached.length;
   for (const [oldest, oldestHtml] of highlightCache) {
     if (highlightCache.size <= HIGHLIGHT_CACHE_MAX && chars <= HIGHLIGHT_CACHE_MAX_CHARS) break;
     highlightCache.delete(oldest);
-    chars -= oldestHtml.length;
+    chars -= oldest.length + oldestHtml.length;
   }
 }
 
@@ -159,7 +159,7 @@ async function highlightFence(code: string, lang: string): Promise<string> {
     defaultColor: "light-dark()",
   });
 }
-const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`;
+const highlightKey = (lang: string, code: string) => JSON.stringify([lang, code]);
 // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
 export const HIGHLIGHT_MAX_CHARS = 100_000;
 
