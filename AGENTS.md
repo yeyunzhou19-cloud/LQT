@@ -26,6 +26,10 @@ rule that guards correctness; fix the code.
 
 More specific `AGENTS.md` files override this note within their directories.
 
+## Multi-model development coordination / 多模型接力
+
+Before changing code, read the [live coordination issue #96](https://github.com/yeyunzhou19-cloud/LQT/issues/96) and [development coordination rules](docs/engineering/DEVELOPMENT_COORDINATION.md). Continue the existing task ID, branch and verified remote checkpoint; confirm exclusive write ownership with the owner or designated coordinator before modifying files. Save small, sanitized checkpoints and record actual test results. A model/session limit is not permission to overwrite another worktree or bypass acceptance. If coordination or authorization cannot be verified, remain read-only. These rules do not authorize merges, deployment or changes to product/security contracts.
+
 ## 接手灵启途
 
 Start with [`HANDOFF.md`](HANDOFF.md). Then read the product and engineering docs in the order that file gives. The short Chinese restatement below matches that handoff. If this section and an older sentence ever pull in opposite directions, keep both and mark the conflict 待确认. As of the 2026-12-04 archive, the comment rules above and the investigation discipline below apply to different moments: comment rules apply while code is already being changed; the discipline below applies when the user has not asked for a code change.

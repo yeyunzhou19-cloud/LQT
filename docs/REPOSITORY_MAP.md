@@ -10,6 +10,8 @@
 | [HANDOFF.md](../HANDOFF.md) | 内部开发接手：阅读顺序、决策状态、调查纪律和维护规则。 |
 | [AGENTS.md](../AGENTS.md) | 编码助手约束；更深层目录里的同名文件优先。 |
 | [docs/product/](product/README.md) | 已确认决策、长期愿景、1.0 要求、未决问题和当前实现的分层档案。 |
+| [Issue #96](https://github.com/yeyunzhou19-cloud/LQT/issues/96) | 当前任务状态、写入权、检查点与集成候选动态索引。 |
+| [开发协调规范](engineering/DEVELOPMENT_COORDINATION.md) | 多模型接力、文件范围协调、停止与恢复、集成纪律。 |
 | [docs/engineering/](engineering/) | 路线图与带日期的工程快照。快照不是当前状态页，动手前必须重核源码。 |
 | [docs/verification/](verification/README.md) | 隔离验证方法。不得用真实用户数据验证变更。 |
 
