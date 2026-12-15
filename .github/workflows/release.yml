@@ -465,13 +465,13 @@ jobs:
           sudo chmod 4755 release/linux-unpacked/chrome-sandbox
           test "$(stat -c '%U:%G %a' release/linux-unpacked/chrome-sandbox)" = "root:root 4755"
       - name: "Gate: installed browser works with Ubuntu sandbox restrictions"
-        run: node scripts/smoke-browser-bundle.mjs --resources /opt/lingqitu/resources
+        run: node scripts/smoke-browser-bundle.mjs --resources /opt/灵启途/resources
       - name: "Gate: packaged Linux server discovers its browser"
         env:
-          LINGQITU_SMOKE_DIST: /opt/lingqitu/resources/server
-        run: node scripts/smoke-packaged-server.mjs --browser-bundle /opt/lingqitu/resources/browser-engine
+          LINGQITU_SMOKE_DIST: /opt/灵启途/resources/server
+        run: node scripts/smoke-packaged-server.mjs --browser-bundle /opt/灵启途/resources/browser-engine
       - name: "Gate: packaged server and phone helper load as ES modules"
-        run: node scripts/check-module-scopes.mjs /opt/lingqitu/resources
+        run: node scripts/check-module-scopes.mjs /opt/灵启途/resources
       - name: Smoke the packages
         env:
           LINGQITU_KEEP_SMOKE_DIR: "1"
