@@ -44,7 +44,7 @@ function payFetch(input, init) {
 }
 
 test("the homepage publishes one Windows x64 installer", () => {
-  assert.match(home, /href="https:\/\/downloads\.vgyryo\.com\/desktop\/lingqitu-0\.1\.151-setup\.exe"/);
+  assert.match(home, /href="https:\/\/vgyryo\.com\/packages\/lingqitu-0\.1\.151-setup\.exe"/);
   assert.match(home, /<dt>大小<\/dt><dd>268536186 字节<\/dd>/);
   assert.match(home, /<code>36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436<\/code>/);
   assert.match(home, /<code>cad2b8c5ffae2c60075b14fd1c0f6281b8d74068<\/code>/);
