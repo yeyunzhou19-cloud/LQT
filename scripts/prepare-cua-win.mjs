@@ -68,9 +68,7 @@ async function officialBinary() {
   }
   const archive = join(cache, release.file);
   await writeFile(archive, bytes);
-  await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    "Expand-Archive -LiteralPath $env:LINGQITU_CUA_ARCHIVE -DestinationPath $env:LINGQITU_CUA_EXTRACT"], {
-    env: { ...process.env, LINGQITU_CUA_ARCHIVE: archive, LINGQITU_CUA_EXTRACT: cache },
+  await run("tar.exe", ["-xf", archive, "-C", cache], {
     timeout: 60_000,
     windowsHide: true,
   });

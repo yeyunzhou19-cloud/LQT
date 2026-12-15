@@ -343,7 +343,9 @@ function rememberLocalExecution() {
 
 export async function startCua({ attempt = 0, optedIn = true } = {}) {
   if (process.platform === "linux") {
-    return (await ensureLinuxRuntime()).initialize({ fromPreference: optedIn === true || launchOpensLocalExecution() });
+    const runtime = await ensureLinuxRuntime();
+    if (launchOpensLocalExecution()) return runtime.enable();
+    return runtime.initialize({ fromPreference: optedIn === true });
   }
   if (optedIn !== true) return persistAndNotify({ mode: "unavailable", reason: "opt-in-required" });
   clearTimeout(retryTimer);
