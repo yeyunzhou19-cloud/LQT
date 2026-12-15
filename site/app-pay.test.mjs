@@ -44,7 +44,7 @@ function payFetch(input, init) {
 }
 
 test("the homepage publishes one Windows x64 installer", () => {
-  assert.match(home, /href="https:\/\/downloads\.vgyryo\.com\/desktop\/lingqitu-0\.1\.151-setup\.exe"/);
+  assert.match(home, /href="https:\/\/vgyryo\.com\/packages\/lingqitu-0\.1\.151-setup\.exe"/);
   assert.match(home, /<dt>大小<\/dt><dd>268536186 字节<\/dd>/);
   assert.match(home, /<code>36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436<\/code>/);
   assert.match(home, /<code>cad2b8c5ffae2c60075b14fd1c0f6281b8d74068<\/code>/);
@@ -82,7 +82,14 @@ test("every site page links help, feedback and the ICP filing, and nothing upstr
 test("sign-up links the terms and privacy pages, which say where conversations are processed", () => {
   assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>，知道对话记录默认保存在公司的国内服务器上，美国路径只作备用，不是默认。/);
   assert.equal(app.includes("知道对话内容在美国的服务器上处理"), false);
-  assert.match(privacy, /深圳的服务器不接收、也不保存你和灵启途对话的内容/);
+  assert.match(privacy, /对话记录默认保存在公司的国内服务器上/);
+  assert.match(privacy, /美国路径只作备用/);
+  assert.doesNotMatch(privacy, /对话内容只在美国|深圳的服务器不接收/);
+  assert.match(privacy, /备用路径启用条件和涉及的数据：〔待填写〕/);
+  assert.match(privacy, /草案<\/strong>/);
+  assert.match(home, /办事默认使用这个账号的国内云电脑/);
+  assert.match(help, /本机执行默认关闭/);
+  assert.match(terms, /即使在完全访问下也要先批准/);
   assert.match(privacy, /id="us"[\s\S]*美国/);
   assert.match(terms, /不会自动续费/);
 });

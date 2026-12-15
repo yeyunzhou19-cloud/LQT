@@ -43,7 +43,7 @@ it("states the unsigned phase-1 installer in the app catalogs and leaves the off
   expect(zh["settings.updates.unsigned"]).toBe(PHASE1_UNSIGNED_INSTALLER);
   expect(en["settings.updates.unsigned"]).toBe("The phase-1 Windows installer may be unsigned. Windows may say the publisher is unknown.");
   const home = readFileSync(new URL("../../site/index.html", import.meta.url), "utf8");
-  expect(home).toContain('href="https://downloads.vgyryo.com/desktop/lingqitu-0.1.151-setup.exe"');
+  expect(home).toContain('href="https://vgyryo.com/packages/lingqitu-0.1.151-setup.exe"');
   expect(home).toContain(">下载 Windows 版<");
   const pay = readFileSync(new URL("../../commercial/pay/server.mjs", import.meta.url), "utf8");
   expect(pay).toContain("const PAYMENTS_OPEN = false;");
