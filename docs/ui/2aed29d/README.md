@@ -88,7 +88,7 @@ Linux 隔离桌面，Electron 43.7.9 开发模式，1920×1080。使用仓库自
 
 浅色
 
-![搜索 · 浅色](light-09.png)
+缺少浅色搜索截图。归档中的 [light-09.png](light-09.png) 与 [light-01.png](light-01.png) 内容相同。
 
 深色
 
@@ -162,7 +162,7 @@ Linux 隔离桌面，Electron 43.7.9 开发模式，1920×1080。使用仓库自
 
 深色
 
-![通用设置 · 深色](dark-16.png)
+缺少深色通用设置截图。归档中的 [dark-16.png](dark-16.png) 与 [dark-15.png](dark-15.png) 相同，显示用量与账单。
 
 ## 电脑设置
 
