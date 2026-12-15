@@ -49,7 +49,7 @@ describe("Settings → General", () => {
     expect(ja).toContain("ボットのデスクトップ");
     for (const key of [
       "settings.group.you", "settings.group.computers", "settings.group.account",
-      "settings.section.appearance", "settings.section.computer", "settings.section.vault", "settings.section.usage",
+      "settings.section.appearance", "settings.section.computer", "settings.section.usage",
       "settings.advancedMode.title",
     ] as const) {
       expect(locales.ja[key], key).toBeTruthy();

@@ -128,6 +128,10 @@ it("reports a crashed run to the Chief, who retries it from the incidents thread
     expect([401, 403]).toContain(refused.status);
   } finally {
     await close();
+    await ecs.close();
+    await account.close();
+    boatStub.closeAllConnections();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);
 
@@ -205,6 +209,10 @@ it("queues reports that find the Chief's incidents thread busy, answers them tog
     expect(lines.some((m) => /could not reach|error:/.test(m.tool?.name ?? ""))).toBe(false);
   } finally {
     await close();
+    await ecs.close();
+    await account.close();
+    boatStub.closeAllConnections();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);
 
@@ -245,6 +253,10 @@ it("reviews the work it handed on from a report without the Chief's computer, ev
     expect(lines.indexOf(reviewReply)).toBeGreaterThan(lines.findIndex((m) => m.tool?.name === "Resumed with Cara results, reviewing"));
   } finally {
     await close();
+    await ecs.close();
+    await account.close();
+    boatStub.closeAllConnections();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);
 
@@ -252,9 +264,17 @@ it("keeps the team computer for a report turn, and reports a run that reaches fo
   const ACCOUNT_TOKEN = "4".repeat(64);
   const ecs = await createAliyunEcsStub();
   const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 4 });
+  const { createServer } = await import("node:http");
+  const boatStub = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(req.url?.includes("sandboxes") ? JSON.stringify({ sandboxes: [] }) : JSON.stringify({ ok: true }));
+  });
+  await new Promise<void>((resolve) => boatStub.listen(0, "127.0.0.1", resolve));
+  const boatPort = (boatStub.address() as import("node:net").AddressInfo).port;
   const { api, control, file, dump, messages, useCli, incidentsThread, close } = await launch(undefined, undefined, {
     ...ecs.env(),
     ...account.env(),
+    LINGQITU_BOAT_API: `http://127.0.0.1:${boatPort}`,
     LINGQITU_CLOUD_BOAT_TOKEN: "box_fixture",
   });
   try {
@@ -367,6 +387,10 @@ it("adds no push for answering reports that waited, about failures the person al
     }
   } finally {
     await close();
+    await ecs.close();
+    await account.close();
+    boatStub.closeAllConnections();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);
 
@@ -407,6 +431,10 @@ it("keeps a report that waited quiet through the work it hands on, when the pers
     }
   } finally {
     await close();
+    await ecs.close();
+    await account.close();
+    boatStub.closeAllConnections();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);
 
@@ -449,6 +477,10 @@ it("never parks a report behind work the Chief handed on, even for a Chief that 
     expect((await control(["wait", "--bot", chief.id, "--task", incidents, "--timeout", "30"])).status).toBe("settled");
   } finally {
     await close();
+    await ecs.close();
+    await account.close();
+    boatStub.closeAllConnections();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);
 
@@ -526,5 +558,9 @@ it("reports a routine that keeps failing the same way once, and again when the f
     expect(changed).not.toContain("simulated crash before result");
   } finally {
     await close();
+    await ecs.close();
+    await account.close();
+    boatStub.closeAllConnections();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);

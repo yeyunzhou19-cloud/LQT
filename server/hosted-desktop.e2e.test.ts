@@ -140,8 +140,8 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
   };
 
   try {
-    await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     const { bot } = await control(["new-bot", "--name", "Hosted fixture"]);
+    await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     const model = (await apiOk("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).modelSelection.model as string;
     expect(model).not.toBe("claude-fable-5");
 

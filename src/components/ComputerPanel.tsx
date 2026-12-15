@@ -118,13 +118,15 @@ const computerControlSnapshotSchema = z.object({
 }).passthrough();
 
 function AccountComputerScreen({ name }: { name: string }) {
+  const signedIn = Boolean(readLingqituSession());
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
-    if (!readLingqituSession()) return;
+    if (!signedIn) return;
     let live = true;
     void openAccountComputerFrame().then((frame) => { if (live) setSrc(frame); });
     return () => { live = false; };
-  }, []);
+  }, [signedIn]);
+  if (!signedIn) return null;
   if (!src) {
     return (
       <div role="status" data-computer-waking className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card px-6 text-center text-[12px] text-ink-secondary">
