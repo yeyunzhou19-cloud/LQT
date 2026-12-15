@@ -6191,7 +6191,7 @@ function claimManagedBoatMutation(instance: boat.ManagedBoatInventoryInstance): 
 
 /** One synchronous lane: whichever lifecycle operation starts first excludes the other. */
 function claimBotComputerLifecycle(botId: string, allowPreview = false): () => void {
-  if (boatLifecycleBusyBots.has(botId)) {
+  if (boatLifecycleBusyBots.has(botId) || boatLifecycleBusyBots.has(computerOwnerForBot(botId))) {
     throw Object.assign(new Error("this bot's cloud computer is being changed — wait for it to finish"), { status: 409 });
   }
   if (!allowPreview && computerPreviews.has(botId)) {
@@ -7598,7 +7598,7 @@ async function beginTurn(
     throw Object.assign(new Error("this provider account is being updated — try again shortly"), { status: 409, code: "settling" });
   }
   assertWithinBudget(cfg, DATA_DIR);
-  if (boatLifecycleBusyBots.has(botId)) {
+  if (boatLifecycleBusyBots.has(botId) || boatLifecycleBusyBots.has(computerOwnerForBot(botId))) {
     const changing = "this bot's cloud computer is being changed — wait for it to finish";
     if (!answer.incident) throw Object.assign(new Error(changing), { status: 409, code: "settling" });
     computerSkipped ??= changing;
@@ -9030,7 +9030,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
       if (localVmModeChangeBusy) {
         return deletionResponse(409, { error: "Local VM settings are being updated — wait before deleting this bot" });
       }
-      if (boatLifecycleBusyBots.has(bot.id)) {
+      if (boatLifecycleBusyBots.has(bot.id) || boatLifecycleBusyBots.has(computerOwnerForBot(bot.id))) {
         return deletionResponse( 409, { error: "wait for this bot's cloud computer action to finish before deleting the bot" });
       }
       const activeRoutine = routines!.activeRunForBot(bot.id);
@@ -9917,7 +9917,7 @@ async function runClaimedGroupMemberTurn(
     reportDispatchError(message);
     return true;
   }
-  if (boatLifecycleBusyBots.has(readyBot.id)) {
+  if (boatLifecycleBusyBots.has(readyBot.id) || boatLifecycleBusyBots.has(computerOwnerForBot(readyBot.id))) {
     if (orchestration) {
       orchestration.result.outcome = "busy";
       return true;

@@ -159,7 +159,7 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     expect(await card(bot.threadId, ordinary.id)).toBeUndefined();
     await expect.poll(async () => await decision(ordinary.id)).toEqual([expect.objectContaining({ decision: "auto-approved", source: "full-access" })]);
     // the same words as data are not a command
-    const quoted = await ask(fullSocket, "git commit -m 'never run rm -rf /'");
+    const quoted = await ask(fullSocket, "git commit -m 'never run mkfs.ext4 /dev/sda'");
     expect(await quoted.reply).toMatchObject({ id: quoted.id, behavior: "allow" });
     expect(await notices(bot.threadId)).toHaveLength(2);
     await stop(bot);

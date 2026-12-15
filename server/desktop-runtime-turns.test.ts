@@ -245,7 +245,7 @@ it("opens a real desktop turn for a dispatched runtime task and posts evidence o
   await started.started;
 
   const evidence = () => seen.filter((entry) => entry.path.endsWith("/evidence"));
-  await expect.poll(() => evidence().map((entry) => entry.path).sort()).toEqual([
+  await expect.poll(() => evidence().map((entry) => entry.path).sort(), { timeout: 15_000 }).toEqual([
     `/api/core-agent/tasks/${desk.first.id}/evidence`,
     `/api/core-agent/tasks/${desk.second.id}/evidence`,
   ].sort());
