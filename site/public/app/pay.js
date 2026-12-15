@@ -122,9 +122,9 @@ export function showPurchaseGuidance(signedIn, body) {
 
 export function quotaLine(body) {
   const { turns, total } = quotaOf(body);
-  if (total === 0 && turns !== undefined) return turns > 0 ? `还可对话 ${turns} 次。` : "购买尚未开放。";
-  if (total !== undefined && total > 0) return `已购 ${total} 次，还可对话 ${turns ?? 0} 次。`;
-  if (turns !== undefined) return `还可对话 ${turns} 次。`;
+  if (total === 0 && turns !== undefined) return turns > 0 ? `剩余额度 ${turns} 点。` : "购买尚未开放。";
+  if (total !== undefined && total > 0) return turns === undefined ? `已购额度 ${total} 点，剩余额度暂不可用。` : `已购额度 ${total} 点，剩余额度 ${turns} 点。`;
+  if (turns !== undefined) return `剩余额度 ${turns} 点。`;
   return "";
 }
 

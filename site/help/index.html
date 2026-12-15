@@ -87,7 +87,7 @@
               <h2 id="pricing-title">套餐和额度</h2>
               <p>注册免费。对话、视频和云端电脑醒着的时间共用一个余额：先冻结，做完再按实际结算，没用到的退回。电脑睡着的时候余额不动。包月在到期时停，剩下的不结转；额度包不到期。扣的时候先扣还没到期的包月，再扣额度包。</p>
               <ul>
-                <li>你每交代一件事，灵启途从开始做到给出答复算一次对话，不管中间用了几步。</li>
+                <li>你每交代一件事，灵启途从开始做到给出答复算一点额度，不管中间用了几步。一点额度就是一次对话。</li>
                 <li>购买入口在网页端登录后，或在应用的“设置 → 通用 → 灵启途账户”。现在还不能付款。</li>
                 <li>付款开放之后，回到网页端或应用，额度会更新。</li>
               </ul>
@@ -193,7 +193,7 @@
           status.textContent = result && typeof result.message === "string" && result.message ? result.message : "没有这张订单"
           return
         }
-        const usage = result.usage && Number.isInteger(result.usage.turns) ? `还可使用 ${result.usage.turns} 次。` : "账号已经注销，这里只保留订单状态。"
+        const usage = result.usage && Number.isInteger(result.usage.turns) ? `还可使用 ${result.usage.turns} 点。` : "账号已经注销，这里只保留订单状态。"
         const orderStatus = result.order && result.order.status === "paid" ? "已支付" : "待支付"
         status.textContent = `订单${orderStatus}。${usage}`
       })
