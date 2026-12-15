@@ -9,7 +9,6 @@ beforeAll(() => {
   (globalThis as { document?: unknown }).document ??= { documentElement: { dataset: {} } };
 });
 
-// Pinned to Advanced: these cover the Advanced rail; Simple has its own suite.
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => true, setAdvancedMode: () => {} }));
 vi.mock("@/lib/analytics", () => ({
   analyticsEnabled: () => false,
@@ -17,11 +16,11 @@ vi.mock("@/lib/analytics", () => ({
 }));
 
 describe("Settings → Decision and extraction", () => {
-  it("is a sidebar item of its own, not a row under Connections", async () => {
+  it("stays off the settings rail under USER_HIDDEN_SETTINGS", async () => {
     const { SettingsModal } = await import("./SettingsModal");
     const html = renderToStaticMarkup(createElement(StoreProvider, null, createElement(SettingsModal)));
-    expect(html).toContain('<option value="decisionModel">Decision and extraction</option>');
-    expect(html).toMatch(/<button[^>]*>(?:<svg[\s\S]*?<\/svg>)?Decision and extraction<\/button>/);
+    expect(html).not.toContain('<option value="decisionModel">Decision and extraction</option>');
+    expect(html).not.toContain('data-settings-section="decisionModel"');
   });
 
   it("matches searches for decision, extraction, jev, typesafe, cloudflare, routing and auto", async () => {
