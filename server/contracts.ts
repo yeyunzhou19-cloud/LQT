@@ -124,7 +124,7 @@ export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavail
 export interface SendTurnInput {
   threadId: ThreadId;
   /** Company-cloud task this desktop runtime turn is finishing. */
-  companyTask?: { taskId: string; action: string };
+  companyTask?: { taskId: string; action: string; assignmentId?: string };
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
   botId?: string;
   text: string;

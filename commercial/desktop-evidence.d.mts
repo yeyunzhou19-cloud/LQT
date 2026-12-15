@@ -6,9 +6,9 @@ export function companyPayOrigin(value: unknown): string;
 
 export function companyTaskTurnAllowed(action: unknown): boolean;
 
-export function boundDesktopTask(threadId: string): { taskId: string; action: string } | null;
+export function boundDesktopTask(threadId: string): { taskId: string; action: string; assignmentId?: string } | null;
 
-export function bindDesktopRuntimeTask(threadId: string, task: { taskId?: unknown; action?: unknown }): boolean;
+export function bindDesktopRuntimeTask(threadId: string, task: { taskId?: unknown; action?: unknown; assignmentId?: unknown }): boolean;
 
 export function noteRuntimeEvent(threadId: string, event: object): void;
 
@@ -29,6 +29,7 @@ export function reportRuntimeEvidence(input: {
   fetchImpl?: typeof fetch;
   taskId?: unknown;
   action?: unknown;
+  assignmentId?: unknown;
   observation?: unknown;
 }): Promise<{ ok: boolean; sent: boolean; status?: number; reason?: string; message?: string }>;
 

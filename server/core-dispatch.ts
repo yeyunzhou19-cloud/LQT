@@ -124,11 +124,19 @@ function viewOf(store: RuntimeStore, id: string, rootId: string, location: "clou
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+/** A `bot:<id>` capability assigns the turn to that existing bot, in its own work thread. */
+function assigneeOf(capabilityId: string): { botId: string; workThread: string } {
+  const bot = /^bot:([A-Za-z0-9._:-]{1,80})$/.exec(capabilityId)?.[1];
+  if (bot) return { botId: bot, workThread: `bot-${bot}-work` };
+  return { botId: capabilityId, workThread: `${capabilityId}-work` };
+}
+
 /** Admit a child through the runtime, run that turn, and return the store's row. */
 export async function dispatchAssignment(input: DispatchRequest): Promise<ExecutionView> {
   const path = runtimePath(input.runtimeDbPath, input.userId);
   const level: ApprovalMode = modeOf(input.level);
   const live = liveRuntime(path);
+  const assignee = assigneeOf(input.capabilityId);
   const root = live.runtime.begin({
     origin: { kind: "person", source: "api", ref: input.taskId },
     requester: { kind: "person", threadId: input.taskId, chief: true },
@@ -141,7 +149,7 @@ export async function dispatchAssignment(input: DispatchRequest): Promise<Execut
     parentId: root.id,
     origin: { kind: "person", source: "api", ref: input.taskId },
     requester: { kind: "bot_turn", botId: "core-agent", threadId: input.taskId, chief: true },
-    assignee: { botId: input.capabilityId, destination: { kind: "work_thread", threadId: `${input.capabilityId}-work` } },
+    assignee: { botId: assignee.botId, destination: { kind: "work_thread", threadId: assignee.workThread } },
     brief: input.brief,
     doneWhen: input.doneWhen,
     mode: "work",
