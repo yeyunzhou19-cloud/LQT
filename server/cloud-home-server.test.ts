@@ -418,6 +418,8 @@ it("records when a bot's turn first finished here, once, in the Cloud's own sett
 it("offers its bots the browser and cloud computers only, and tells them they cannot see the person's computer", async () => {
   const status = await api("GET", "/api/config");
   expect(status.body).toMatchObject({ cloudHome: true, features: { browser: true } });
+  const dump = join(home, "spawn-hang.json");
+  rmSync(dump, { force: true });
   writeFileSync(join(home, "hang"), "");
   const created = await api("POST", "/api/bots", { body: {
     name: "Desk fixture", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true,
@@ -429,7 +431,6 @@ it("offers its bots the browser and cloud computers only, and tells them they ca
     const sent = await api("POST", `/api/bots/${botId}/messages`, { body: { text: "list the files on my desktop", threadId } });
     expect(sent.status).toBe(202);
     threadId = sent.body.threadId ?? threadId;
-    const dump = join(home, "spawn-hang.json");
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
     const { systemPrompt, mcpConfig } = JSON.parse(readFileSync(dump, "utf8"));
     expect(systemPrompt).toContain(cloudHomePrompt(true, [], [], true));
@@ -461,6 +462,7 @@ it("offers its bots the browser and cloud computers only, and tells them they ca
     }
   } finally {
     rmSync(join(home, "hang"), { force: true });
+    rmSync(dump, { force: true });
     expect((await api("POST", `/api/bots/${botId}/interrupt`, { body: { threadId } })).status).toBe(200);
   }
 });
