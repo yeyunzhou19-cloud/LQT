@@ -3,6 +3,7 @@ import {
   lingqituSessionToken,
   type LingqituChatTurn,
 } from "../../shared/lingqitu-service";
+import { readHostedChatStream } from "./hosted-chat-stream";
 import { messageFromBody } from "../../shared/chat-completion-text";
 import { clearOwnEngine } from "./own-engine";
 import { randomUuid } from "./random-uuid";
@@ -160,6 +161,7 @@ export async function loadLingqituArchive(): Promise<{ id: string; messages: Lin
 export async function completeLingqituChat(
   turns: readonly LingqituChatTurn[],
   conversationId = "",
+  options: { onDelta?: (text: string) => void; signal?: AbortSignal } = {},
 ): Promise<{ ok: true; text: string; conversationId: string } | { ok: false; message: string }> {
   const session = lingqituSessionToken(readLingqituSession());
   if (!session) return { ok: false, message: "网络错误，稍后重试" };
@@ -174,12 +176,16 @@ export async function completeLingqituChat(
       method: "POST",
       headers: {
         "content-type": "application/json",
-        accept: "application/json",
+        accept: options.onDelta ? "text/event-stream, application/json" : "application/json",
         authorization: `Bearer ${session}`,
       },
       body: JSON.stringify(kept ? { message, conversationId: kept } : { message }),
+      signal: options.signal,
     });
-    body = await response.json();
+    if (options.onDelta && /^text\/event-stream(?:\s*;|\s*$)/i.test(response.headers.get("content-type") ?? "")) {
+      if (!response.body) throw new Error("missing chat stream");
+      body = await readHostedChatStream(response.body, options.onDelta, options.signal);
+    } else body = await response.json();
   } catch {
     return { ok: false, message: "网络错误，稍后重试" };
   }

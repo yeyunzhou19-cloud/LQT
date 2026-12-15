@@ -221,3 +221,44 @@ describe("mascot clock", () => {
     expect(other).toBeGreaterThan(25);
   });
 });
+
+it("cancels an already scheduled frame when the last mascot is removed", () => {
+  const fake = fakeEnvironment();
+  const clock = createMascotClock(fake.env);
+  const ticket = clock.add(() => FULL_FRAME_MS);
+  expect(fake.pendingFrames()).toBe(1);
+  ticket.remove();
+  expect(fake.pendingFrames() + fake.pendingTimers()).toBe(0);
+});
+
+it("immediately clears a pending timer when the last mascot leaves the screen", () => {
+  const fake = fakeEnvironment();
+  const clock = createMascotClock(fake.env);
+  const svg = element("hidden-svg");
+  clock.add(() => 500, svg);
+  fake.advance(20);
+  expect(fake.pendingTimers()).toBe(1);
+  fake.setOnScreen(svg, false);
+  expect(fake.pendingFrames() + fake.pendingTimers()).toBe(0);
+  fake.setOnScreen(svg, true);
+  expect(fake.pendingFrames() + fake.pendingTimers()).toBe(1);
+});
+
+it("keeps all subscriptions on one element aligned with visibility", () => {
+  const fake = fakeEnvironment();
+  const clock = createMascotClock(fake.env);
+  const svg = element("shared-svg");
+  let first = 0, second = 0;
+  const a = clock.add((now) => { first++; return now + FULL_FRAME_MS; }, svg);
+  clock.add((now) => { second++; return now + FULL_FRAME_MS; }, svg);
+  fake.advance(100);
+  fake.setOnScreen(svg, false);
+  const before = [first, second];
+  fake.advance(1000);
+  expect([first, second]).toEqual(before);
+  a.remove();
+  fake.setOnScreen(svg, true);
+  fake.advance(100);
+  expect(first).toBe(before[0]);
+  expect(second).toBeGreaterThan(before[1]!);
+});

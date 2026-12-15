@@ -3487,3 +3487,20 @@ button:disabled.bg-danger {
   scale: none;
   transition-property: none;
 }
+
+/* Keep ordinary motion unchanged; skip navigation transitions for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-panel-in, .animate-sheet-in, .animate-workspace-in { animation: none !important; }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) { animation-duration: 0s !important; animation-delay: 0s !important; }
+}
+:root[data-reduced-motion="true"] :is(.animate-panel-in, .animate-sheet-in, .animate-workspace-in, .animate-msg-in, .animate-caret) {
+  animation: none !important;
+}
+:root[data-reduced-motion="true"]::view-transition-group(*),
+:root[data-reduced-motion="true"]::view-transition-old(*),
+:root[data-reduced-motion="true"]::view-transition-new(*) {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+}

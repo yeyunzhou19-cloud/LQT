@@ -17,6 +17,7 @@
  * `lk666ChatOrigin` selects. `lk666PublicChatOrigins` is the list a later
  * router can walk. */
 
+import { readChatStream } from "./chat-stream.mjs";
 import { LK666_CHAT_ORIGINS, lk666ChatOrigin, lk666Key, redactLk666Secret } from "./lk666.mjs";
 
 export const LK666_DEFAULT_CHAT_MODEL = "op-5-5";
@@ -504,7 +505,7 @@ function answered(parts) {
 /** Posts one chat call. `fetchImpl` is the network; tests pass a stand-in.
  * A redirect is an error so the company key is not repeated at another host.
  * `stream: true` is parsed from SSE. A JSON body is still accepted. */
-export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch, signal) {
+export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch, signal, onDelta) {
   const request = lk666ChatRequest(input, env);
   if (request.problem) return unavailable(request.problem);
   let response;
@@ -523,7 +524,10 @@ export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch,
   }
   if (!response || response.ok !== true) return unavailable("upstream", response?.status);
   let raw;
-  try { raw = typeof response.text === "function" ? await response.text() : ""; } catch { return unavailable("upstream", response.status); }
+  const incremental = request.body?.stream === true && typeof onDelta === "function" && response.body?.getReader && /^text\/event-stream(?:\s*;|\s*$)/i.test(response.headers?.get("content-type") ?? "");
+  try {
+    raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: chatKey(env), onDelta, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
+  } catch { return unavailable("upstream", response.status); }
   if (typeof raw !== "string" || raw.length > 8_000_000) return unavailable("upstream", response.status);
   const streamed = request.body?.stream === true && /^(?:event:|data:)/.test(raw.trim());
   let parts;

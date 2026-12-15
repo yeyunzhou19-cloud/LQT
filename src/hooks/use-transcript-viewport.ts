@@ -52,6 +52,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const followRef = useRef(true);
   const previousScrollTop = useRef(0);
   const touchY = useRef(0);
+  const jumpFrame = useRef<number | null>(null);
+  const activeKey = useRef("");
 
   const transcriptKey = `${ownerId}:${threadId}`;
   const tailStart = tailWindowStart(messages.length);
@@ -90,7 +92,18 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   }, []);
   useBottomFollowResize(scrollRef, transcriptRef, followRef, transcriptShown ? transcriptKey : null);
 
-  useEffect(() => setBottomFollow(true), [transcriptKey, setBottomFollow]);
+  useLayoutEffect(() => {
+    activeKey.current = transcriptKey;
+    previousScrollTop.current = scrollRef.current?.scrollTop ?? 0;
+    setBottomFollow(true);
+    return () => {
+      activeKey.current = "";
+      if (jumpFrame.current !== null) {
+        cancelAnimationFrame(jumpFrame.current);
+        jumpFrame.current = null;
+      }
+    };
+  }, [transcriptKey, setBottomFollow]);
 
   const appliedFocus = useRef<number | null>(null);
   useEffect(() => {
@@ -218,7 +231,10 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const jumpToLatest = () => {
     setBottomFollow(true);
     setTranscriptWindow({ key: transcriptKey, start: tailStart, end: null });
-    requestAnimationFrame(() => {
+    if (jumpFrame.current !== null) cancelAnimationFrame(jumpFrame.current);
+    jumpFrame.current = requestAnimationFrame(() => {
+      jumpFrame.current = null;
+      if (activeKey.current !== transcriptKey || !followRef.current) return;
       scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
     });
   };
@@ -236,7 +252,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
         if (el && el.scrollTop <= AUTO_EXPAND_TOP_THRESHOLD) {
           triggerAutoEarlier();
         }
-      } else if (atEnd()) {
+      } else if (e.deltaY > 0 && atEnd()) {
         setBottomFollow(true);
       }
     },
@@ -245,13 +261,15 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     },
     onTouchMove: (e: TouchEvent<HTMLDivElement>) => {
       const y = e.touches[0]?.clientY ?? 0;
-      if (y > touchY.current + 4 && canScrollUp()) {
+      const previousY = touchY.current;
+      touchY.current = y;
+      if (y > previousY + 4 && canScrollUp()) {
         setBottomFollow(false);
         const el = scrollRef.current;
         if (el && el.scrollTop <= AUTO_EXPAND_TOP_THRESHOLD) {
           triggerAutoEarlier();
         }
-      } else if (atEnd()) {
+      } else if (y < previousY - 4 && atEnd()) {
         setBottomFollow(true);
       }
     },

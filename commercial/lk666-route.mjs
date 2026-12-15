@@ -106,17 +106,20 @@ function finish(result, env) {
 }
 
 /** One routed chat. `fetchImpl` is the network; tests pass a stand-in. */
-export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch, signal) {
+export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch, signal, onDelta) {
   const plan = planOf(input);
   if (!plan.models.length) return finish(failed({ problem: plan.problem || "protocol" }), env);
   const origins = originsOf(env);
   let last = failed({ problem: "upstream" });
+  let emitted = false;
+  const delta = typeof onDelta === "function" ? (text) => { emitted = true; onDelta(text); } : undefined;
   let originIndex = 0;
   let modelIndex = 0;
   while (originIndex < origins.length && modelIndex < plan.models.length) {
+    if (signal?.aborted) return finish(last, env);
     let result;
     try {
-      result = await sendLk666Chat(callInput(input, plan.models[modelIndex], plan.protocol), envFor(env, origins[originIndex]), fetchImpl, signal);
+      result = await sendLk666Chat(callInput(input, plan.models[modelIndex], plan.protocol), envFor(env, origins[originIndex]), fetchImpl, signal, delta);
     } catch {
       result = failed({ problem: "network" });
     }
@@ -127,7 +130,7 @@ export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch
       return finish(done, env);
     }
     last = failed(result);
-    if (!RETRYABLE.has(result?.problem)) return finish(last, env);
+    if (emitted || signal?.aborted || !RETRYABLE.has(result?.problem)) return finish(last, env);
     if (HOST_FAILURE.has(result?.problem)) originIndex += 1;
     else {
       modelIndex += 1;
