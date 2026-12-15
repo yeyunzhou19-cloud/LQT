@@ -32,4 +32,21 @@ describe("product UI detail contracts", () => {
     expect(settings).toContain("(event.shiftKey ? last : first).focus()");
     expect(settings).toContain('ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto');
   });
+  it("guards authentication against overlapping requests and edits", () => {
+    const account = source("LingqituAccount.tsx");
+    expect(account).toContain("const requestInFlight = useRef(false)");
+    expect(account).toContain("const locked = busy || sending");
+    expect(account).toContain("if (requestInFlight.current) return");
+    expect(account).toContain("disabled={locked} aria-busy={busy}");
+    expect(account).toContain("<StageTabs stage={stage} onPick={goTo} disabled={locked} />");
+  });
+  it("supports keyboard selection of themes", () => {
+    const theme = source("ThemeRow.tsx");
+    expect(theme).toContain("tabIndex={choice === theme.choice");
+    expect(theme).toContain('event.key === "ArrowDown"');
+    expect(theme).toContain('event.key === "Home"');
+    expect(theme).toContain('event.key === "End"');
+    expect(theme).toContain("applySkinChoice(THEMES[next]!.choice)");
+    expect(theme).toContain("buttons?.[next]?.focus()");
+  });
 });
