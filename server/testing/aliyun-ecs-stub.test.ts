@@ -23,7 +23,7 @@ describe("ECS test fixture isolation", () => {
       expect((await call("RunInstances", { InstanceName: "first" })).ok).toBe(true);
       expect(stub.instances.get("first")?.InstanceId).toBe("i-stub-1");
       const listed = await (await call("DescribeInstances")).json();
-      expect(listed.Instances.Instance).toHaveLength(1);
+      expect(listed).toMatchObject({ Instances: { Instance: [{ InstanceName: "first" }] } });
     } finally {
       await stub.close();
     }
