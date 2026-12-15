@@ -330,8 +330,8 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
     const bounds = viewport.current?.getBoundingClientRect();
     if (bounds && !gesture.current) setView((previous) => zoomAt(previous, Math.max(0.3, Math.min(1.5, previous.scale * factor)), { x: bounds.width / 2, y: bounds.height / 2 }));
   };
-  const botById = new Map(sections.flatMap((section) => [...section.chiefs, ...section.members]).map((bot) => [bot.id, bot] as const));
-  const computerById = new Map(computers.map((computer) => [computer.id, computer] as const));
+  const botById = useMemo(() => new Map(sections.flatMap((section) => [...section.chiefs, ...section.members]).map((bot) => [bot.id, bot] as const)), [sections]);
+  const computerById = useMemo(() => new Map(computers.map((computer) => [computer.id, computer] as const)), [computers]);
   const shownState = (computer: MapComputer): MapComputerState => {
     const users = computer.botIds.flatMap((id) => botById.get(id) ?? []);
     if (computer.state === "idle" && users.some((bot) => bot.busy)) return "working";
