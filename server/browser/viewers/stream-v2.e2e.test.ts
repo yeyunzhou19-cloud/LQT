@@ -1,7 +1,7 @@
 // The v2 stream on real Chrome, through its routes and a real WebSocket, as the desktop panel uses it: the page fills
 // the panel at the screen's real scale and every drag ends sharp, a zoom follows new tabs, the person answers the
 // page's file picker and dropdown lists, takes its downloads and its copied text.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -249,7 +249,13 @@ suite("the v2 stream on real Chrome", () => {
     expect(answered.status).toBe(204);
     await until(() => real.peek<string[]>(target, "[...document.getElementById('f').files].map((file) => file.name)"), same(["notes.txt"]));
     await client.next("fileChooserClosed");
-    const again = await fetch(`http://${origin}/api/bots/pepper/browser/upload?chooser=${chooser.id}`, { method: "POST", body });
+    const again = await new Promise<{ status: number }>((resolve) => {
+      const req = request(`http://${origin}/api/bots/pepper/browser/upload?chooser=${chooser.id}`, {
+        method: "POST", headers: { "content-type": "multipart/form-data; boundary=----x" },
+      }, (res) => { res.resume(); resolve({ status: res.statusCode ?? 0 }); });
+      req.on("error", () => {});
+      req.end("------x--\r\n");
+    });
     expect(again.status).toBe(409);
     await client.close();
   }, hostTimeout(90_000));

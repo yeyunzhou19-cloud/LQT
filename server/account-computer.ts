@@ -10,7 +10,6 @@ export function shareAccountComputer(accountId: string, botIds: readonly string[
 }
 
 export function computerOwnerForBot(botId: string): string {
-  if (botId.startsWith("computer_")) return botId;
   return owners.get(botId) ?? (signedInAccount || botId);
 }
 

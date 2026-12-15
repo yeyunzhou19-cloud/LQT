@@ -169,19 +169,19 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     expect(ecs.instances.size).toBe(0);
     expect(ecs.calls.length - callsBeforeAuto).toBe(0);
 
-    ecs.failAction("RunInstances", { status: 400, code: "OperationDenied", message: "could not be created or reached" });
+    ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
     const { bot: fenced } = await control(["new-bot", "--name", "Fenced fixture"]);
     await control(["set-model", "--bot", fenced.id, "--instance", "claude", "--model", model]);
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: "cloud" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Use the hosted desktop."]);
     expect((await control(["wait", "--bot", fenced.id, "--task", fenced.activeTaskId, "--timeout", "30"])).status).toBe("failed");
-    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Fenced fixture's cloud desktop didn't start. Try again.");
+    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: The cloud desktop couldn't start Fenced fixture's desktop: 云端电脑暂时打不开. Try again.");
     const failedRow = (await apiOk("GET", `/api/threads/${fenced.activeTaskId}/messages?limit=30`)).messages
       .filter((message: any) => message.kind !== "digest").at(-1);
-    expect(failedRow.tool.place).toEqual({ state: "cc-no-start", params: { bot: "Fenced fixture" }, source: "works-on" });
+    expect(failedRow.tool.place).toEqual({ state: "cc-provider", params: { bot: "Fenced fixture", words: "云端电脑暂时打不开." }, source: "works-on" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Try the hosted desktop again."]);
     expect((await control(["wait", "--bot", fenced.id, "--task", fenced.activeTaskId, "--timeout", "30"])).status).toBe("failed");
-    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Fenced fixture's cloud desktop didn't start. Try again.");
+    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: The cloud desktop couldn't start Fenced fixture's desktop: 云端电脑暂时打不开. Try again.");
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: null });
     const callsBeforeFencedAuto = ecs.calls.length;
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "what is 2+2?"]);
