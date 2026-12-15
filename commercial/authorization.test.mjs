@@ -125,3 +125,18 @@ test("expired and revoked grants are ignored, and a grant does not store a model
   retainAccountAudit(tables, "user-1", NOW);
   assert.equal(Date.parse(audit.retainUntil) - NOW, 7 * 24 * 60 * 60 * 1000);
 });
+
+test("missing or invalid parentLevel and requestedLevel fail closed to ask", () => {
+  const calls = [];
+  const result = evaluatePolicy({
+    action: "read",
+    confirm: false,
+    grant: null,
+    resourceScope: "tasks/note.txt",
+    ownerUserId: "user-1",
+    now: NOW,
+  }, tighten(calls));
+  assert.equal(result.allowed, true);
+  assert.equal(result.approvalMode, "ask");
+  assert.deepEqual(calls[0], { parent: "ask", requested: "ask" });
+});

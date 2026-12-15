@@ -148,11 +148,11 @@ export async function runCommand(
   _cfg: AppConfig,
   boxId: string,
   command: string,
-  opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { timeoutMs?: number; signal?: AbortSignal; ownerId?: string } = {},
 ) {
   opts.signal?.throwIfAborted();
   if (boxId.startsWith("bx_")) assertBoatNotDeleting(boxId);
-  const machine = await runningInstance("", boxId);
+  const machine = await runningInstance(opts.ownerId ?? "", boxId);
   const timeoutMs = opts.timeoutMs ?? 120_000;
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
@@ -167,9 +167,9 @@ export async function runCommand(
   };
 }
 
-export async function readFileBase64(cfg: AppConfig, boxId: string, path: string, signal?: AbortSignal): Promise<string | null> {
+export async function readFileBase64(cfg: AppConfig, boxId: string, path: string, signal?: AbortSignal, ownerId?: string): Promise<string | null> {
   const quoted = `'${path.replace(/'/g, `'\\''`)}'`;
-  const result = await runCommand(cfg, boxId, `base64 -w 0 ${quoted}`, { signal, timeoutMs: 20_000 });
+  const result = await runCommand(cfg, boxId, `base64 -w 0 ${quoted}`, { signal, timeoutMs: 20_000, ...(ownerId ? { ownerId } : {}) });
   if (!result.ok) return null;
   const data = result.stdout.replace(/\s/g, "");
   if (!data) return null;

@@ -131,10 +131,18 @@ function desktopPaired(tables, userId) {
 }
 
 function registryFor(tables, userId) {
+  const stored = tables.coreInventories?.get(userId) ?? null;
+  const sources = stored && typeof stored === "object" && stored.sources && typeof stored.sources === "object" ? stored.sources : null;
+  const inventory = sources
+    ? {
+        skills: Object.values(sources).flatMap((entry) => entry?.skills ?? []),
+        mcp: Object.values(sources).flatMap((entry) => entry?.mcp ?? []),
+      }
+    : stored;
   return buildRegistry({
     desktopPaired: desktopPaired(tables, userId),
     localExecution: tables.localExecutions?.get(userId) ?? null,
-    inventory: tables.coreInventories?.get(userId) ?? null,
+    inventory,
     hostedReady: hostedReadyNow(),
   });
 }
@@ -1516,7 +1524,11 @@ export async function routeOrchestration(method, path, body, account, tables, no
   }
   if (method === "POST" && path === "/api/core-agent/inventory") {
     const clean = sanitizeInventory(input);
-    tables.coreInventories.set(account.user.id, clean);
+    const existing = tables.coreInventories.get(account.user.id);
+    const prevSources = existing && typeof existing === "object" && existing.sources && typeof existing.sources === "object"
+      ? existing.sources
+      : {};
+    tables.coreInventories.set(account.user.id, { sources: { ...prevSources, [actorOf(account)]: clean } });
     return { status: 200, body: { ok: true, capabilities: registryFor(tables, account.user.id) } };
   }
   if (method === "GET" && path === "/api/core-agent/grants") {

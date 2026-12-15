@@ -92,7 +92,11 @@ async function call(settings, method, actionParams, fetchImpl, now, signal) {
   const response = await fetchImpl(`${settings.endpoint}/?${query}`, { method, signal });
   const body = await response.json().catch(() => null);
   if (!response.ok || (body && typeof body.Code === "string")) {
-    throw Object.assign(refuse("provider", "云端电脑暂时打不开"), { status: response.status });
+    throw Object.assign(refuse("provider", "云端电脑暂时打不开"), {
+      status: response.status,
+      providerCode: typeof body?.Code === "string" ? body.Code : undefined,
+      providerMessage: typeof body?.Message === "string" ? body.Message.slice(0, 200) : undefined,
+    });
   }
   return body;
 }
@@ -122,6 +126,8 @@ export async function commandOnInstance(instanceId, command, opts = {}) {
   const fetchImpl = opts.fetch ?? fetch;
   const now = opts.now ?? (() => new Date());
   const timeoutMs = opts.timeoutMs ?? 60_000;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs + 5_000);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
   const started = await call(settings, "POST", {
     Action: "RunCommand",
     Type: "RunShellScript",
@@ -129,16 +135,16 @@ export async function commandOnInstance(instanceId, command, opts = {}) {
     ContentEncoding: "Base64",
     CommandContent: Buffer.from(command).toString("base64"),
     Timeout: String(Math.min(86_400, Math.max(10, Math.ceil(timeoutMs / 1000)))),
-  }, fetchImpl, now, opts.signal);
+  }, fetchImpl, now, signal);
   const invokeId = started?.InvokeId;
   if (!invokeId) throw refuse("provider", "云端电脑暂时打不开");
   let row;
   for (;;) {
-    opts.signal?.throwIfAborted();
-    const result = await call(settings, "GET", { Action: "DescribeInvocationResults", InvokeId: invokeId }, fetchImpl, now, opts.signal);
+    signal.throwIfAborted();
+    const result = await call(settings, "GET", { Action: "DescribeInvocationResults", InvokeId: invokeId }, fetchImpl, now, signal);
     row = result?.Invocation?.InvocationResults?.InvocationResult?.[0];
     if (COMMAND_FINISHED.has(row?.InvocationStatus)) break;
-    await waitForCommand(opts.signal);
+    await waitForCommand(signal);
   }
   const output = typeof row?.Output === "string" ? Buffer.from(row.Output, "base64").toString("utf8") : "";
   const status = row?.InvocationStatus;

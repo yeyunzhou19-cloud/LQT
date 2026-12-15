@@ -23,6 +23,7 @@ export interface DispatchRequest {
   brief: string;
   doneWhen: string;
   capabilityId: string;
+  botId?: string;
   level: ApprovalMode;
   location: "cloud" | "local";
   execute: (signal: AbortSignal) => Promise<ExecuteResult>;
@@ -83,11 +84,18 @@ function liveRuntime(path: string): Live {
     run: (assignment, _input, signal) => {
       const job = jobs.get(assignment.id);
       if (!job) return Promise.resolve({ kind: "failed", outcome: "refused", text: "" });
-      return job(signal).then((produced): RunResult => ({
-        kind: "completed",
-        text: produced.text,
-        ...(produced.evidence ? { evidence: produced.evidence } : {}),
-      })).catch((): RunResult => ({ kind: "failed", outcome: "provider_error", text: "" }));
+      return job(signal).then((produced): RunResult => {
+        jobs.delete(assignment.id);
+        return {
+          kind: "completed",
+          text: produced.text,
+          ...(produced.evidence ? { evidence: produced.evidence } : {}),
+        };
+      }).catch((err: unknown): RunResult => {
+        jobs.delete(assignment.id);
+        const detail = err instanceof Error ? err.message.slice(0, 200) : "";
+        return { kind: "failed", outcome: "provider_error", text: detail };
+      });
     },
     park: () => undefined,
     report: () => undefined,
@@ -137,11 +145,12 @@ export async function dispatchAssignment(input: DispatchRequest): Promise<Execut
     level,
     reply: "poll",
   });
+  const targetBotId = input.botId?.trim() || input.capabilityId;
   const enqueued = live.runtime.enqueue({
     parentId: root.id,
     origin: { kind: "person", source: "api", ref: input.taskId },
     requester: { kind: "bot_turn", botId: "core-agent", threadId: input.taskId, chief: true },
-    assignee: { botId: input.capabilityId, destination: { kind: "work_thread", threadId: `${input.capabilityId}-work` } },
+    assignee: { botId: targetBotId, destination: { kind: "work_thread", threadId: `${targetBotId}-task-${input.taskId}` } },
     brief: input.brief,
     doneWhen: input.doneWhen,
     mode: "work",
@@ -200,6 +209,9 @@ export function recordAssignmentEvidence(runtimeDbPath: string, userId: string, 
   const live = liveRuntime(path);
   const row = live.store.get(assignmentId);
   if (!row) return null;
+  if (row.status === "cancelled" || row.status === "failed" || row.status === "refused") {
+    return viewOf(live.store, assignmentId, row.rootId, location === "cloud" ? "cloud" : "local");
+  }
   const clean = storedEvidence(evidence);
   if (clean && !clean.commandResults && row.evidence?.commandResults) clean.commandResults = row.evidence.commandResults;
   if (clean) row.evidence = clean;
@@ -229,6 +241,7 @@ export function cancelAssignment(runtimeDbPath: string, userId: string, assignme
   let path: string;
   try { path = runtimePath(runtimeDbPath, userId); } catch { return null; }
   const live = liveRuntime(path);
+  live.jobs.delete(assignmentId);
   live.runtime.cancel(assignmentId, "Stopped by user");
   const row = live.store.get(assignmentId);
   return row ? viewOf(live.store, assignmentId, row.rootId, location) : null;

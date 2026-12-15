@@ -25,6 +25,7 @@ interface AwaitingTask {
   taskId: string;
   action: string;
   text: string;
+  botId?: string;
 }
 
 interface GrantRow {
@@ -54,7 +55,8 @@ function awaitingFrom(payload: unknown): AwaitingTask[] {
       if (!taskId || (named && named !== taskId) || !companyTaskTurnAllowed(action)) continue;
       const brief = typeof task.brief === "string" ? task.brief.trim() : "";
       const title = typeof task.title === "string" ? task.title.trim() : "";
-      tasks.push({ taskId, action, text: (brief || title).slice(0, 4000) });
+      const botId = typeof next.botId === "string" && next.botId.trim() ? next.botId.trim() : undefined;
+      tasks.push({ taskId, action, text: (brief || title).slice(0, 4000), ...(botId ? { botId } : {}) });
     }
   }
   return tasks;
@@ -147,6 +149,7 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
           threadId: `company-task-${task.taskId}`,
           text: task.text,
           companyTask: { taskId: task.taskId, action: task.action },
+          ...(task.botId ? { botId: task.botId } : {}),
           approvalMode: approvalFor(grants, task.taskId, task.action),
           ...(integrations ? { integrations } : {}),
         });
