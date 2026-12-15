@@ -35,8 +35,9 @@ if (expectedVersion !== release.version) {
 async function binaryVersion(candidate) {
   if (!candidate || !existsSync(candidate)) return null;
   try {
-    const { stdout } = await run(candidate, ["--version"], { timeout: 5000, windowsHide: true });
-    return stdout.match(/cua-driver\s+([\d.]+)/)?.[1] ?? null;
+    const { stdout, stderr } = await run(candidate, ["--version"], { timeout: 15_000, windowsHide: true });
+    const output = `${stdout ?? ""}\n${stderr ?? ""}`;
+    return output.match(/cua[-_]driver(?:-rs)?\s+v?([\d.]+)/i)?.[1] ?? null;
   } catch {
     return null;
   }
