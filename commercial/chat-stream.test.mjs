@@ -78,3 +78,15 @@ describe("incremental chat transport", () => {
     assert.deepEqual(chunks, []);
   });
 });
+
+it("rejects malformed Anthropic tool arguments even after message_stop", async () => {
+  const start = event({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t1", name: "inspect", input: {} } });
+  const invalid = event({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"name":' } });
+  const close = event({ type: "content_block_stop", index: 1 });
+  await assert.rejects(readChatStream(bodyOf(start + invalid + close + stop), { protocol: "anthropic", onDelta() {} }));
+});
+
+it("rejects a tool block that never closed", async () => {
+  const start = event({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t1", name: "inspect", input: {} } });
+  await assert.rejects(readChatStream(bodyOf(start + stop), { protocol: "anthropic", onDelta() {} }), /incomplete tool call/);
+});
