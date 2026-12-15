@@ -157,10 +157,10 @@ export async function reportDesktopTurn(
   taskId: string,
   event: "opened" | "failed",
   assignmentId?: string,
-): Promise<boolean> {
+): Promise<{ approvalMode: ApprovalMode } | null> {
   const token = desktopSessionToken(transport.token);
   const origin = companyPayOrigin(transport.payOrigin);
-  if (!token || !origin) return false;
+  if (!token || !origin) return null;
   const fetchImpl = transport.fetchImpl ?? fetch;
   try {
     const response = await fetchImpl(`${origin}/api/core-agent/tasks/${taskId}/desktop-turn`, {
@@ -174,9 +174,11 @@ export async function reportDesktopTurn(
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
-    return response?.ok === true;
+    if (!response?.ok) return null;
+    const mode = record(await response.json())?.approvalMode;
+    return { approvalMode: typeof mode === "string" && LEVELS.has(mode as ApprovalMode) ? mode as ApprovalMode : "ask" };
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -212,9 +214,12 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
         && row.assignmentId === task.assignmentId && row.capability === task.capability && row.desktopId === task.desktopId
         && row.action === task.action && row.text === task.text)) continue;
       const botPresent = () => host.bots?.().some((bot) => bot.id === task.botId && bot.enabled !== false);
+      let approvalMode = approvalFor(grants, task);
       if (task.botId) {
         if (task.desktopId !== host.desktopId || !botPresent()) continue;
-        if (!await reportDesktopTurn(transport, task.taskId, "opened", task.assignmentId)) continue;
+        const claimed = await reportDesktopTurn(transport, task.taskId, "opened", task.assignmentId);
+        if (!claimed) continue;
+        approvalMode = claimed.approvalMode;
         if (host.stopped || desktopSessionToken(host.token()) !== token || !botPresent()) continue;
       }
       host.opened.add(task.taskId);
@@ -226,7 +231,7 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
           text: task.text,
           companyTask: { taskId: task.taskId, action: task.action, ...(task.botId ? { assignmentId: task.assignmentId } : {}) },
           ...(task.botId ? { botId: task.botId } : {}),
-          approvalMode: approvalFor(grants, task),
+          approvalMode,
           ...(integrations ? { integrations } : {}),
         });
         if (!task.botId) await reportDesktopTurn(transport, task.taskId, "opened");

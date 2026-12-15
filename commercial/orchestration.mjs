@@ -1213,15 +1213,15 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
   const capability = findCapability(registryFor(tables, account.user.id, now), issued.capabilityId);
   const declared = capability?.actions.find((row) => row.name === issued.action);
   if (!declared || declared.executor !== "runtime" || !companyTaskTurnAllowed(issued.action)) return fail(409, NOT_NOW);
+  let approvalMode;
   if (capability.kind === "bot") {
     if (issued.botDesktopId !== account.desktopId || capability.desktopId !== account.desktopId
       || body.assignmentId !== issued.runtimeAssignmentId) return fail(409, NOT_NOW);
     if (event === "turn_opened") {
-      if (issued.botTurnClaimed || capability.availability !== "available"
-        || !matchingGrant(tables.coreGrants, account.user.id, issued.capabilityId, issued.action, issued.resourceScope, now)) {
-        return fail(409, NOT_NOW);
-      }
+      const grant = matchingGrant(tables.coreGrants, account.user.id, issued.capabilityId, issued.action, issued.resourceScope, now);
+      if (issued.botTurnClaimed || capability.availability !== "available" || !grant) return fail(409, NOT_NOW);
       issued.botTurnClaimed = true;
+      approvalMode = grant.decisionMode;
     }
   }
   audit(tables, account, {
@@ -1234,7 +1234,7 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
   }, now);
   return {
     status: 200,
-    body: { ok: true, performed: false, event, task: taskBody(tables, account, task, now) },
+    body: { ok: true, performed: false, event, ...(approvalMode ? { approvalMode } : {}), task: taskBody(tables, account, task, now) },
   };
 }
 
