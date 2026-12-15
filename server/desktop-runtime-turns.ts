@@ -32,6 +32,8 @@ export interface DesktopRuntimeHost {
 
 interface AwaitingTask {
   taskId: string;
+  assignmentId: string;
+  capability: string;
   action: string;
   text: string;
   /** The existing bot this task was dispatched to, when the assignee is a `bot:<id>` capability. */
@@ -41,6 +43,8 @@ interface AwaitingTask {
 const BOT_REF = /^bot:([A-Za-z0-9._:-]{1,80})$/;
 
 interface GrantRow {
+  capability?: string;
+  expiresAt?: string;
   action?: string;
   resourceScope?: string;
   decisionMode?: string;
@@ -67,18 +71,22 @@ function awaitingFrom(payload: unknown): AwaitingTask[] {
       if (!taskId || (named && named !== taskId) || !companyTaskTurnAllowed(action)) continue;
       const brief = typeof task.brief === "string" ? task.brief.trim() : "";
       const title = typeof task.title === "string" ? task.title.trim() : "";
-      const botId = BOT_REF.exec(typeof task.assigneeRef === "string" ? task.assigneeRef : "")?.[1] ?? "";
-      tasks.push({ taskId, action, text: (brief || title).slice(0, 4000), ...(botId ? { botId } : {}) });
+      const capability = typeof task.assigneeRef === "string" ? task.assigneeRef : "";
+      const botId = BOT_REF.exec(capability)?.[1];
+      if (capability.startsWith("bot:") && !botId) continue;
+      const assignmentId = typeof task.runtimeAssignmentId === "string" ? task.runtimeAssignmentId : "";
+      tasks.push({ taskId, assignmentId, capability, action, text: (brief || title).slice(0, 4000), ...(botId ? { botId } : {}) });
     }
   }
   return tasks;
 }
 
-function approvalFor(grants: GrantRow[], taskId: string, action: string): ApprovalMode {
-  const scope = `tasks/${taskId}.txt`;
+function approvalFor(grants: GrantRow[], task: AwaitingTask): ApprovalMode {
+  const scope = `tasks/${task.taskId}.txt`;
   let found: GrantRow | null = null;
   for (const grant of grants) {
-    if (grant.action !== action || grant.resourceScope !== scope || grant.revokedAt) continue;
+    if (grant.capability !== task.capability || grant.action !== task.action || grant.resourceScope !== scope || grant.revokedAt) continue;
+    if (grant.expiresAt && !(Date.parse(grant.expiresAt) > Date.now())) continue;
     if (!found || String(grant.createdAt) > String(found.createdAt)) found = grant;
   }
   const mode = found?.decisionMode;
@@ -185,7 +193,11 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
     for (const task of tasks) {
       if (host.stopped || !task.text || host.opened.has(task.taskId)) continue;
       const still = awaitingFrom(await readJson(fetchImpl, origin, token, "/api/core-agent"));
-      if (host.stopped || !still.some((row) => row.taskId === task.taskId)) continue;
+      if (host.stopped || desktopSessionToken(host.token()) !== token) break;
+      if (!still.some((row) => row.taskId === task.taskId
+        && row.assignmentId === task.assignmentId && row.capability === task.capability
+        && row.action === task.action && row.text === task.text)) continue;
+      if (task.botId && !host.bots?.().some((bot) => bot.id === task.botId && bot.enabled !== false)) continue;
       host.opened.add(task.taskId);
       opened += 1;
       const integrations = host.integrations?.();
@@ -195,7 +207,7 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
           text: task.text,
           companyTask: { taskId: task.taskId, action: task.action },
           ...(task.botId ? { botId: task.botId } : {}),
-          approvalMode: approvalFor(grants, task.taskId, task.action),
+          approvalMode: approvalFor(grants, task),
           ...(integrations ? { integrations } : {}),
         });
         await reportDesktopTurn(transport, task.taskId, "opened");

@@ -485,11 +485,12 @@ it("reports the desktop's bots and opens a bot-dispatched task on that bot's own
   const desktopToken = paired.body.token;
   const { fetchImpl, seen } = transport(desk);
   const turns = [];
+  let enabled = true;
   const host = {
     token: () => desktopToken,
     payOrigin: ORIGIN,
     fetchImpl,
-    bots: () => [{ id: "bot-7", name: "小七" }],
+    bots: () => [{ id: "bot-7", name: "小七", enabled }],
     sendTurn: async (turn) => { turns.push(turn); },
   };
 
@@ -519,7 +520,17 @@ it("reports the desktop's bots and opens a bot-dispatched task on that bot's own
   expect(dispatched.body.task.status).toBe("verifying");
   expect(dispatched.body.task.assigneeRef).toBe("bot:bot-7");
 
-  turns.length = 0;
+  desk.clock.now += 1000;
+  const otherGrant = await handlePayRequest("POST", "/api/core-agent/grants", {
+    capability: "desktop-runtime", action: "work", resourceScope: `tasks/${desk.first.id}.txt`, decisionMode: "ask",
+  }, desk.auth, desk.clock.now);
+  expect(otherGrant.status).toBe(200);
+
+  enabled = false;
+  await syncDesktopRuntimeTurns(host);
+  expect(turns).toHaveLength(0);
+
+  enabled = true;
   await syncDesktopRuntimeTurns(host);
   expect(turns.length).toBe(1);
   expect(turns[0].botId).toBe("bot-7");
