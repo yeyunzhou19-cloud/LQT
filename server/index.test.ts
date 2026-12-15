@@ -1217,6 +1217,8 @@ beforeAll(async () => {
           : { ok: false, code: "unauthorized" },
     ));
   });
+  ecs = await createAliyunEcsStub();
+  account = await createLingqituAccountStub();
   await new Promise<void>((r) => boatStub.listen(0, "127.0.0.1", r));
   boatStubPort = (boatStub.address() as { port: number }).port;
 
