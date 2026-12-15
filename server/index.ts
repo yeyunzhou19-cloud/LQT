@@ -8994,14 +8994,9 @@ async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<
       // This probe checks identity and account only, without starting billing.
     return { ready: true };
   } catch (error) {
-    const errObj = error as { status?: unknown; providerCode?: unknown };
-    const statusTag = typeof errObj?.status === "number"
-      ? ` (${errObj.status}${typeof errObj?.providerCode === "string" ? ` ${errObj.providerCode}` : ""})`
-      : "";
-    return {
-      ready: false,
-      reason: `The target bot's cloud computer could not be checked${statusTag}: ${redactSecretsInText(error instanceof Error ? error.message : String(error))}`,
-    };
+    const { status, providerCode } = (error ?? {}) as { status?: unknown; providerCode?: unknown };
+    const tag = typeof status === "number" ? ` (${status}${typeof providerCode === "string" ? ` ${providerCode}` : ""})` : "";
+    return { ready: false, reason: `The target bot's cloud computer could not be checked${tag}: ${redactSecretsInText(error instanceof Error ? error.message : String(error))}` };
   }
 }
 const routineRequests = new RoutineRequestService({
