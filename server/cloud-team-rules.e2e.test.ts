@@ -13,6 +13,7 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } 
 import { TEAM_POLICY_ADMIN_PATH, TEAM_POLICY_FILE, teamPolicyFingerprint } from "./cloud-team-policy.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OWNER = { email: "owner@acme.test", role: "owner" as const };
@@ -27,6 +28,9 @@ const admin = {
   version: 0,
 };
 let adminServer: Server, gateway: FakeHttpMcp, relay: Server, broker: BrokerFake, fx: CloudSendFixture, team: CloudTeamFixture;
+let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
+const ACCOUNT_TOKEN = "4".repeat(64);
 let owner = "", ada = "";
 let botId = "", peerId = "";
 
@@ -99,13 +103,17 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
   gateway = await startFakeHttpMcp({ tools: [{ name: "lookup_order", inputSchema: { type: "object", properties: {} } }], callResult: () => ({ content: [{ type: "text", text: "ok" }] }) });
   broker = await startBrokerFake();
+  ecs = await createAliyunEcsStub();
+  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   const relayBase = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
   fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-rules", broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: {
     LINGQITU_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}`,
     LINGQITU_CLOUD_BOAT_URL: `${relayBase}/relay/api/box/v1`, LINGQITU_CLOUD_BOAT_TOKEN: "box_lingqitu_rules",
+    ...ecs.env(), ...account.env(),
   } } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
+  expect((await team.as(owner, "PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN })).status).toBe(200);
   ada = (await team.pair(ADA)).token!;
   const created = await team.as(owner, "POST", "/api/bots", { name: "Scout" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -121,6 +129,8 @@ afterAll(async () => {
   await broker?.close();
   await new Promise((resolve) => adminServer?.close(resolve));
   await new Promise((resolve) => relay?.close(resolve));
+  await account?.close();
+  await ecs?.close();
 });
 
 it("with no rules, everything is as it was and nobody sees a badge; the fetch is signed", async () => {

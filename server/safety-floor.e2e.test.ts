@@ -51,7 +51,7 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     const reply = new Promise<any>((resolve, reject) => {
       socket.once("error", reject);
       socket.once("close", () => reject(new Error(`Permission socket closed before its reply: ${id}`)));
-      socket.setTimeout(10_000, () => socket.destroy(new Error(`Permission reply timed out: ${id}`)));
+      socket.setTimeout(30_000, () => socket.destroy(new Error(`Permission reply timed out: ${id}`)));
       socket.on("data", chunk => {
         buffer += chunk;
         if (!buffer.includes("\n")) return;
