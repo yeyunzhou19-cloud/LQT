@@ -77,6 +77,7 @@ export interface AliyunEcsStub {
   /** The eight LINGQITU_ALIYUN_* vars a spawned server needs to reach this stub. */
   env(): Record<string, string>;
   callsTo(action: string): EcsCall[];
+  /** Restore initial state and cancel requests currently held by gates. */
   reset(): void;
   /** Hold matching requests until released; release also lifts the gate. */
   gateAction(action: string): EcsGate;
@@ -117,7 +118,12 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
   const calls: EcsCall[] = [];
   const hidden = new Set<string>();
   const faults = new Map<string, EcsFault>();
-  const gates = new Map<string, { enteredResolve(): void; wait: Promise<void> }>();
+  const gates = new Map<string, { enteredResolve(): void; wait: Promise<boolean>; finish(allowed: boolean): void }>();
+  let closing = false;
+  function cancelGates(): void {
+    for (const gate of gates.values()) gate.finish(false);
+    gates.clear();
+  }
   const describes = new Map<string, number>();
   const invocations = new Map<string, { result: EcsCommandResult; pollsLeft: number }>();
   let instanceSeq = 0;
@@ -171,7 +177,10 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
       const gate = gates.get(action);
       if (gate) {
         gate.enteredResolve();
-        await gate.wait;
+        if (!(await gate.wait)) {
+          if (!res.destroyed) error(res, 503, "StubReset", "the request was cancelled by fixture reset or close");
+          return;
+        }
       }
       const fault = faults.get(action);
       if (fault) {
@@ -255,21 +264,31 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
     }),
     callsTo: (action) => calls.filter((call) => call.action === action),
     reset: () => {
+      cancelGates();
       calls.length = 0;
+      instances.clear();
+      hidden.clear();
+      faults.clear();
       describes.clear();
       invocations.clear();
+      instanceSeq = 0;
+      invokeSeq = 0;
     },
     gateAction: (action) => {
+      if (closing) throw new Error("the ECS stub is closing");
+      if (gates.has(action)) throw new Error(`an active gate already exists for ${action}`);
       let enteredResolve!: () => void;
-      let release!: () => void;
+      let finish!: (allowed: boolean) => void;
       const entered = new Promise<void>((resolve) => { enteredResolve = resolve; });
-      const wait = new Promise<void>((resolve) => { release = resolve; });
-      gates.set(action, { enteredResolve, wait });
+      const wait = new Promise<boolean>((resolve) => { finish = resolve; });
+      const gate = { enteredResolve, wait, finish };
+      gates.set(action, gate);
       return {
         entered,
         release: () => {
+          if (gates.get(action) !== gate) return;
           gates.delete(action);
-          release();
+          finish(true);
         },
       };
     },
@@ -280,8 +299,12 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
     hideInstance: (name) => void hidden.add(name),
     showInstance: (name) => void hidden.delete(name),
     close: () => {
-      server.closeAllConnections();
-      return new Promise((resolve) => server.close(() => resolve()));
+      closing = true;
+      cancelGates();
+      return new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
     },
   };
 }
@@ -313,7 +336,7 @@ export interface LingqituAccountStub {
   turns: number;
   /** LINGQITU_PAY_ORIGIN for a spawned server. */
   env(): Record<string, string>;
-  /** Adds or replaces an endpoint, for flows beyond sign-in/quota (orders, routines…). */
+  /** Adds or replaces an authenticated extra endpoint; built-in routes take precedence. */
   route(method: string, path: string, handler: (body: unknown) => { status?: number; body: unknown }): void;
   reset(): void;
   close(): Promise<void>;
@@ -356,6 +379,7 @@ export async function createLingqituAccountStub(options: LingqituAccountStubOpti
       }
       const handler = extra.get(`${method} ${path}`);
       if (handler) {
+        if (!signedIn) return send(401, { ok: false, message: "sign in first" });
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk as Buffer);
         let body: unknown = null;
@@ -381,7 +405,12 @@ export async function createLingqituAccountStub(options: LingqituAccountStubOpti
     set turns(value: number) { stub.turns = value; },
     env: () => ({ LINGQITU_PAY_ORIGIN: `http://127.0.0.1:${port}` }),
     route: (method, path, handler) => void extra.set(`${method} ${path}`, handler),
-    reset: () => { calls.length = 0; },
+    reset: () => {
+      calls.length = 0;
+      extra.clear();
+      stub.accountId = options.accountId ?? "acct_stub";
+      stub.turns = options.turns ?? 0;
+    },
     close: () => {
       server.closeAllConnections();
       return new Promise((resolve) => server.close(() => resolve()));
