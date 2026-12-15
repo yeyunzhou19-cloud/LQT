@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { spawnWithSecrets } from "./cloud-home-start.ts";
 import { cloudPairingSignature } from "./cloud-home.ts";
+import { createAliyunEcsStub, type AliyunEcsStub } from "./testing/aliyun-ecs-stub.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { markLeftBehind } from "./testing/cloud-left-behind.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -26,6 +27,7 @@ let dataDir = "";
 let base = "";
 let child: ChildProcess;
 let log = "";
+let ecs: AliyunEcsStub;
 let owner = "";
 let boot: () => Promise<void> = async () => {};
 let lending = true;
@@ -94,6 +96,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     ...Object.fromEntries(["codex", "cursor", "githubCopilot", "openaiCompat", "qwen", "hermes", "pi"].map((id) => [id, { driver: "not-a-real-driver" }])),
     claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: claude } },
   } }));
+  ecs = await createAliyunEcsStub();
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
   const offline = `data:text/javascript,${encodeURIComponent('const real = globalThis.fetch; globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response("offline fixture", { status: 503 });')}`;
@@ -102,7 +105,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: dataDir, LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
       LINGQITU_CLOUD_ROLE: "home", LINGQITU_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", LINGQITU_CLOUD_ADMIN_URL: "https://cloud.example.test",
-      LINGQITU_PUBLIC_URL: `https://${HOST}`, LINGQITU_CLOUD_BOAT_URL: "https://cloud.example.test/api/cloud/services/boat/api/box/v1",
+      LINGQITU_PUBLIC_URL: `https://${HOST}`, ...ecs.env,
       LINGQITU_CLOUD_SECRETS_FD: "3",
     }, { LINGQITU_CLOUD_BOOTSTRAP_SECRET: secret, LINGQITU_CLOUD_BOAT_TOKEN: `box_lingqitu_${randomBytes(32).toString("base64url")}` }, undefined, true);
     for (const stream of [child.stdout, child.stderr]) stream?.on("data", (chunk) => { log += chunk; });
@@ -122,6 +125,7 @@ afterAll(async () => {
   lending = false;
   for (const proxy of proxies) proxy.kill();
   if (child) await waitForExit(child, { signal: "SIGTERM" });
+  await ecs?.close();
   if (home) await removeTempDir(home);
 });
 
