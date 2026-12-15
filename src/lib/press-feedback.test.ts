@@ -89,3 +89,36 @@ describe("press feedback events", () => {
     window.close();
   });
 });
+
+describe("press feedback cleanup", () => {
+  it("clears press feedback when capture, focus, or visibility is lost, and on uninstall", () => {
+    const window = new Window();
+    const document = window.document;
+    document.body.innerHTML = '<button id="go">Go</button>';
+    const stopListening = installPressFeedback(document as unknown as Document);
+    const go = document.querySelector("#go")!;
+    const press = () => {
+      go.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      expect(go.getAttribute("data-pressing")).toBe("true");
+    };
+    press();
+    go.dispatchEvent(new window.Event("lostpointercapture", { bubbles: true }));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    press();
+    window.dispatchEvent(new window.Event("blur"));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    press();
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    expect(go.getAttribute("data-pressing")).toBe("true");
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    press();
+    stopListening();
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    go.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    window.close();
+  });
+});
