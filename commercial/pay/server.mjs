@@ -972,7 +972,7 @@ function manualCatalog(record) {
  * catalog id; the reply then carries that catalog's display name. Any other
  * model is refused after the payment gate. Screen and operation fields on the
  * body are not forwarded. */
-export async function handleDomesticChat(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch } = {}) {
+export async function handleDomesticChat(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch, signal, onDelta } = {}) {
   const record = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   if (method === "GET" && path === "/api/conversations") {
     const signed = signedUser(authorization);
@@ -1025,7 +1025,7 @@ export async function handleDomesticChat(method, path, body, authorization, now 
   const messages = [...opened.messages, { role: "user", content: prompt }];
   let result = null;
   try {
-    result = await routeLk666Chat({ messages, ...(manual.id ? { model: manual.id } : {}) }, env, fetchImpl);
+    result = await routeLk666Chat({ messages, ...(manual.id ? { model: manual.id } : {}), ...(typeof onDelta === "function" ? { stream: true } : {}) }, env, fetchImpl, signal, onDelta);
   } catch {
     result = null;
   }
@@ -1673,6 +1673,51 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
       env,
       pass: typeof passHeader === "string" ? passHeader : "",
     });
+    if (!result && request.method === "POST" && url.pathname === "/api/chat" && /(?:^|,)\s*text\/event-stream(?:\s*;[^,]*)?(?:,|$)/i.test(String(request.headers.accept ?? ""))) {
+      const abort = new AbortController();
+      const disconnected = () => abort.abort();
+      response.once("close", disconnected);
+      let started = false;
+      const frame = (event, data) => {
+        if (abort.signal.aborted || response.destroyed || response.writableEnded) throw new Error("chat disconnected");
+        if (!started) {
+          response.writeHead(200, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-store, no-transform",
+            "x-accel-buffering": "no",
+            ...cors,
+          });
+          started = true;
+        }
+        response.write("event: " + event + "\n" + "data: " + JSON.stringify(data) + "\n\n");
+      };
+      try {
+        const chat = await handleDomesticChat("POST", url.pathname, body, request.headers.authorization, now, {
+          env, signal: abort.signal, onDelta: (text) => frame("delta", { text }),
+        });
+        await store.write(paySnapshot());
+        if (!abort.signal.aborted && !response.destroyed) {
+          if (started || chat.status === 200) {
+            frame("result", { status: chat.status, body: chat.body });
+            response.end();
+          } else {
+            response.writeHead(chat.status, { "content-type": "application/json; charset=utf-8", ...cors });
+            response.end(JSON.stringify(chat.body));
+          }
+        }
+      } catch {
+        if (!response.destroyed && !response.writableEnded) {
+          if (started) response.destroy();
+          else {
+            response.writeHead(502, { "content-type": "application/json; charset=utf-8", ...cors });
+            response.end(JSON.stringify({ ok: false, message: LK666_CHAT_UNAVAILABLE }));
+          }
+        }
+      } finally {
+        response.removeListener("close", disconnected);
+      }
+      return;
+    }
     result ??= await handleDomesticChat(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { env });
     result ??= await handleDomesticVideo(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { media });
     result ??= await handlePayRequest(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
