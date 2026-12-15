@@ -5,6 +5,16 @@ export async function readChatStream(body, { protocol, secret = "", onDelta, sig
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let raw = "", pending = "", withheld = "", terminal = false;
   let frame = [], eventName = "";
+  const tools = new Map();
+  function validateTools() {
+    for (const tool of tools.values()) {
+      if (!tool.closed) throw new Error("incomplete tool call");
+      if (tool.json) {
+        const parsed = JSON.parse(tool.json);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid tool input");
+      }
+    }
+  }
   const limit = 8_000_000;
   const check = () => { if (signal?.aborted) throw new Error("stream cancelled"); };
   function emit(chunk, flush = false) {
@@ -45,7 +55,17 @@ export async function readChatStream(body, { protocol, secret = "", onDelta, sig
     raw += "data: " + JSON.stringify(event) + "\n\n";
     if (raw.length > limit) throw new Error("stream too large");
     if (protocol === "anthropic") {
-      if (event.type === "message_stop") terminal = true;
+      if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
+        if (tools.has(event.index)) throw new Error("duplicate tool block");
+        tools.set(event.index, { json: "", closed: false });
+      }
+      if (event.type === "content_block_delta" && event.delta?.type === "input_json_delta") {
+        const tool = tools.get(event.index);
+        if (!tool || tool.closed || typeof event.delta.partial_json !== "string") throw new Error("invalid tool delta");
+        tool.json += event.delta.partial_json;
+      }
+      if (event.type === "content_block_stop" && tools.has(event.index)) tools.get(event.index).closed = true;
+      if (event.type === "message_stop") { validateTools(); terminal = true; }
       if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && typeof event.delta.text === "string") emit(event.delta.text);
     } else {
       const chunk = event.choices?.[0]?.delta?.content;
