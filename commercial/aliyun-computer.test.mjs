@@ -177,3 +177,11 @@ test("a command runs on that instance and is read again until it finishes", asyn
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("provider errors preserve providerCode and providerMessage while keeping user-facing text", async () => {
+  const fetchImpl = async () => new Response(JSON.stringify({ Code: "InvalidInstanceId.NotFound", Message: "instance missing" }), { status: 404 });
+  await assert.rejects(
+    commandOnInstance("i-missing", "echo hi", { env: ENV, fetch: fetchImpl, timeoutMs: 1000 }),
+    (error) => error.code === "provider" && error.message === "云端电脑暂时打不开" && error.providerCode === "InvalidInstanceId.NotFound" && error.providerMessage === "instance missing",
+  );
+});

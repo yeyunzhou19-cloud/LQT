@@ -368,7 +368,7 @@ export class CdpPage implements ActionContext, WaitContext {
   async fillSecret(target: Exclude<Target, Point>, secret: string): Promise<void> {
     this.#ready();
     this.secrets.arm(this.frames, [secret]);
-    await actions.fill(this, target, secret);
+    await actions.fill(this, target, secret, { allowPassword: true });
   }
 
   async type(target: Exclude<Target, Point> | null, text: string): Promise<void> {
