@@ -160,8 +160,9 @@ describe("the keys page", () => {
   it("clears a search that would hide the row a link asks for", async () => {
     page();
     type(host.querySelector<HTMLInputElement>("[data-keys-search]")!, "fish");
-    flushSync(() => { openKeySettings("box"); });
-    await vi.waitFor(() => expect(document.activeElement).toBe(row("box")!.querySelector("[data-key-input]")));
+    expect(rowsShown()).not.toContain("openai");
+    flushSync(() => { openKeySettings("openai"); });
+    await vi.waitFor(() => expect(document.activeElement).toBe(row("openai")!.querySelector("[data-key-input]")));
     expect(host.querySelector<HTMLInputElement>("[data-keys-search]")!.value).toBe("");
   });
 
@@ -190,16 +191,19 @@ describe("the keys page", () => {
   });
 
   it("confirms a key the server checked on save as Connected", async () => {
-    fx.api.mockImplementation(async () => ({ ...fx.config, box: { configured: true, last4: "c3d4" } }));
-    setConfig({ ...fx.config });
+    const key = "ak_fixture_c3d4";
+    fx.api.mockImplementation(async () => ({ ...fx.config, composio: { mode: "self-hosted", configured: true, last4: "c3d4" } }));
     page();
-    flushSync(() => section("computers").querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
-    const input = row("box")!.querySelector<HTMLInputElement>("[data-key-input]")!;
-    type(input, "boat_dummy_fixture_key_c3d4");
+    flushSync(() => section("apps").querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    const input = row("composio")!.querySelector<HTMLInputElement>("[data-key-input]")!;
+    type(input, key);
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await vi.waitFor(() => expect(row("box")!.querySelector("[data-key-masked]")?.textContent).toContain("••••••••c3d4"));
-    expect(row("box")!.textContent).toContain("Connected");
+    await vi.waitFor(() => expect(row("composio")!.querySelector("[data-key-masked]")?.textContent).toContain("••••••••c3d4"));
+    expect(row("composio")!.textContent).toContain("Connected");
+    expect(row("composio")!.querySelector("[data-key-input]")).toBeNull();
     expect(fx.api).toHaveBeenCalledOnce();
+    expect(fx.api.mock.calls[0]![0]).toBe("/api/config");
+    expect(JSON.parse(fx.api.mock.calls[0]![1].body)).toEqual({ composio: { apiKey: key } });
   });
 });
 
