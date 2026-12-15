@@ -73,7 +73,7 @@ const localComputerGrant = createLocalComputerGrant({
   log: (line) => console.error(`[cua] ${line}`),
 });
 function launchOpensLocalExecution() {
-  return process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1";
+  return process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1" || process.env.LINGQITU_SMOKE_HARD_DEATH === "1";
 }
 
 let localExecutionSessionOpen = false;

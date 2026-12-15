@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -250,9 +251,18 @@ it("reviews the work it handed on from a report without the Chief's computer, ev
 
 it("keeps the team computer for a report turn, and reports a run that reaches for one that has gone missing", async () => {
   const ACCOUNT_TOKEN = "4".repeat(64);
+  const boatStub = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, sandboxes: [] }));
+    });
+  });
+  await new Promise<void>((resolve) => boatStub.listen(0, "127.0.0.1", resolve));
+  const boatPort = (boatStub.address() as { port: number }).port;
   const ecs = await createAliyunEcsStub();
   const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 4 });
-  const { api, control, file, dump, messages, useCli, incidentsThread, close } = await launch(undefined, undefined, {
+  const { api, control, file, dump, messages, useCli, incidentsThread, close } = await launch(`http://127.0.0.1:${boatPort}`, undefined, {
     ...ecs.env(),
     ...account.env(),
     LINGQITU_CLOUD_BOAT_TOKEN: "box_fixture",
@@ -322,6 +332,7 @@ it("keeps the team computer for a report turn, and reports a run that reaches fo
     await close();
     await account.close();
     await ecs.close();
+    await new Promise<void>((resolve) => boatStub.close(() => resolve()));
   }
 }, 150_000);
 

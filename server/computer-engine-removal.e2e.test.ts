@@ -95,15 +95,15 @@ function install(home: string, aliyunEnv: () => Record<string, string>, accountT
       if (proc.exitCode !== null) throw new Error(`server exited during boot:\n${output}`);
       try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
     }, { timeout: 20_000, interval: 50 }).toBe(true);
-    await api("PUT", "/api/lingqitu/session", { token: accountToken() });
   }
+  const signIn = () => api("PUT", "/api/lingqitu/session", { token: accountToken() });
   async function stop() {
     if (!child) return;
     const proc = child;
     child = null;
     await waitForExit(proc, { signal: "SIGTERM" });
   }
-  return { data, dumpFile, api, send, bots, bot, editSavedBot, editConfig, lines, moveLines, turn, start, stop, log: () => output };
+  return { data, dumpFile, api, send, bots, bot, editSavedBot, editConfig, lines, moveLines, turn, start, stop, signIn, log: () => output };
 }
 
 const claudeEntry = (dumpFile: string) => ({
@@ -132,7 +132,7 @@ describe("removing the Computer engine", () => {
 
   beforeAll(async () => {
     ecs = await createAliyunEcsStub();
-    account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
+    account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   });
   afterAll(async () => {
     for (const server of running) await server.stop();
@@ -234,6 +234,7 @@ describe("removing the Computer engine", () => {
     expect(await server.moveLines(auto.threadId)).toHaveLength(1);
     expect(await server.moveLines(mixedConversation.threadId)).toHaveLength(1);
 
+    await server.signIn();
     const cloudTurn = await server.turn(starter.id, main, "Take a screenshot of the cloud computer.");
     expect(cloudTurn.argv[cloudTurn.argv.indexOf("--model") + 1]).toBe(replacement.model);
     expect(cloudTurn.mcpConfig.mcpServers.computer.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js)$/), "computer"]);

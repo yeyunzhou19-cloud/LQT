@@ -119,7 +119,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     try {
       expect((await client.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "fixture", version: "1" } })).result.serverInfo.name).toBe("lingqitu-computer");
       const listed = (await client.request("tools/list")).result.tools;
-      expect(listed).toHaveLength(13);
+      expect(listed).toHaveLength(14);
       expect(listed.find((tool: { name: string }) => tool.name === "exec").description)
         .toContain("Completion does not automatically resume this turn or notify a delegator");
       const shot = await client.request("tools/call", { name: "screenshot", arguments: {} });

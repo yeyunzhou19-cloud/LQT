@@ -1207,7 +1207,7 @@ beforeAll(async () => {
       res.writeHead(500, { "content-type": "application/json" });
       return res.end(JSON.stringify({ ok: false, message: "fixture outage" }));
     }
-    const ok = req.headers.authorization === "Bearer box_good" || req.headers.authorization === "Bearer box_slow";
+    const ok = req.headers.authorization === "Bearer box_fixture_good" || req.headers.authorization === "Bearer box_slow";
     const directBoatRead = /^\/sandboxes\/bx_[23456789abcdefghjkmnpqrstuvwxyz]{8}$/.test(req.url ?? "");
     res.writeHead(ok && directBoatRead ? 404 : ok ? 200 : 401, { "content-type": "application/json" });
     res.end(JSON.stringify(
@@ -1219,7 +1219,7 @@ beforeAll(async () => {
     ));
   });
   ecs = await createAliyunEcsStub();
-  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
+  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   await new Promise<void>((r) => boatStub.listen(0, "127.0.0.1", r));
   boatStubPort = (boatStub.address() as { port: number }).port;
 
@@ -7972,14 +7972,14 @@ describe("harness HTTP API", () => {
     const before = await api("GET", "/api/config");
     expect(before.body.box).toEqual({ configured: true });
 
-    const put = await api("PUT", "/api/config", { box: { token: "box_good" } });
+    const put = await api("PUT", "/api/config", { box: { token: "box_fixture_good" } });
     expect(put.status).toBe(200);
     expect(put.body.box).toEqual({ configured: true, last4: "good" });
-    expect(JSON.stringify(put.body)).not.toContain("box_good");
+    expect(JSON.stringify(put.body)).not.toContain("box_fixture_good");
 
     const after = await api("GET", "/api/config");
     expect(after.body.box).toEqual({ configured: true, last4: "good" });
-    expect(JSON.stringify(after.body)).not.toContain("box_good");
+    expect(JSON.stringify(after.body)).not.toContain("box_fixture_good");
 
     const nothing = await api("PUT", "/api/config", {});
     expect(nothing.status).toBe(400);
@@ -8083,7 +8083,7 @@ describe("harness HTTP API", () => {
       const cleared = await api("PUT", "/api/config", { box: { token: "" } });
       expect(cleared.status).toBe(409);
       expect(cleared.body.error).toMatch(/remove.*cloud computers/i);
-      const otherAccount = await api("PUT", "/api/config", { box: { token: "box_good" } });
+      const otherAccount = await api("PUT", "/api/config", { box: { token: "box_fixture_good" } });
       expect(otherAccount.status).toBe(409);
       expect(otherAccount.body.error).toMatch(/remove.*cloud computers/i);
 
@@ -8119,7 +8119,7 @@ describe("harness HTTP API", () => {
       }
       managedBoatRejectedTokens.add("Bearer box_route");
       if (provisioned) {
-        expect((await api("PUT", "/api/config", { box: { token: "box_good" } })).status).toBe(409);
+        expect((await api("PUT", "/api/config", { box: { token: "box_fixture_good" } })).status).toBe(409);
       }
       managedBoatRejectedTokens.add("Bearer box_route_rotated");
       expect((await api("PUT", "/api/config", { box: { token: "box_route_rotated" } })).status).toBe(400);
@@ -8315,7 +8315,7 @@ describe("harness HTTP API", () => {
       await expect.poll(() => boatRouteCalls.some(
         (call) => call.method === "PATCH" && call.path === `/sandboxes/${managedBoatCreateId}`,
       )).toBe(true);
-      const racedChange = await api("PUT", "/api/config", { box: { token: "box_good" } });
+      const racedChange = await api("PUT", "/api/config", { box: { token: "box_fixture_good" } });
       expect(racedChange.status).toBe(409);
       expect(racedChange.body.error).toMatch(/cloud computer actions/i);
       expect((await provisioning).status).toBe(200);

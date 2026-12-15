@@ -306,7 +306,7 @@ try {
         `Linux release did not fail closed: ${JSON.stringify(initialCapabilities.localComputer)}`,
       );
     }
-  } else if (!hardDeath) {
+  } else {
     if (!initialCapabilities.localComputer.available) {
       throw new Error(
         `initial Linux CUA runtime was not ready: ${JSON.stringify(initialCapabilities.localComputer)}`,

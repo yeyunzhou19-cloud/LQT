@@ -13,7 +13,7 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
     },
   });
   const ACCOUNT_TOKEN = "a".repeat(64);
-  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   const upstream = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://fixture").pathname;
     let raw = ""; for await (const part of req) raw += part;
