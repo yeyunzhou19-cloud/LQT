@@ -42,6 +42,12 @@ function attribute(tag: string, name: string): string {
 const LAYOUT = /^(?:sm:)?(?:w-\S+|flex-1|shrink-0|hidden|font-mono|max-w-\S+|min-w-\S+|m[trblxy]?-\S+)$/;
 
 describe("dropdowns", () => {
+  it("keeps a visible focus ring when an invalid select retains its error border", () => {
+    const source = readFileSync(join(src, "components", "Select.tsx"), "utf8");
+    expect(source).toContain("aria-[invalid=true]:focus-visible:ring-[1.5px]");
+    expect(source).toContain("aria-[invalid=true]:focus-visible:ring-focus");
+  });
+
   it("use <Select> rather than a native <select>", () => {
     const raw = tags.filter(({ native, file, text }) => native && file !== join("components", "Select.tsx")
       // An invisible <select> laid over a custom button shows no arrow to align.
