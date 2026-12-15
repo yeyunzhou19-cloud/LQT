@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { LogOut } from "lucide-react";
 import { useBottomFollowResize, BOTTOM_FOLLOW_THRESHOLD } from "@/lib/bottom-follow";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { JumpToLatestButton } from "./JumpToLatestButton";
 import {
   fetchLingqituBoard,
@@ -772,11 +773,11 @@ export function LingqituModelNote() {
         }}>
       <div ref={transcriptRef} className="space-y-3">
         {turns.map((turn, index) => (
-          <p key={`${turn.role}-${index}`} className={turn.role === "user" ? "text-right text-[14px]" : "text-[14px] text-ink-secondary"}>
-            {turn.content}
-          </p>
+          <div key={`${turn.role}-${index}`} className={turn.role === "user" ? "whitespace-pre-wrap text-right text-[14px]" : "text-[14px] text-ink-secondary"}>
+            {turn.role === "assistant" ? <ChatMarkdown text={turn.content} /> : turn.content}
+          </div>
         ))}
-        {partial && <p className="whitespace-pre-wrap text-[14px] text-ink-secondary">{partial}</p>}
+        {partial && <div className="text-[14px] text-ink-secondary"><ChatMarkdown text={partial} /></div>}
         {note && <p role="status" className="text-[13px] text-danger">{note}</p>}
       </div>
       </div>

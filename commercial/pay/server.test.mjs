@@ -1754,7 +1754,7 @@ test("a paid account cannot open an own-engine turn, and the key is not stored",
   const own = source.slice(source.indexOf('path === "/api/cloud/engines/turns"'), source.indexOf('path === "/api/cloud/tasks"'));
   assert.equal(own.includes("fetch"), false);
   assert.equal(own.includes("routeLk666Chat"), false);
-  assert.match(source, /await routeLk666Chat\(\{ messages, \.\.\.\(manual\.id \? \{ model: manual\.id \} : \{\}\) \}/);
+  assert.match(source, /await routeLk666Chat\(\{ messages, \.\.\.\(manual\.id \? \{ model: manual\.id \} : \{\}\), \.\.\.\(typeof onDelta === "function" \? \{ stream: true \} : \{\}\) \}, env, fetchImpl, signal, onDelta\)/);
   const secret = "fixture-user-key";
   const created = signUp("own-engine@b.c");
   const authorization = `Bearer ${created.body.token}`;
