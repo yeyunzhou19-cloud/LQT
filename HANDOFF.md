@@ -2,6 +2,13 @@
 
 新的 AI 从这份说明开始。然后再读下面列出的文档。不要从 PRD 反推一套新系统，也不要编造仓库里没有的历史。
 
+## 文档分工
+
+- [README.md](README.md) 是对外产品入口，统一介绍「Core Agent 长期负责一件事」的产品定义，以及现有多 Bot、Harness、桌面和云能力在这一定义下的位置。
+- 本文件是内部开发接手指引，规定阅读顺序、决策状态、调查纪律和文档维护方式，不承担对外功能清单。
+- [仓库地图](docs/REPOSITORY_MAP.md) 只解释目录归属、正式程度和常用入口；模块关系与实现程度仍以源码和产品档案为准。
+- `docs/engineering/ENGINEERING_STATUS_<日期>.md` 是对应日期和提交的历史快照，不是会自动更新的当前状态页。当前事实必须重新对照默认分支。
+
 ## 产品是什么
 
 **【已确认决策】【CONFIRMED】** 灵启途是面向个人用户的通用 Agent。用户可以让自己的 Core Agent「长期负责某件事情」。Core Agent 理解目标，规划，在授权内选择工具和 Runtime，实际执行，用证据验收，并持续跟进。
@@ -11,13 +18,14 @@
 ## 阅读顺序
 
 1. 本文件。
-2. [docs/product/README.md](docs/product/README.md)，看标签和文档维护规则。
-3. [docs/product/GLOSSARY.md](docs/product/GLOSSARY.md)。每个词都分开写产品概念和当前仓库里的实现。
-4. [docs/product/PRODUCT_VISION_AND_DECISIONS.md](docs/product/PRODUCT_VISION_AND_DECISIONS.md) 和 [docs/product/DECISION_LOG.md](docs/product/DECISION_LOG.md)。
-5. [docs/product/OPEN_QUESTIONS.md](docs/product/OPEN_QUESTIONS.md)。这里的问题不能单方面拍板。Goal、Project、Task、Thread 的划分就在其中。
-6. [docs/product/PRD_1.0_AND_ROADMAP.md](docs/product/PRD_1.0_AND_ROADMAP.md)，然后按需要读 Core Agent、记忆、授权、执行标准、架构和界面文档。
-7. [docs/engineering/ENGINEERING_STATUS_2026-12-04.md](docs/engineering/ENGINEERING_STATUS_2026-12-04.md)。它是「当时核对到的代码事实和未完成项」的记录。动手前要再对照当前仓库。提交 `471f0a6d` 不是可靠工程基线。
-8. [docs/engineering/DEVELOPMENT_ROADMAP.md](docs/engineering/DEVELOPMENT_ROADMAP.md)。产品 PRD 只有阶段大纲，详细任务在这里。
+2. [仓库地图](docs/REPOSITORY_MAP.md)，先确认目录归属和常用入口。
+3. [docs/product/README.md](docs/product/README.md)，看标签和文档维护规则。
+4. [docs/product/GLOSSARY.md](docs/product/GLOSSARY.md)。每个词都分开写产品概念和当前仓库里的实现。
+5. [docs/product/PRODUCT_VISION_AND_DECISIONS.md](docs/product/PRODUCT_VISION_AND_DECISIONS.md) 和 [docs/product/DECISION_LOG.md](docs/product/DECISION_LOG.md)。
+6. [docs/product/OPEN_QUESTIONS.md](docs/product/OPEN_QUESTIONS.md)。这里的问题不能单方面拍板。Goal、Project、Task、Thread 的划分就在其中。
+7. [docs/product/PRD_1.0_AND_ROADMAP.md](docs/product/PRD_1.0_AND_ROADMAP.md)，然后按需要读 Core Agent、记忆、授权、执行标准、架构和界面文档。
+8. [docs/engineering/ENGINEERING_STATUS_2026-12-04.md](docs/engineering/ENGINEERING_STATUS_2026-12-04.md)。它是「当时核对到的代码事实和未完成项」的历史快照。动手前要再对照当前仓库。提交 `471f0a6d` 不是可靠工程基线。
+9. [docs/engineering/DEVELOPMENT_ROADMAP.md](docs/engineering/DEVELOPMENT_ROADMAP.md)。产品 PRD 只有阶段大纲，详细任务在这里。
 
 ## 决策状态
 

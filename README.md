@@ -20,8 +20,17 @@
 
 ## Why
 
-lingqitu is a local-first messaging app for AI agents: a roster of bots you chat with, each with its own personality,
-memory of its thread, model, computer, and apps, running on the agents you already have:
+lingqitu is a personal, general-purpose Agent product. You can ask your Core Agent to take long-term responsibility
+for something: understand the goal, plan, choose tools and runtimes within your authorization, execute, verify the
+evidence, and keep following up.
+
+The repository contains two existing implementation layers: the commercial Core Agent layer for accounts, goals,
+memories, dispatch and acceptance, and the local-first harness for bots, threads, models and runtimes. The multi-bot
+messaging interface is part of that foundation, not the whole product definition. Product requirements and delivery
+status are tracked separately in the [product archive](docs/product/README.md); this introduction does not mean every
+long-term capability is already shipped.
+
+The local-first harness already provides:
 
 - **Bring your own agents.** Bots run on the `claude`, `codex`, and `grok` CLIs installed on your own machine
   — your existing logins and subscriptions, no new accounts, no proxy in the middle. Point any engine at a
@@ -32,6 +41,10 @@ memory of its thread, model, computer, and apps, running on the agents you alrea
   safety boundary is currently certified—your own computer, plus 500+ apps through Composio. Host control is
   available on macOS and Ubuntu Xorg after explicit opt-in. Ubuntu Wayland host control remains disabled while
   issue #345 is resolved.
+
+For development, start with [HANDOFF.md](HANDOFF.md) and the [repository map](docs/REPOSITORY_MAP.md). `README.md`
+is the external product entry; `HANDOFF.md` is the internal development handoff, and dated engineering reports are
+historical snapshots rather than live status pages.
 
 ## Features
 
@@ -438,4 +451,3 @@ pairing link; paste it into the desktop app under **＋ → Connect to a
 server**. The short path for each install method (npx, Docker, a service) is
 at the top of [docs/self-hosting.md](docs/self-hosting.md); a server from
 scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
-
