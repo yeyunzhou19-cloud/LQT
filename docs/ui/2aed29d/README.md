@@ -88,7 +88,9 @@ Linux 隔离桌面，Electron 43.7.9 开发模式，1920×1080。使用仓库自
 
 浅色
 
-缺少浅色搜索截图。归档中的 [light-09.png](light-09.png) 与 [light-01.png](light-01.png) 内容相同。
+![搜索 · 浅色补拍](light-09-recapture.png)
+
+原始归档 [light-09.png](light-09.png) 与 [light-01.png](light-01.png) 内容相同，保留原件供核对。
 
 深色
 
@@ -162,7 +164,9 @@ Linux 隔离桌面，Electron 43.7.9 开发模式，1920×1080。使用仓库自
 
 深色
 
-缺少深色通用设置截图。归档中的 [dark-16.png](dark-16.png) 与 [dark-15.png](dark-15.png) 相同，显示用量与账单。
+![通用设置 · 深色补拍](dark-16-recapture.png)
+
+原始归档 [dark-16.png](dark-16.png) 与 [dark-15.png](dark-15.png) 相同，显示用量与账单，保留原件供核对。
 
 ## 电脑设置
 
@@ -214,3 +218,7 @@ Linux 隔离桌面，Electron 43.7.9 开发模式，1920×1080。使用仓库自
 
 ![主题选择 · 深色](dark-21.png)
 
+
+## 补拍环境
+
+两张补拍使用相同源码提交和 Electron 43.7.9，在 Linux 虚拟显示器上以 1920×1080 捕获实际渲染界面。使用独立的测试账号和本地测试引擎，界面语言为英语。复现时在 Daylight 主题点击侧栏搜索，在 Midnight 主题依次打开账号菜单、Settings 和 General。
