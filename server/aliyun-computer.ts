@@ -211,18 +211,19 @@ export async function listManagedBoats(
 ): Promise<ManagedBoatInventory> {
   if (!boatConfigured(cfg)) return { configured: false, available: false, problem: null, instances: [] };
   try {
-    const byAccount = new Map<string, Awaited<ReturnType<typeof findComputer>>>();
+    const seen = new Set<string>();
     const instances = [];
     for (const owner of owners) {
       const accountId = accountOf(owner.botId);
-      if (!byAccount.has(accountId)) byAccount.set(accountId, await findComputer(accountId, { fetch: transport }));
-      const machine = byAccount.get(accountId);
+      if (seen.has(accountId)) continue;
+      seen.add(accountId);
+      const machine = await findComputer(accountId, { fetch: transport });
       if (!machine) continue;
       instances.push({
         boxId: machine.id,
         name: machine.name,
         state: machine.state,
-        ownerBotId: owner.botId,
+        ownerBotId: accountId,
         ownerName: owner.name,
         orphaned: false,
         inUse: owner.inUse,

@@ -5767,7 +5767,7 @@ async function teamComputersPayload(): Promise<TeamComputersPayload> {
     configured: inventory.configured,
     ...(inventory.problem ? { problem: inventory.problem } : {}),
     computers: entries.map(entry => {
-      const machine = inventory.instances.find(instance => instance.ownerBotId === teamComputerOwner(entry.id));
+      const machine = inventory.instances.find(instance => instance.ownerBotId === teamComputerOwner(entry.id) || instance.ownerBotId === computerOwnerForBot(teamComputerOwner(entry.id)));
       return {
         id: entry.id, name: entry.name, section: entry.section,
         held: computerControl.snapshot(teamComputerOwner(entry.id)).held,
@@ -6545,7 +6545,7 @@ bus.subscribe((event: RuntimeEvent) => {
           },
         });
       }
-      if (verdict?.approve && asker && event.requestId) {
+      if ((verdict?.approve || verdict?.source === "safety-floor") && asker && event.requestId) {
         const settled = verdict.approve;
         const instanceId = event.providerInstanceId ?? asker.modelSelection.instanceId; const running = runningTurnEngines.get(event.threadId);
         const instance = running?.instanceId === instanceId ? running : registry.get(instanceId);
@@ -6559,7 +6559,7 @@ bus.subscribe((event: RuntimeEvent) => {
         );
         // Security: a never-list command is denied in place of any automatic allow.
         if (denyAtSafetyFloor({ event, requestId, bot: asker, adapter: instance?.adapter, isCurrent, say: pushMessage,
-          release: () => watchdog.setWaitingOnHuman(event.threadId, false) })) break;
+          release: () => watchdog.setWaitingOnHuman(event.threadId, false) }) || !settled) break;
         // The chip is written only AFTER the provider takes the answer.
         void (async () => {
           const outcome = await deliverFullAccessApproval(instance?.adapter, event.threadId, requestId, event.turnId, isCurrent);

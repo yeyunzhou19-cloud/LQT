@@ -175,13 +175,13 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: "cloud" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Use the hosted desktop."]);
     expect((await control(["wait", "--bot", fenced.id, "--task", fenced.activeTaskId, "--timeout", "30"])).status).toBe("failed");
-    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: The cloud desktop couldn't start Fenced fixture's desktop: 云端电脑暂时打不开. Try again.");
+    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Cloud desktops can't start right now. It isn't anything you did. Try again.");
     const failedRow = (await apiOk("GET", `/api/threads/${fenced.activeTaskId}/messages?limit=30`)).messages
       .filter((message: any) => message.kind !== "digest").at(-1);
-    expect(failedRow.tool.place).toEqual({ state: "cc-provider", params: { bot: "Fenced fixture", words: "云端电脑暂时打不开." }, source: "works-on" });
+    expect(failedRow.tool.place).toEqual({ state: "cc-unavailable", params: { bot: "Fenced fixture" }, source: "works-on" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Try the hosted desktop again."]);
     expect((await control(["wait", "--bot", fenced.id, "--task", fenced.activeTaskId, "--timeout", "30"])).status).toBe("failed");
-    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: The cloud desktop couldn't start Fenced fixture's desktop: 云端电脑暂时打不开. Try again.");
+    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Cloud desktops can't start right now. It isn't anything you did. Try again.");
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: null });
     const callsBeforeFencedAuto = ecs.calls.length;
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "what is 2+2?"]);

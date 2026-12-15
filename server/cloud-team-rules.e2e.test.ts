@@ -235,8 +235,16 @@ it("a connected app the rules don't allow: its tools and its sign-in are refused
   const signIn = await team.as(owner, "POST", "/api/connectors/slack/authorize", {});
   expect([signIn.status, signIn.body.code]).toEqual([403, "managed_policy"]);
   await rules(null);
-  await team.as(owner, "PATCH", `/api/bots/${botId}/tasks/${thread.body.task.threadId}`, { approvalMode: "full" });
-  expect(await call("SLACK_SEND_MESSAGE")).not.toContain("Acme does not allow");
+  const lifted = call("SLACK_SEND_MESSAGE");
+  const card = await expect.poll(async () => {
+    const res = await team.as(owner, "GET", `/api/threads/${thread.body.task.threadId}/messages?limit=30`);
+    return (res.body.messages ?? []).find((m: any) => m.card?.outboundRequest?.tool === "SLACK_SEND_MESSAGE" && !m.card?.answered)?.card ?? null;
+  }, { timeout: 15_000 }).toBeTruthy().then(async () => {
+    const res = await team.as(owner, "GET", `/api/threads/${thread.body.task.threadId}/messages?limit=30`);
+    return (res.body.messages ?? []).find((m: any) => m.card?.outboundRequest?.tool === "SLACK_SEND_MESSAGE" && !m.card?.answered).card;
+  });
+  await team.as(owner, "POST", `/api/threads/${thread.body.task.threadId}/respond`, { requestId: card.requestId, behavior: "allow" });
+  expect(await lifted).not.toContain("Acme does not allow");
 }, hostTimeout(60_000));
 
 it("a blocked cloud desktop is refused for a chat turn and a routine; a lent computer is refused too; both lift", async () => {
