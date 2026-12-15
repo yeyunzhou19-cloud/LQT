@@ -248,10 +248,10 @@
         <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能提交视频。对话使用公司提供的模型。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
         <p class="quiet surface-mobile">手机浏览器和网页用的是同一个账号。对话和云电脑都直接发给国内。</p>
         <div id="package-list" aria-label="套餐">
-          <div class="plan" aria-label="购买尚未开放，70 元，70 次对话"><b>70 元</b><span>70 次对话</span></div>
-          <div class="plan" aria-label="购买尚未开放，140 元，140 次对话"><b>140 元</b><span>140 次对话</span></div>
-          <div class="plan" aria-label="购买尚未开放，700 元，700 次对话"><b>700 元</b><span>700 次对话</span></div>
-          <div class="plan" aria-label="购买尚未开放，1400 元，1400 次对话"><b>1400 元</b><span>1400 次对话</span></div>
+          <div class="plan" aria-label="购买尚未开放，70 元，70 点额度"><b>70 元</b><span>70 点额度</span></div>
+          <div class="plan" aria-label="购买尚未开放，140 元，140 点额度"><b>140 元</b><span>140 点额度</span></div>
+          <div class="plan" aria-label="购买尚未开放，700 元，700 点额度"><b>700 元</b><span>700 点额度</span></div>
+          <div class="plan" aria-label="购买尚未开放，1400 元，1400 点额度"><b>1400 元</b><span>1400 点额度</span></div>
         </div>
         <p class="note" id="pay-note" role="status">购买尚未开放。</p>
       </section>
@@ -296,7 +296,7 @@
             </div>
             <button class="ghost" id="refresh-pay" type="button">查看是否已支付</button>
           </div>
-          <p class="empty-quota" id="empty-quota" hidden>还没有可用的对话次数。购买尚未开放。</p>
+          <p class="empty-quota" id="empty-quota" hidden>还没有可用额度。购买尚未开放。</p>
         </section>
 
         <section class="card section" id="computer" hidden aria-label="云电脑">
@@ -614,6 +614,7 @@
         token = ""
         userId = ""
         board = null
+        clearQuota()
         clearChat()
         resetGoalForm()
         goalTree = null
@@ -646,6 +647,7 @@
         gate.hidden = true
         desk.hidden = false
         logout.hidden = false
+        paintQuotaLoading()
         await loadMe()
         await loadPackages()
         await refreshPay()
@@ -681,7 +683,7 @@
           const price = document.createElement("b")
           price.textContent = String(Number(item.amount) || item.amount || "") + " 元"
           const count = document.createElement("span")
-          count.textContent = turns === null ? String(item.title || item.id) : turns + " 次对话"
+          count.textContent = turns === null ? String(item.title || item.id) : turns + " 点额度"
           card.append(price, count)
           card.setAttribute("aria-label", (open ? "购买 " : "购买尚未开放，") + price.textContent + "，" + count.textContent)
           if (open) card.addEventListener("click", () => { void buy(item.id) })
@@ -745,6 +747,7 @@
         const result = await getJson(ends.pay + "/api/board", token)
         if (!result || result.ok !== true) {
           if (result && result.ok === false) chatNote.textContent = messageOf(result)
+          paintQuotaError(result && result.ok === false ? messageOf(result) : "")
           applyGate()
           return
         }
@@ -752,12 +755,31 @@
         paintQuota(result)
       }
 
+      function paintQuotaLoading() {
+        document.querySelector("#turns-left").textContent = "…"
+        document.querySelector("#quota").textContent = ""
+        document.querySelector("#empty-quota").hidden = true
+      }
+
+      function clearQuota() {
+        document.querySelector("#turns-left").textContent = "–"
+        document.querySelector("#quota").textContent = ""
+        document.querySelector("#empty-quota").hidden = true
+      }
+
+      // A failed read is not a zero balance: keep a known number, otherwise show "–", and say the read failed.
+      function paintQuotaError(message) {
+        if (!board) document.querySelector("#turns-left").textContent = "–"
+        document.querySelector("#quota").textContent = message || "网络异常，暂时读不到额度。"
+        document.querySelector("#empty-quota").hidden = true
+      }
+
       function paintQuota(result) {
         const { turns } = quotaOf(result)
         const big = document.querySelector("#turns-left")
         big.textContent = turns === undefined ? "–" : String(turns)
         const unit = document.createElement("small")
-        unit.textContent = "次对话"
+        unit.textContent = "点额度"
         if (turns !== undefined) big.append(unit)
         document.querySelector("#quota").textContent = quotaLine(result)
         document.querySelector("#empty-quota").hidden = turns !== 0
