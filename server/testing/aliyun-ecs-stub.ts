@@ -81,6 +81,8 @@ export interface AliyunEcsStub {
   reset(): void;
   /** Hold matching requests until released; release also lifts the gate. */
   gateAction(action: string): EcsGate;
+  /** Drop the next matching requests before responding. */
+  dropRequests(action: string, count: number): void;
   /** Force an action to fail until cleared with `failAction(action, null)`. */
   failAction(action: string, fault: EcsFault | null): void;
   /** DescribeInstances stops returning the instance without deleting it. */
@@ -118,6 +120,7 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
   const calls: EcsCall[] = [];
   const hidden = new Set<string>();
   const faults = new Map<string, EcsFault>();
+  const dropped = new Map<string, number>();
   const gates = new Map<string, { enteredResolve(): void; wait: Promise<boolean>; finish(allowed: boolean): void }>();
   let closing = false;
   function cancelGates(): void {
@@ -173,6 +176,12 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
 
       if (options.accessKeySecret !== undefined && !signatureMatches(method, params, options.accessKeySecret)) {
         return error(res, 403, "SignatureDoesNotMatch", "the request signature does not conform to Aliyun standards");
+      }
+      const dropCount = dropped.get(action) ?? 0;
+      if (dropCount > 0) {
+        dropped.set(action, dropCount - 1);
+        req.socket.destroy();
+        return;
       }
       const gate = gates.get(action);
       if (gate) {
@@ -269,6 +278,7 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
       instances.clear();
       hidden.clear();
       faults.clear();
+      dropped.clear();
       describes.clear();
       invocations.clear();
       instanceSeq = 0;
@@ -292,6 +302,7 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
         },
       };
     },
+    dropRequests: (action, count) => { dropped.set(action, count); },
     failAction: (action, fault) => {
       if (fault) faults.set(action, fault);
       else faults.delete(action);
