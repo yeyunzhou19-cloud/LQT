@@ -108,7 +108,6 @@ beforeAll(async () => {
   team = fx.team!;
   writeFileSync(join(team.home, "reply.txt"), FINISHED);
   owner = (await team.pair({ email: "owner@acme.test", role: "owner" })).token!;
-  expect((await team.as(owner, "PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN })).status).toBe(200);
   botId = (await team.as(owner, "POST", "/api/bots", { name: "Scout" })).body.bot.id;
   expect((await team.as(owner, "POST", "/api/bots", { name: "Helper" })).status).toBe(201);
   teamUser = broker.userFor(broker.installationIds().filter((id) => id !== fx.desktopInstallation?.id && broker.actingUser(id) === broker.userFor(id)).at(-1)!);
@@ -187,6 +186,7 @@ it("a connected-app tool is refused from the moment the rule lands, mid-turn, an
 
 it("a computer it has not claimed yet is refused from the moment the rule lands: the turn stops there, in the rule's words", async () => {
   const refusal = "Acme does not allow bots to use cloud computers. Ask a team admin.";
+  expect((await team.as(owner, "PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN })).status).toBe(200);
   expect((await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: "cloud" })).status).toBe(200);
   try {
     const { launched, words } = await ruleLandsMidTurn({ allowedComputers: ["vps"] }, [WAIT, { name: "screenshot", server: "computer", input: {} }], "uses a computer", { ended: refusal });
@@ -195,5 +195,6 @@ it("a computer it has not claimed yet is refused from the moment the rule lands:
     expect(words).not.toContain(FINISHED);
   } finally {
     expect((await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: null })).status).toBe(200);
+    await team.as(owner, "DELETE", "/api/lingqitu/session");
   }
 }, hostTimeout(120_000));

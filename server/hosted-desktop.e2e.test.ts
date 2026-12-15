@@ -171,6 +171,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
 
     ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
     const { bot: fenced } = await control(["new-bot", "--name", "Fenced fixture"]);
+    await control(["set-model", "--bot", fenced.id, "--instance", "claude", "--model", model]);
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: "cloud" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Use the hosted desktop."]);
     expect((await control(["wait", "--bot", fenced.id, "--task", fenced.activeTaskId, "--timeout", "30"])).status).toBe("failed");

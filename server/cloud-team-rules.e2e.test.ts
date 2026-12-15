@@ -113,7 +113,6 @@ beforeAll(async () => {
   } } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
-  expect((await team.as(owner, "PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN })).status).toBe(200);
   ada = (await team.pair(ADA)).token!;
   const created = await team.as(owner, "POST", "/api/bots", { name: "Scout" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -240,6 +239,8 @@ it("a connected app the rules don't allow: its tools and its sign-in are refused
 }, hostTimeout(60_000));
 
 it("a blocked cloud desktop is refused for a chat turn and a routine; a lent computer is refused too; both lift", async () => {
+  expect((await team.as(owner, "PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN })).status).toBe(200);
+  try {
   const setComputer = await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: "cloud" });
   expect(setComputer.status, JSON.stringify(setComputer.body)).toBe(200);
   await rules({ allowedComputers: ["vps"] });
@@ -258,6 +259,7 @@ it("a blocked cloud desktop is refused for a chat turn and a routine; a lent com
   const after = await dumped(owner, "computer allowed again", () => engineRan());
   expect(after.messages).not.toMatch(/Acme does not allow/);
   expect((await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: null })).status).toBe(200);
+  } finally { await team.as(owner, "DELETE", "/api/lingqitu/session"); }
 }, hostTimeout(180_000));
 
 it("remote access off refuses a phone code and signs phones out, while every member's app still pairs; it lifts", async () => {
