@@ -13,7 +13,11 @@ big changes should have an issue agreeing on the approach before code.
 
 ## Screenshots (UI changes)
 
-<!-- before/after images; video for anything animated -->
+UI changes require real before and after screenshots for each affected view in light and dark modes at 1920×1080. Include both commit SHAs and reproduction steps. Remove sensitive data and include a recording for motion changes. No generated mockups.
+
+| View and theme | Before | After |
+| --- | --- | --- |
+| | | |
 
 ## Checklist
 
