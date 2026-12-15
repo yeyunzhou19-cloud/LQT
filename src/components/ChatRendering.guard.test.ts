@@ -17,4 +17,12 @@ describe("chat rendering freshness contract", () => {
     expect(markdown).toContain("setResult({ code, epoch: skinEpoch, svg: out.svg, error: null })");
     expect(markdown).toContain("setResult({ code, epoch: skinEpoch, svg: null, error:");
   });
+  it("uses exact source identities instead of short hashes and counts cache keys toward limits", () => {
+    expect(codeBlock).toContain("JSON.stringify([lang, code])");
+    expect(markdown).toContain("JSON.stringify([scheme, code])");
+    expect(codeBlock).toContain("key.length + html.length > HIGHLIGHT_CACHE_MAX_CHARS");
+    expect(codeBlock).toContain("cachedKey.length + cached.length");
+    expect(markdown).toContain("key.length + out.svg.length <= MERMAID_CACHE_MAX_CHARS");
+    expect(markdown).toContain("cachedKey.length + cachedSvg.length");
+  });
 });
