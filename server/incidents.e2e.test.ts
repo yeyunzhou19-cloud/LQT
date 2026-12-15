@@ -251,17 +251,27 @@ it("reviews the work it handed on from a report without the Chief's computer, ev
 
 it("keeps the team computer for a report turn, and reports a run that reaches for one that has gone missing", async () => {
   const ACCOUNT_TOKEN = "4".repeat(64);
+  let listingHold: { markEntered: () => void; wait: Promise<void> } | null = null;
   const boatStub = createServer((req, res) => {
     req.resume();
     req.on("end", () => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, sandboxes: [] }));
+      const finish = () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, sandboxes: [] }));
+      };
+      if (listingHold && req.method === "GET" && (req.url ?? "").startsWith("/sandboxes")) {
+        const hold = listingHold;
+        hold.markEntered();
+        void hold.wait.then(finish);
+        return;
+      }
+      finish();
     });
   });
   await new Promise<void>((resolve) => boatStub.listen(0, "127.0.0.1", resolve));
   const boatPort = (boatStub.address() as { port: number }).port;
   const ecs = await createAliyunEcsStub();
-  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 4 });
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 20 });
   const { api, control, file, dump, messages, useCli, incidentsThread, close } = await launch(`http://127.0.0.1:${boatPort}`, undefined, {
     ...ecs.env(),
     ...account.env(),
@@ -292,7 +302,13 @@ it("keeps the team computer for a report turn, and reports a run that reaches fo
     writeFileSync(file(incidents, "gate"), "finish");
     expect((await control(["wait", "--bot", chief.id, "--task", incidents, "--timeout", "30"])).status).toBe("settled");
 
-    const listingGate = ecs.gateAction("DescribeInstances");
+    await api("PUT", "/api/config", { box: { token: "box_fixture_initial" } });
+    let markEntered!: () => void;
+    let releaseListing!: () => void;
+    const enteredPromise = new Promise<void>((resolve) => { markEntered = resolve; });
+    const waitPromise = new Promise<void>((resolve) => { releaseListing = resolve; });
+    listingHold = { markEntered, wait: waitPromise };
+    const listingGate = { entered: enteredPromise, release: () => { listingHold = null; releaseListing(); } };
     const changing = api("PUT", "/api/config", { box: { token: "box_rotated_fixture" } });
     await listingGate.entered;
     await control(["send", "--bot", team.ben.id, "--text", "Draft the vendor letter."]);
