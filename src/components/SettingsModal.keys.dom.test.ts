@@ -12,7 +12,7 @@ const fx = vi.hoisted(() => ({
   config: {} as Record<string, unknown>,
   listeners: new Set<() => void>(),
   dispatch: vi.fn(),
-  api: vi.fn(async () => null),
+  api: vi.fn(async (..._args: unknown[]) => null),
 }));
 const { marker } = vi.hoisted(() => ({ marker: (name: string) => () => `MARKER:${name};` }));
 
