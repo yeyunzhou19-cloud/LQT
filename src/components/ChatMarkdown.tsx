@@ -194,10 +194,14 @@ const MERMAID_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "SF UI Text", 
 export function MermaidDiagram({ code }: MermaidDiagramProps) {
   const frame = useRef<HTMLDivElement | null>(null);
   const [skinEpoch, setSkinEpoch] = useState(0);
-  const [svg, setSvg] = useState<string | null>(() =>
-    mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code)) ?? null);
+  const [result, setResult] = useState<{ code: string; epoch: number; svg: string | null; error: string | null } | null>(() => {
+    const cached = mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code));
+    return cached ? { code, epoch: 0, svg: cached, error: null } : null;
+  });
+  const current = result?.code === code && result.epoch === skinEpoch ? result : null;
+  const svg = current?.svg ?? null;
+  const error = current?.error ?? null;
   const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
-  const [error, setError] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
   const { state: copied, copy } = useCopyFeedback(code);
   const simple = !useAdvancedMode();
@@ -214,8 +218,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
     const key = mermaidKey(scheme, code);
     const cached = mermaidCache.get(key);
     if (cached) {
-      setSvg(cached);
-      setError(null);
+      setResult({ code, epoch: skinEpoch, svg: cached, error: null });
       return;
     }
     let alive = true;
@@ -238,13 +241,12 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
           if (first) mermaidCache.delete(first);
         }
         mermaidCache.set(key, out.svg);
-        setSvg(out.svg);
-        setError(null);
+        setResult({ code, epoch: skinEpoch, svg: out.svg, error: null });
       })
       .catch((cause: unknown) => {
         if (!alive) return;
         const message = cause instanceof Error ? cause.message : String(cause);
-        setError(message.length > 300 ? `${message.slice(0, 300)}…` : message);
+        setResult({ code, epoch: skinEpoch, svg: null, error: message.length > 300 ? `${message.slice(0, 300)}…` : message });
       });
     return () => {
       alive = false;
