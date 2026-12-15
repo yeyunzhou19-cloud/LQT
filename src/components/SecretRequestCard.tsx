@@ -236,12 +236,12 @@ export function SecretRequestCard({
       ariaLabel={label}
       icon={<KeyRound size={15} />}
       title={label}
-      explanation={description}
+      explanation={secret.target === "boxToken" ? t("chat.secret.accountComputerManaged") : description}
       onDismiss={dismiss}
       dismissLabel={t("notice.notNow")}
       stays
     >
-      {onlyOnHost ? (
+      {secret.target === "boxToken" ? null : onlyOnHost ? (
         <div className="text-[13px] leading-relaxed text-ink-secondary">
           {t("chat.secret.remoteClient")}
         </div>

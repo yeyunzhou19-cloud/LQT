@@ -51,6 +51,13 @@ function fixture(language?: string, linked?: (vaultStore: VaultStore) => SecretC
 }
 
 describe("the card a bot asks for a key or secret with", () => {
+  it("does not open a Boat credential request for an account cloud computer", async () => {
+    const { cards, lines, bot } = fixture();
+    const result = await cards.requestCredential(bot, "ledger-main", { credentialId: "boxToken" });
+    expect(result.status).toBe(400);
+    expect(lines).toHaveLength(0);
+  });
+
   it.each([
     ["greenferenceApiKey", "secretCard.greenference.description"],
     ["geminiTtsKey", "secretCard.geminiTts.description"],
