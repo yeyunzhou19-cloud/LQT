@@ -312,23 +312,52 @@ export function TeamMapPage() {
   useEffect(() => () => window.clearTimeout(sentTimer.current), []);
   const composerTeams = useMemo(() => sections.map((section) => ({ key: section.key, name: section.name, count: section.chiefs.length + section.members.length })), [sections]);
 
-  // `background`: the 3-second poll, which never wakes a Cloud home that went to sleep.
-  const refresh = useCallback(async (background = false) => {
-    try {
-      setSnapshot(await api("/api/team-map", background ? { background } : undefined));
-      setRefreshError(null);
-    } catch (requestError) {
-      setRefreshError(requestError instanceof Error ? requestError.message : String(requestError));
-    }
-  }, []);
-
+  // Keep the initial foreground request and the existing background-only polling semantics.
+  // Slow requests must never overlap or overwrite a newer snapshot.
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => {
+    let disposed = false;
+    let inFlight = false;
+    let timer: number | undefined;
+    const controller = new AbortController();
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      if (disposed || inFlight || document.visibilityState !== "visible") return;
+      timer = window.setTimeout(() => { void refresh(true); }, 3_000);
+    };
+    const refresh = async (background = false) => {
+      if (disposed || inFlight) return;
+      inFlight = true;
+      try {
+        const next: TeamMapSnapshot = await api("/api/team-map", {
+          signal: controller.signal,
+          ...(background ? { background: true } : {}),
+        });
+        if (!disposed) {
+          setSnapshot(next);
+          setRefreshError(null);
+        }
+      } catch (requestError) {
+        if (!disposed) setRefreshError(requestError instanceof Error ? requestError.message : String(requestError));
+      } finally {
+        inFlight = false;
+        schedule();
+      }
+    };
+    const onVisibility = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
       if (document.visibilityState === "visible") void refresh(true);
-    }, 3_000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    void refresh();
+    return () => {
+      disposed = true;
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   const moveBot = async (bot: Bot, destination: string) => {
     setError(null);
