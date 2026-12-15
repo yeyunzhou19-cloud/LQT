@@ -120,3 +120,49 @@ test("a screen step accepts JSON text when the model does not call the tool", as
   }));
   assert.deepEqual(action, { type: "done", summary: "完成", password: false });
 });
+
+test("harness publishes text before completion and delivers tools only after completion", async () => {
+  let upstream;
+  let first;
+  const started = new Promise((resolve) => { first = resolve; });
+  const body = new ReadableStream({ start(controller) { upstream = controller; } });
+  const encoder = new TextEncoder();
+  const send = (value) => upstream.enqueue(encoder.encode("data: " + JSON.stringify(value) + "\n\n"));
+  const frames = [];
+  const pending = domesticHarnessCall({
+    messages: HELLO, stream: true,
+    tools: [{ type: "function", function: { name: "inspect", parameters: { type: "object" } } }],
+  }, envWith(), async () => new Response(body, { headers: { "content-type": "text/event-stream" } }), undefined, (frame) => {
+    frames.push(frame);
+    first();
+  });
+  send({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "你好" } });
+  await started;
+  assert.equal(frames.length, 1);
+  assert.ok(frames[0].includes("你好"));
+  assert.ok(!frames[0].includes("tool_calls"));
+  send({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "test_tool", name: "inspect", input: {} } });
+  send({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"name":' } });
+  send({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '"fixture"}' } });
+  send({ type: "content_block_stop", index: 1 });
+  send({ type: "message_stop" });
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.ok(!result.body.includes("你好"));
+  assert.ok(result.body.includes("tool_calls"));
+  assert.ok(result.body.includes("fixture"));
+  assert.ok(result.body.includes("[DONE]"));
+});
+
+test("harness never marks an incomplete streamed reply as finished", async () => {
+  let calls = 0;
+  const frames = [];
+  const result = await domesticHarnessCall({ messages: HELLO, stream: true }, envWith(), async () => {
+    calls++;
+    return new Response("data: " + JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "partial" } }) + "\n\n", { headers: { "content-type": "text/event-stream" } });
+  }, undefined, (frame) => frames.push(frame));
+  assert.equal(calls, 1);
+  assert.equal(result.ok, false);
+  assert.equal(frames.length, 1);
+  assert.ok(!frames[0].includes("[DONE]"));
+});
