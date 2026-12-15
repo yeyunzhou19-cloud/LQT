@@ -282,8 +282,8 @@ function RoomContextMenu({
     }
     onClose();
   };
-  const top = Math.min(shown.y, window.innerHeight - 204);
-  const left = Math.min(shown.x, window.innerWidth - 240);
+  const top = Math.max(8, Math.min(shown.y, window.innerHeight - 204));
+  const left = Math.max(8, Math.min(shown.x, window.innerWidth - 240));
   return createPortal(
     <div
       data-room-menu
@@ -292,7 +292,7 @@ function RoomContextMenu({
       aria-label={t("sidebar.bot.actions", { name: group.name })}
       onKeyDown={navigateThreadMenu}
       style={{ top, left }}
-      className={cn("fixed z-40 w-[228px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}
+      className={cn("fixed z-40 w-[228px] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto", MENU_SHEET, motion.className)} {...motion.exitProps}
     >
       {!remoteClient && describing ? (
         <div className="flex items-center gap-1 px-2 py-1">
