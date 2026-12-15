@@ -444,7 +444,7 @@ describe("Group Local VM ownership on the real isolated server", () => {
       await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       // A team's shared computer is held for the whole turn, so the gated slow fake is the holder.
       for (const name of ["Computer holder", "Computer waiter"]) {
-        const { bot } = await api("POST", "/api/bots", { name, section });
+        const { bot } = await api("POST", "/api/bots", { name, section, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
         bots.push(bot);
       }
       const requestId = randomUUID();

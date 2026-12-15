@@ -235,6 +235,7 @@ it("a connected app the rules don't allow: its tools and its sign-in are refused
   const signIn = await team.as(owner, "POST", "/api/connectors/slack/authorize", {});
   expect([signIn.status, signIn.body.code]).toEqual([403, "managed_policy"]);
   await rules(null);
+  await team.as(owner, "PATCH", `/api/bots/${botId}/tasks/${thread.body.task.threadId}`, { approvalMode: "full" });
   expect(await call("SLACK_SEND_MESSAGE")).not.toContain("Acme does not allow");
 }, hostTimeout(60_000));
 

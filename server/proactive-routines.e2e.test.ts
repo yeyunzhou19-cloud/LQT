@@ -243,6 +243,7 @@ describe("a read-and-draft run", () => {
     expect(String(read.tool.output)).toContain("[Records from a connected app (Gmail or Google Calendar).");
 
     // An ordinary turn of the Chief afterwards: its conversation search never finds the run, whose prompt held the mail.
+    await api("PATCH", `/api/bots/${chief.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, composio: false });
     await api("POST", `/api/bots/${chief.id}/messages`, { threadId: chief.threadId, text: "What do you remember about the Q3 numbers?" }, 202);
     await expect.poll(async () => (await api("GET", `/api/threads/${chief.threadId}/messages?limit=200`)).messages
       .some((message: any) => message.kind === "activity" && message.tool?.name === "session_search" && message.tool.output !== undefined), { timeout: 30_000 }).toBe(true);
