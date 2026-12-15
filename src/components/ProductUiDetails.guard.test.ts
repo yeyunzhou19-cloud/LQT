@@ -49,4 +49,18 @@ describe("product UI detail contracts", () => {
     expect(theme).toContain("applySkinChoice(THEMES[next]!.choice)");
     expect(theme).toContain("buttons?.[next]?.focus()");
   });
+  it("delays loading feedback and cleans up its timer", () => {
+    const lazy = source("lazy-screens.tsx");
+    expect(lazy).toContain("if (live) setWaiting(true); }, 350)");
+    expect(lazy).toContain("window.clearTimeout(timer)");
+    expect(lazy).toContain("failed ? <ScreenUnavailable /> : waiting ? <ScreenLoading /> : null");
+    expect(lazy).toContain('role="status" data-screen-loading');
+  });
+  it("honors the app reduced-motion preference on chat and map animations", () => {
+    const css = source("../styles.css");
+    for (const name of ["animate-msg-in", "animate-computer-glow", "animate-link-flow", "animate-sent-border", "turn-mascot-in", "reply-bubble-in"]) {
+      expect(css).toContain(':root[data-reduced-motion="true"] .' + name);
+    }
+    expect(css).toContain(':root[data-reduced-motion="true"] .thinking-sheen { display: none; }');
+  });
 });
