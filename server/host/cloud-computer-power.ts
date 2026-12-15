@@ -51,8 +51,11 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   let closed = false;
 
   /** A paused routine, or one whose next run cannot be worked out, has no next run and keeps nothing on. */
-  const routineDueSoon = (owner: string) => deps.routines().some(routine => routine.enabled && routine.nextRunAt !== null &&
-    routine.nextRunAt - Date.now() <= ROUTINE_DUE_SOON_MS && deps.routineComputer(routine) === owner);
+  const routineDueSoon = (owner: string) => deps.routines().some(routine => {
+    const target = deps.routineComputer(routine);
+    return routine.enabled && routine.nextRunAt !== null && routine.nextRunAt - Date.now() <= ROUTINE_DUE_SOON_MS
+      && target !== null && computerOwnerForBot(target) === owner;
+  });
   const busy = (owner: string) => (starting.get(owner) ?? 0) > 0 || deps.busy(owner) || routineDueSoon(owner);
 
   function forget(owner: string): void {
@@ -88,6 +91,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
 
   /** Starts, or restarts, this owner's idle window. */
   function used(owner: string): void {
+    owner = computerOwnerForBot(owner);
     if (closed || !boat.boatConfigured(cfg)) return;
     let timer = timers.get(owner);
     if (!timer) {
@@ -102,6 +106,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
 
   /** Before the wake, so a start that fails or outlives its turn still leaves the computer timed. */
   function attached(turn: TurnOwner, owner: string): void {
+    owner = computerOwnerForBot(owner);
     turnOwners.set(turn.threadId, { generation: turn.generation, owner });
     used(owner);
   }
@@ -187,7 +192,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
      * since its idle timer lives in this process. */
     awake: () => timers.size > 0 || starting.size > 0,
     /** For activity that only matters to a computer already on, such as a person handing back control. */
-    renew: (owner: string) => timers.get(owner)?.touch(),
+    renew: (owner: string) => timers.get(computerOwnerForBot(owner))?.touch(),
     armRunning,
     close(): void {
       closed = true;

@@ -613,7 +613,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const credentialId = args.credential_id;
     if (credentialId === undefined || credentialId === "") return requestCustomSecret(args, context);
     if (credentialId === EMAIL_CREDENTIAL) return requestEmailCard(args, context);
-    if (!isCredentialTargetId(credentialId)) {
+    if (!isCredentialTargetId(credentialId) || credentialId === "boxToken") {
       return { text: "request_credential needs a supported credential_id.", isError: true };
     }
     const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 240) : "";

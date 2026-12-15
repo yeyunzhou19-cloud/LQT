@@ -142,6 +142,22 @@ async function call(handler: ReturnType<typeof createComputerRoutes>, method: st
 }
 
 describe("turn tools and computer routes", () => {
+  it.each([false, true])("keeps a shared account computer occupied regardless of owner order (%s)", async (busyFirst) => {
+    const idle = { botId: "bot-a", name: "Ada", inUse: false };
+    const busy = { botId: "bot-b", name: "Ben", inUse: true };
+    const owners = busyFirst ? [busy, idle] : [idle, busy];
+    const inventory = await computer.listManagedBoats({}, owners);
+    expect(inventory.instances).toHaveLength(1);
+    expect(inventory.instances[0]).toMatchObject({ boxId: "i-account", ownerBotId: ACCOUNT, inUse: true });
+    expect(calls.filter((action) => action === "DescribeInstances")).toHaveLength(1);
+    const claim = vi.fn();
+    await expect(computer.sleepManagedBoat({}, owners, "i-account", claim)).rejects.toMatchObject({ status: 409 });
+    await expect(computer.deleteManagedBoat({}, owners, "i-account", instanceNameFor(ACCOUNT), claim)).rejects.toMatchObject({ status: 409 });
+    expect(claim).not.toHaveBeenCalled();
+    expect(calls).not.toContain("StopInstance");
+    expect(calls).not.toContain("DeleteInstance");
+  });
+
   it("does not import the old computer provider for live calls", () => {
     for (const file of [
       "server/cloud-computer-tools.ts",

@@ -51,7 +51,7 @@ export function assertSafeCliArgv(
 const cliGroups = new WeakSet<ChildProcess>();
 const stopping = new WeakMap<ChildProcess, Promise<boolean>>();
 
-type LinuxProcess = { pid: number; parent: number; start: string; state: string };
+type LinuxProcess = { pid: number; parent: number; group: number; start: string; state: string };
 const linuxTrees = new WeakMap<ChildProcess, Map<number, string>>();
 
 function linuxProcess(pid: number): LinuxProcess | null {
@@ -66,8 +66,9 @@ function linuxProcess(pid: number): LinuxProcess | null {
   const start = fields[19];
   const state = fields[0];
   const parent = Number(fields[1]);
-  if (!start || !state || !Number.isInteger(parent)) throw new Error("Unreadable Linux process identity");
-  return { pid, parent, start, state };
+  const group = Number(fields[2]);
+  if (!start || !state || !Number.isInteger(parent) || !Number.isInteger(group)) throw new Error("Unreadable Linux process identity");
+  return { pid, parent, group, start, state };
 }
 
 /** Linux sandbox helpers can leave the CLI's process group and reparent during a protocol interrupt. */
@@ -111,6 +112,30 @@ function linuxDescendantsStopped(child: ChildProcess): boolean {
     } catch { return false; }
   }
   return true;
+}
+
+function linuxGroupContainsOnlyExitedMembers(group: number): boolean {
+  // kill(-pgid, 0) also sees unreaped zombies. A second scan catches children forked
+  // after the first directory listing, before their parent was observed exiting.
+  try {
+    for (let scan = 0; scan < 2; scan++) {
+      let found = false;
+      for (const entry of readdirSync("/proc")) {
+        if (!/^\d+$/.test(entry)) continue;
+        const member = linuxProcess(Number(entry));
+        if (member?.group !== group) continue;
+        if (member.state !== "Z" && member.state !== "X") return false;
+        found = true;
+      }
+      if (!found) {
+        try { process.kill(-group, 0); } catch (error) {
+          return (error as NodeJS.ErrnoException).code === "ESRCH";
+        }
+        return false;
+      }
+    }
+    return true;
+  } catch { return false; }
 }
 
 function linuxRootIdentityMatches(child: ChildProcess): boolean | undefined {
@@ -356,7 +381,7 @@ async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number):
       if (linuxRootIdentityMatches(child) === undefined) return false;
       try {
         process.kill(-pid, 0);
-        return false;
+        return process.platform === "linux" && linuxGroupContainsOnlyExitedMembers(pid);
       } catch (error) {
         // EPERM and other failures do not prove that the group is gone.
         return (error as NodeJS.ErrnoException).code === "ESRCH";

@@ -1,20 +1,17 @@
-// The real server, the fake Claude CLI and a stub of the Admin's Boat relay, with the call wait and the start budget
-// shortened; disposable home, no network.
-import { randomUUID } from "node:crypto";
+// The real server and fake Claude CLI against loopback account and ECS fixtures, with shorter start deadlines.
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer, type Server, type ServerResponse } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLAUDE = join(ROOT, "server/testing/fake-claude-cli.ts");
-const INCLUDED = `box_lingqitu_${randomUUID()}`;
-const FRAME = Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
+const SESSION_TOKEN = "4".repeat(64);
 /** One computer call waits this long on a start; the whole start, this long. */
 const CALL_WAIT_MS = 1_500;
 const START_BUDGET_MS = 20_000;
@@ -27,14 +24,8 @@ describe("a slow cloud computer start", () => {
   let base = "";
   let child: ChildProcess | null = null;
   let output = "";
-  let relay: Server;
-  const rows: Array<{ id: string; name?: string; state: string }> = [];
-  const requests: string[] = [];
-  /** The relay keeps a new computer "provisioning" while this is set, never
-   * answers a desktop link request while `desktop` is set, and cuts off this
-   * many computer listings before answering, as a dropped connection does, and refuses every create while `refuseCreate` is set. */
-  const hold = { provisioning: false, desktop: false, dropLists: 0, refuseCreate: false };
-  const held: ServerResponse[] = [];
+  let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+  let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
 
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(base + path, {
@@ -54,7 +45,7 @@ describe("a slow cloud computer start", () => {
       await new Promise(resolve => setTimeout(resolve, 50));
     }
   }
-  const creates = () => requests.filter(request => request === "POST /boxes").length;
+  const creates = () => ecs.callsTo("RunInstances").length;
   const task = async (botId: string) => (await api("GET", "/api/bots?messages=40")).bots.find((bot: any) => bot.id === botId);
   const failedRows = async (botId: string) => (await task(botId))?.messages.filter((message: any) => message.tool?.name?.startsWith("error:")) ?? [];
   const startTurn = async (botId: string, text: string, threadId?: string) => {
@@ -84,53 +75,8 @@ describe("a slow cloud computer start", () => {
   };
 
   beforeAll(async () => {
-    relay = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://relay.test");
-      let raw = "";
-      req.on("data", chunk => { raw += chunk; });
-      req.on("end", () => {
-        const send = (status: number, payload: unknown) => {
-          res.writeHead(status, { "content-type": "application/json" });
-          res.end(JSON.stringify(payload));
-        };
-        const path = url.pathname.replace(/^\/relay\/api\/box\/v1/, "");
-        requests.push(`${req.method} ${path}`);
-        if (req.headers.authorization !== `Bearer ${INCLUDED}`) return send(401, { ok: false, code: "unauthorized" });
-        if (path === "/boxes" && req.method === "GET" && hold.dropLists > 0) { hold.dropLists--; return void req.socket.destroy(); }
-        if (path === "/boxes" && req.method === "GET") return send(200, { ok: true, boxes: rows, pageInfo: { nextCursor: null } });
-        if (path === "/boxes" && req.method === "POST" && hold.refuseCreate) return send(422, { ok: false, message: "the sandbox image is unavailable" });
-        if (path === "/boxes" && req.method === "POST") {
-          const row = { id: `bx_${"23456789abcdefgh"[rows.length]}3456789`, state: "provisioning" };
-          rows.push(row);
-          return send(201, { ok: true, box: row });
-        }
-        const [, id = "", verb = ""] = /^\/boxes\/([^/]+)(?:\/(.+))?$/.exec(path) ?? [];
-        const row = rows.find(candidate => candidate.id === id);
-        if (!row) return send(404, { ok: false, code: "not_found" });
-        if (!verb && req.method === "PATCH") {
-          row.name = (raw ? JSON.parse(raw) : {}).name;
-          return send(200, { ok: true, box: row });
-        }
-        if (!verb && req.method === "GET") {
-          const seen = { ...row };
-          if (row.state === "provisioning" && !hold.provisioning) row.state = "ready";
-          return send(200, { ok: true, box: seen });
-        }
-        if (verb === "desktop" && req.method === "POST") {
-          // Accepted, never answered: a relay that stalls.
-          if (hold.desktop) return void held.push(res);
-          return send(200, { desktopUrl: `https://desktop.invalid/${row.id}` });
-        }
-        if (verb === "commands" && req.method === "POST") return send(200, { exitCode: 0, stdout: "captured", stderr: "" });
-        if (verb === "artifacts" && req.method === "GET") {
-          res.writeHead(200, { "content-type": "image/jpeg", "content-length": String(FRAME.length) });
-          return res.end(FRAME);
-        }
-        send(404, { ok: false, code: "not_found" });
-      });
-    });
-    await new Promise<void>(resolve => relay.listen(0, "127.0.0.1", resolve));
-    const relayBase = `http://127.0.0.1:${(relay.address() as { port: number }).port}`;
+    ecs = await createAliyunEcsStub();
+    account = await createLingqituAccountStub({ token: SESSION_TOKEN, turns: 4 });
 
     home = mkdtempSync(join(tmpdir(), "lingqitu-cloud-slow-"));
     const data = join(home, "data");
@@ -145,15 +91,22 @@ describe("a slow cloud computer start", () => {
     } }));
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, [join(ROOT, "server/index.ts")], {
+    const allowed = JSON.stringify([base, ecs.url, account.url]);
+    const offlinePrelude = `data:text/javascript,${encodeURIComponent(`
+      const fetchImpl = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const origin = new URL(input instanceof Request ? input.url : input).origin;
+        return ${allowed}.includes(origin) ? fetchImpl(input, { ...init, redirect: "error" }) : new Response("offline fixture", { status: 503 });
+      };
+    `)}`;
+    child = spawn(process.execPath, ["--import", offlinePrelude, join(ROOT, "server/index.ts")], {
       cwd: ROOT,
       env: {
         PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: data, TEMP: home, TMP: home, TMPDIR: home,
         LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
-        LINGQITU_BOAT_API: `${relayBase}/own-key-must-not-be-used`,
-        LINGQITU_CLOUD_BOAT_URL: `${relayBase}/relay/api/box/v1`,
-        LINGQITU_CLOUD_BOAT_TOKEN: INCLUDED,
+        ...ecs.env(),
+        LINGQITU_PAY_ORIGIN: account.url,
         LINGQITU_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS),
         LINGQITU_CLOUD_COMPUTER_START_BUDGET_MS: String(START_BUDGET_MS),
       },
@@ -165,23 +118,26 @@ describe("a slow cloud computer start", () => {
       if (child!.exitCode !== null) throw new Error(`the server exited:\n${output}`);
       try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; }
     }, Boolean, 30_000);
+    await api("PUT", "/api/lingqitu/session", { token: SESSION_TOKEN });
   }, 60_000);
 
+  beforeEach(() => ecs.reset());
+
   afterAll(async () => {
+    await ecs?.close();
+    await account?.close();
     if (child) await waitForExit(child, { signal: "SIGTERM" });
-    for (const res of held) res.destroy();
-    if (relay) await new Promise<void>(resolve => { relay.closeAllConnections(); relay.close(() => resolve()); });
     if (home) await removeTempDir(home);
   });
 
   it("a call that outwaits its share is told the computer is still starting; a later call works, one create", async () => {
-    hold.provisioning = true;
+    const gate = ecs.gateAction("RunInstances");
     const bot = await cloudBot("Slow starter");
     const sent = await startTurn(bot.id, "Open the cloud desktop");
     expect(await screenshot(sent)).toEqual({ isError: true, content: [{ type: "text", text: STILL_STARTING }] });
     expect(creates()).toBe(1);
 
-    hold.provisioning = false;
+    gate.release();
     const later = await until(() => screenshot(sent), result => !result.isError, 20_000);
     expect(later.content[0]).toMatchObject({ type: "image" });
     expect(creates()).toBe(1);
@@ -191,15 +147,15 @@ describe("a slow cloud computer start", () => {
     await api("DELETE", `/api/bots/${bot.id}`);
   }, 45_000);
 
-  it("a call that cannot reach the relay is told to try again, and a later call in the same turn claims the computer", async () => {
+  it("a call that cannot reach ECS is told to try again, and a later call in the same turn claims the computer", async () => {
     const bot = await cloudBot("Unreachable starter");
     const before = creates();
-    hold.dropLists = 2;
+    ecs.dropRequests("DescribeInstances", 1);
     const sent = await startTurn(bot.id, "Open the cloud desktop");
     const first = await screenshot(sent);
     expect(first.isError).toBe(true);
     expect(first.content[0]?.text).toMatch(/^This turn could not reach the cloud computer just now \(.+\)\. This call was not performed; try it again in a moment\.$/);
-    expect(hold.dropLists).toBe(0);
+    expect(ecs.callsTo("DescribeInstances")).toHaveLength(1);
     expect(creates()).toBe(before);
     const later = await until(() => screenshot(sent), result => !result.isError, 20_000);
     expect(later.content[0]).toMatchObject({ type: "image" });
@@ -226,12 +182,13 @@ describe("a slow cloud computer start", () => {
   }, 60_000);
 
   it("a start that stalls ends at the start budget with one row that says it didn't start, and the turn ends", async () => {
-    hold.desktop = true;
+    ecs.gateAction("RunInstances");
     try {
       const bot = await cloudBot("Stuck starter");
       const sent = await startTurn(bot.id, "Open the cloud desktop");
       const started = Date.now();
       expect(await screenshot(sent)).toEqual({ isError: true, content: [{ type: "text", text: STILL_STARTING }] });
+      expect(creates()).toBe(1);
       const [row] = await until(() => failedRows(bot.id), found => found.length > 0, START_BUDGET_MS + 15_000);
       expect(Date.now() - started).toBeGreaterThanOrEqual(START_BUDGET_MS - CALL_WAIT_MS - 1_000);
       expect(row.tool.name).toBe("error: Stuck starter's cloud desktop didn't start. Try again.");
@@ -240,24 +197,24 @@ describe("a slow cloud computer start", () => {
       expect(await failedRows(bot.id)).toHaveLength(1);
       await api("DELETE", `/api/bots/${bot.id}`);
     } finally {
-      hold.desktop = false;
+      ecs.reset();
     }
   }, 60_000);
 
   it("a start that fails while a call waits on it answers that call with the reason, not a refusal for an ended turn", async () => {
-    hold.refuseCreate = true;
+    ecs.failAction("RunInstances", { status: 422, code: "InvalidImage", message: "the sandbox image is unavailable" });
     try {
       const bot = await cloudBot("Refused starter");
       const sent = await startTurn(bot.id, "Open the cloud desktop");
       const answer = await screenshot(sent);
       expect(answer.isError).toBe(true);
-      expect(answer.content[0]?.text).toMatch(/^The cloud computer could not be started: .*the sandbox image is unavailable.*\. This call was not performed\./);
+      expect(answer.content[0]?.text).toMatch(/^The cloud computer could not be started: .*云端电脑暂时打不开.*\. This call was not performed\./);
       const [row] = await until(() => failedRows(bot.id), found => found.length > 0);
       expect(row.tool.place).toMatchObject({ params: { bot: "Refused starter" } });
       await until(() => task(bot.id), current => current?.busy === false, 20_000);
       await api("DELETE", `/api/bots/${bot.id}`);
     } finally {
-      hold.refuseCreate = false;
+      ecs.failAction("RunInstances", null);
     }
   }, 45_000);
 });

@@ -1,26 +1,22 @@
-// A cloud computer turns itself off after use. One stub plays the Admin's Boat relay and records every call, and the
-// server's idle window is cut from ten minutes to IDLE_MS, so each journey can say exactly when a computer went to sleep.
+// Loopback account and ECS fixtures record starts and stops against an isolated server home.
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer, type Server } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLAUDE = join(ROOT, "server/testing/fake-claude-cli.ts");
-const INCLUDED = `box_lingqitu_${randomUUID()}`;
+const ACCOUNT_TOKEN = "4".repeat(64);
 const IDLE_MS = 1_500;
 const FRAME = Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
 // A logged, always-failing docker stands in for a VPS; the fixture is a POSIX shell script.
 const FAKE_DOCKER = `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE_DOCKER_LOG"\nexit 1\n`;
-
-type Row = { id: string; name?: string; state: string };
-type Call = { method: string; path: string; at: number };
 
 describe("a cloud computer goes to sleep after use and wakes on the next", () => {
   let home = "";
@@ -31,10 +27,9 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
   let base = "";
   let child: ChildProcess | null = null;
   let output = "";
-  let relay: Server;
-  const rows: Row[] = [];
-  const calls: Call[] = [];
-  const boxId = (n: number) => `bx_${"23456789abcdefgh"[n]}3456789`;
+  let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+  let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
+  const rows = () => [...ecs.instances.values()];
 
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(base + path, {
@@ -53,14 +48,14 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     for (;;) {
       const value = await read();
       if (accept(value)) return value;
-      if (Date.now() >= end) throw new Error(`Fixture wait expired: ${JSON.stringify(value)}\n${JSON.stringify(calls.slice(-30))}\n${output.slice(-4000)}`);
+      if (Date.now() >= end) throw new Error(`Fixture wait expired: ${JSON.stringify(value)}\n${JSON.stringify(ecs.calls.slice(-30))}\n${output.slice(-4000)}`);
       await new Promise(resolve => setTimeout(resolve, 40));
     }
   }
   const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  const stopsOf = (id: string) => calls.filter(call => call.method === "POST" && call.path === `/boxes/${id}/stop`);
-  const resumesOf = (id: string) => calls.filter(call => call.method === "POST" && call.path === `/boxes/${id}/resume`);
-  const rowOf = (name: string | undefined) => rows.find(row => row.name === name)!;
+  const stopsOf = (id: string) => ecs.callsTo("StopInstance").filter(call => call.params.InstanceId === id);
+  const resumesOf = (id: string) => ecs.callsTo("StartInstance").filter(call => call.params.InstanceId === id);
+  const rowOf = (name: string) => ecs.instances.get(name)!;
   const task = async (botId: string) => (await apiOk("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === botId);
   const idle = (botId: string) => until(() => task(botId), bot => bot?.busy === false);
   const busy = (botId: string) => until(() => task(botId), bot => bot?.busy === true);
@@ -76,16 +71,23 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
     output = "";
-    const relayBase = `http://127.0.0.1:${(relay.address() as { port: number }).port}`;
-    child = spawn(process.execPath, [join(ROOT, "server/index.ts")], {
+
+    const allowed = JSON.stringify([base, ecs.url, account.url]);
+    const offlinePrelude = `data:text/javascript,${encodeURIComponent(`
+      const fetchImpl = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const origin = new URL(input instanceof Request ? input.url : input).origin;
+        return ${allowed}.includes(origin) ? fetchImpl(input, { ...init, redirect: "error" }) : new Response("offline fixture", { status: 503 });
+      };
+    `)}`;
+    child = spawn(process.execPath, ["--import", offlinePrelude, join(ROOT, "server/index.ts")], {
       cwd: ROOT,
       env: {
         PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: data, TEMP: home, TMP: home, TMPDIR: home,
         LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
-        LINGQITU_BOAT_API: `${relayBase}/own-key-must-not-be-used`,
-        LINGQITU_CLOUD_BOAT_URL: `${relayBase}/relay/api/box/v1`,
-        LINGQITU_CLOUD_BOAT_TOKEN: INCLUDED,
+        ...ecs.env(),
+        LINGQITU_PAY_ORIGIN: account.url,
         LINGQITU_CLOUD_COMPUTER_IDLE_MS: String(IDLE_MS),
         ...(process.platform === "win32" ? {} : { LINGQITU_EXTRA_PATH: join(home, "bin"), FAKE_DOCKER_LOG: dockerLog }),
       },
@@ -97,60 +99,12 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
       if (child!.exitCode !== null) throw new Error(`the server exited:\n${output}`);
       try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; }
     }, Boolean, 30_000);
+    await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
   }
 
   beforeAll(async () => {
-    relay = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://relay.test");
-      let raw = "";
-      req.on("data", chunk => { raw += chunk; });
-      req.on("end", () => {
-        const send = (status: number, payload: unknown) => {
-          res.writeHead(status, { "content-type": "application/json" });
-          res.end(JSON.stringify(payload));
-        };
-        const path = url.pathname.replace(/^\/relay\/api\/box\/v1/, "");
-        calls.push({ method: req.method ?? "GET", path, at: Date.now() });
-        if (req.headers.authorization !== `Bearer ${INCLUDED}` || !url.pathname.startsWith("/relay/api/box/v1")) {
-          return send(401, { ok: false, code: "unauthorized", message: "Unauthorized" });
-        }
-        const body = raw ? JSON.parse(raw) : {};
-        if (path === "/boxes" && req.method === "GET") return send(200, { ok: true, boxes: rows, pageInfo: { nextCursor: null } });
-        if (path === "/boxes" && req.method === "POST") {
-          const row = { id: boxId(rows.length), state: "provisioning" };
-          rows.push(row);
-          return send(201, { ok: true, box: row });
-        }
-        const [, id = "", verb = ""] = /^\/boxes\/([^/]+)(?:\/(.+))?$/.exec(path) ?? [];
-        const row = rows.find(candidate => candidate.id === id);
-        if (!row) return send(404, { ok: false, code: "not_found", message: "Not found" });
-        if (!verb && req.method === "PATCH") {
-          row.name = body.name;
-          return send(200, { ok: true, box: row });
-        }
-        if (!verb && req.method === "GET") {
-          const seen = { ...row };
-          if (row.state === "provisioning" || row.state === "resuming") row.state = "ready";
-          return send(200, { ok: true, box: seen });
-        }
-        if (verb === "resume" && req.method === "POST") {
-          row.state = "resuming";
-          return send(200, { ok: true, box: row });
-        }
-        if (verb === "stop" && req.method === "POST") {
-          row.state = "archived";
-          return send(200, { ok: true, box: row });
-        }
-        if (verb === "desktop" && req.method === "POST") return send(200, { desktopUrl: `https://desktop.invalid/${row.id}` });
-        if (verb === "commands" && req.method === "POST") return send(200, { exitCode: 0, stdout: "captured", stderr: "" });
-        if (verb === "artifacts" && req.method === "GET") {
-          res.writeHead(200, { "content-type": "image/jpeg", "content-length": String(FRAME.length) });
-          return res.end(FRAME);
-        }
-        send(404, { ok: false, code: "not_found", message: "Not found" });
-      });
-    });
-    await new Promise<void>(resolve => relay.listen(0, "127.0.0.1", resolve));
+    ecs = await createAliyunEcsStub({ frameBase64: FRAME.toString("base64") });
+    account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 4 });
 
     home = mkdtempSync(join(tmpdir(), "lingqitu-cloud-sleep-"));
     data = join(home, "data");
@@ -179,7 +133,8 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
 
   afterAll(async () => {
     if (child) await waitForExit(child, { signal: "SIGTERM" });
-    if (relay) await new Promise<void>(resolve => { relay.closeAllConnections(); relay.close(() => resolve()); });
+    await ecs?.close();
+    await account?.close();
     if (home) await removeTempDir(home);
   });
 
@@ -191,21 +146,20 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     await send(worker.id, "Take a screenshot of your desktop");
     await idle(worker.id);
     const turnEnded = Date.now();
-    expect(rows).toHaveLength(1);
-    workerBox = rows[0]!.id;
+    expect(rows()).toHaveLength(1);
+    workerBox = rows()[0]!.InstanceId;
     expect(stopsOf(workerBox)).toEqual([]);
 
     const [stop] = await until(() => stopsOf(workerBox), found => found.length === 1);
     expect(stop!.at - turnEnded).toBeGreaterThanOrEqual(IDLE_MS - 500);
-    expect(rows[0]!.state).toBe("archived");
-    // Chrome is asked to exit before the stop, so its profile is saved.
-    const quiesce = calls.findLastIndex(call => call.path === `/boxes/${workerBox}/commands` && call.at <= stop!.at);
-    expect(quiesce).toBeGreaterThan(-1);
+    expect(rows()[0]!.Status).toBe("Stopped");
+    const captured = ecs.calls.findLastIndex(call => call.action === "RunCommand" && call.params["InstanceId.1"] === workerBox && call.at <= stop!.at);
+    expect(captured).toBeGreaterThan(-1);
 
     await send(worker.id, "Look again");
     await idle(worker.id);
     expect(resumesOf(workerBox)).toHaveLength(1);
-    expect(rows).toHaveLength(1);
+    expect(rows()).toHaveLength(1);
     await until(() => stopsOf(workerBox), found => found.length === 2);
   }, 90_000);
 
@@ -214,9 +168,9 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     await apiOk("PATCH", `/api/bots/${worker.id}`, model("usesSlow"));
     const before = stopsOf(workerBox).length;
     rmSync(usesGate, { force: true });
-    const asked = calls.length;
+    const asked = ecs.calls.length;
     await send(worker.id, "Check the desktop, then keep working");
-    await until(() => calls.slice(asked).some(call => call.path === `/boxes/${workerBox}/artifacts`), Boolean);
+    await until(() => ecs.calls.slice(asked).some(call => call.action === "DescribeInvocationResults"), Boolean);
     await pause(IDLE_MS * 0.8);
     writeFileSync(usesGate, "finish");
     await idle(worker.id);
@@ -224,6 +178,22 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     const stops = await until(() => stopsOf(workerBox), found => found.length === before + 1);
     // Timed from when the turn began, it would sleep under IDLE_MS * 0.2 after the end.
     expect(stops.at(-1)!.at - turnEnded).toBeGreaterThanOrEqual(IDLE_MS - 500);
+    await apiOk("PATCH", `/api/bots/${worker.id}`, model("uses"));
+  }, 60_000);
+
+  it("an active account-computer turn remains awake across multiple idle windows", async () => {
+    await apiOk("PATCH", `/api/bots/${worker.id}`, model("usesSlow"));
+    rmSync(usesGate, { force: true });
+    const before = stopsOf(workerBox).length;
+    const asked = ecs.calls.length;
+    await send(worker.id, "Keep working on the account computer");
+    await until(() => ecs.calls.slice(asked).some(call => call.action === "DescribeInvocationResults"), Boolean);
+    await pause(IDLE_MS * 3);
+    expect((await task(worker.id)).busy).toBe(true);
+    expect(stopsOf(workerBox)).toHaveLength(before);
+    writeFileSync(usesGate, "finish");
+    await idle(worker.id);
+    await until(() => stopsOf(workerBox), found => found.length === before + 1);
     await apiOk("PATCH", `/api/bots/${worker.id}`, model("uses"));
   }, 60_000);
 
@@ -250,7 +220,7 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     expect((await control("take")).held).toBe(true);
     await pause(IDLE_MS * 3);
     expect(stopsOf(workerBox)).toHaveLength(before);
-    expect(rowOf(rows[0]!.name).state).toBe("ready");
+    expect(rowOf(rows()[0]!.InstanceName).Status).toBe("Running");
     expect((await control("release")).held).toBe(false);
     await pause(IDLE_MS * 0.2);
     expect((await control("take")).held).toBe(true);
@@ -268,7 +238,9 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
   it("a team's shared computer sleeps only once every bot on the team is idle", async () => {
     const requestId = randomUUID();
     await apiOk("POST", "/api/team-computers", { requestId, name: "Ops desktop", acknowledgeCost: true });
-    teamBox = rows.at(-1)!.id;
+    teamBox = rows().at(-1)!.InstanceId;
+    expect(teamBox).toBe(workerBox);
+    expect(rows()).toHaveLength(1);
     ada = await newBot("Ada", { ...model("uses"), section: "Ops" });
     ben = await newBot("Ben", { ...model("slow"), section: "Ops", computer: "off" });
     await apiOk("PATCH", `/api/team-computers/${requestId}`, { section: "Ops", acknowledgeSharedAccess: true });
@@ -279,7 +251,7 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     await send(ada.id, "Take a screenshot of the team desktop");
     await idle(ada.id);
     const quietFrom = stopsOf(teamBox).length;
-    expect(rows.find(row => row.id === teamBox)!.state).toBe("ready");
+    expect(rows().find(row => row.InstanceId === teamBox)!.Status).toBe("Running");
 
     await pause(IDLE_MS * 3);
     expect(stopsOf(teamBox)).toHaveLength(quietFrom);
@@ -294,13 +266,13 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
   it("after a restart, every computer this installation left on gets the same idle window", async () => {
     await waitForExit(child!, { signal: "SIGTERM" });
     child = null;
-    for (const id of [workerBox, teamBox]) rows.find(row => row.id === id)!.state = "ready";
+    for (const id of [workerBox, teamBox]) rows().find(row => row.InstanceId === id)!.Status = "Running";
     const before = { worker: stopsOf(workerBox).length, team: stopsOf(teamBox).length };
     const started = Date.now();
     await launch();
     await until(() => [stopsOf(workerBox).length, stopsOf(teamBox).length], ([w, t]) => w === before.worker + 1 && t === before.team + 1);
     expect(stopsOf(workerBox).at(-1)!.at - started).toBeGreaterThanOrEqual(IDLE_MS);
-    expect(rows.every(row => row.state === "archived")).toBe(true);
+    expect(rows().every(row => row.Status === "Stopped")).toBe(true);
   }, 90_000);
 
   // A routine due within 30 minutes keeps the computer it will use on: waking it again would spend one start from the
@@ -345,7 +317,7 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     await send(ada.id, "Take a screenshot of the team desktop");
     await idle(ada.id);
     const before = stopsOf(teamBox).length;
-    expect(rows.find(row => row.id === teamBox)!.state).toBe("ready");
+    expect(rows().find(row => row.InstanceId === teamBox)!.Status).toBe("Running");
     await pause(IDLE_MS * 3);
     expect(stopsOf(teamBox)).toHaveLength(before);
 
@@ -357,12 +329,12 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
   it.skipIf(process.platform === "win32")("never touches a VPS: its activity starts no idle stop of any kind", async () => {
     expect((await api("PUT", "/api/config", { vps: { sshAlias: "fixture-vps" } })).status).toBe(200);
     const vee = await newBot("Vee", { ...model("uses"), computer: "cloud", cloudBackend: "vps" });
-    const before = calls.length;
+    const before = ecs.calls.length;
     await api("POST", `/api/bots/${vee.id}/computer/screenshot?threadId=${vee.threadId}`, {});
     await apiOk("POST", `/api/bots/${vee.id}/computer/control`, { action: "take" });
     await apiOk("POST", `/api/bots/${vee.id}/computer/control`, { action: "release" });
     await pause(IDLE_MS * 3);
-    expect(calls.slice(before)).toEqual([]);
+    expect(ecs.calls.slice(before)).toEqual([]);
     const docker = existsSync(dockerLog) ? readFileSync(dockerLog, "utf8") : "";
     expect(docker.split("\n").filter(line => /\b(stop|rm|kill|pause)\b/.test(line))).toEqual([]);
   }, 60_000);

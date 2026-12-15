@@ -8568,6 +8568,7 @@
   "chat.secret.savedContinuing": "Saved securely. Your bot is continuing the task.",
   "chat.secret.savedWaiting": "Saved securely. Your bot will continue when its current turn settles.",
   "chat.secret.declined": "You chose not to provide this credential. {app} could not resume the bot yet.",
+  "chat.secret.accountComputerManaged": "Your account provides its cloud desktop. You can dismiss this legacy key request.",
   "chat.secret.stopped": "Stopped",
   "chat.secret.declinedFailed": "Continuing without this credential failed",
   "chat.secret.resumedWithout": "Bot resumed without seeing the key",
