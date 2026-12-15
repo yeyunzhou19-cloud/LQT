@@ -15,14 +15,14 @@ const highlightCache = new Map<string, string>();
 export const HIGHLIGHT_CACHE_MAX = 200;
 export const HIGHLIGHT_CACHE_MAX_CHARS = 4 * 1024 * 1024;
 function rememberHighlight(key: string, html: string) {
-  if (html.length > HIGHLIGHT_CACHE_MAX_CHARS) return;
+  if (key.length + html.length > HIGHLIGHT_CACHE_MAX_CHARS) return;
   highlightCache.set(key, html);
   let chars = 0;
-  for (const cached of highlightCache.values()) chars += cached.length;
+  for (const [cachedKey, cached] of highlightCache) chars += cachedKey.length + cached.length;
   for (const [oldest, oldestHtml] of highlightCache) {
     if (highlightCache.size <= HIGHLIGHT_CACHE_MAX && chars <= HIGHLIGHT_CACHE_MAX_CHARS) break;
     highlightCache.delete(oldest);
-    chars -= oldestHtml.length;
+    chars -= oldest.length + oldestHtml.length;
   }
 }
 
@@ -159,7 +159,7 @@ async function highlightFence(code: string, lang: string): Promise<string> {
     defaultColor: "light-dark()",
   });
 }
-const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`;
+const highlightKey = (lang: string, code: string) => JSON.stringify([lang, code]);
 // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
 export const HIGHLIGHT_MAX_CHARS = 100_000;
 
@@ -203,7 +203,12 @@ export function CodeBlock({ code, lang, initialWrap = false }: CodeBlockProps) {
   // so a block is coloured only once it comes near the screen.
   const near = useNearScreen(frame);
   const highlightable = code.length <= HIGHLIGHT_MAX_CHARS;
-  const [html, setHtml] = useState<string | null>(() => highlightable && near ? highlightCache.get(highlightKey(lang, code)) ?? null : null);
+  const key = highlightKey(lang, code);
+  const [highlight, setHighlight] = useState<{ key: string; html: string } | null>(() => {
+    const cached = highlightable && near ? highlightCache.get(key) : undefined;
+    return cached ? { key, html: cached } : null;
+  });
+  const html = highlightable && highlight?.key === key ? highlight.html : null;
   // React compares dangerouslySetInnerHTML by identity: a fresh object each render rebuilds the highlighted DOM.
   const markup = useMemo(() => (html ? { __html: html } : null), [html]);
   const { state: copied, copy } = useCopyFeedback(code);
@@ -213,17 +218,17 @@ export function CodeBlock({ code, lang, initialWrap = false }: CodeBlockProps) {
   }, [initialWrap]);
 
   useEffect(() => {
-    if (!highlightable) return setHtml(null);
+    if (!highlightable) return setHighlight(null);
     if (!near) return;
     const key = highlightKey(lang, code);
     const cached = highlightCache.get(key);
-    if (cached) return setHtml(cached);
+    if (cached) return setHighlight({ key, html: cached });
     let alive = true;
     highlightFence(code, lang || "text")
       .then((out) => {
         if (!alive) return;
         rememberHighlight(key, out);
-        setHtml(out);
+        setHighlight({ key, html: out });
       })
       .catch(() => {
       });

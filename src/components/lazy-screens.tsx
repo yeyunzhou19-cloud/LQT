@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Loader2 } from "lucide-react";
 import { t } from "@/lib/i18n";
 
 // Not React.lazy: it suspends on every first render even with the chunk loaded (React holds a commit after a fallback
@@ -28,21 +29,34 @@ export function lazyScreen<Props>(
   function Screen(props: P) {
     const [Loaded, setLoaded] = useState(() => ready);
     const [failed, setFailed] = useState(false);
+    const [waiting, setWaiting] = useState(false);
     useEffect(() => {
       if (Loaded) return;
       let live = true;
+      const timer = window.setTimeout(() => { if (live) setWaiting(true); }, 350);
       void preload().then(
         (component) => { if (live) setLoaded(() => component); },
         () => { if (live) setFailed(true); },
       );
       return () => {
         live = false;
+        window.clearTimeout(timer);
       };
     }, [Loaded]);
     if (Loaded) return <Loaded {...props} />;
-    return failed ? <ScreenUnavailable /> : null;
+    return failed ? <ScreenUnavailable /> : waiting ? <ScreenLoading /> : null;
   }
   return Object.assign(Screen, { preload });
+}
+
+function ScreenLoading() {
+  return createPortal(
+    <div role="status" data-screen-loading className="pointer-events-none fixed bottom-4 left-1/2 z-[100] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-hairline/40 bg-card px-3.5 py-2.5 text-[13px] text-ink-secondary shadow-xl">
+      <Loader2 size={16} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
+      <span>{t("skills.library.loading")}</span>
+    </div>,
+    document.body,
+  );
 }
 
 function ScreenUnavailable() {

@@ -119,12 +119,34 @@ const computerControlSnapshotSchema = z.object({
 
 function AccountComputerScreen({ name }: { name: string }) {
   const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!readLingqituSession()) return;
+    if (!readLingqituSession()) {
+      setFailed(true);
+      return;
+    }
     let live = true;
-    void openAccountComputerFrame().then((frame) => { if (live) setSrc(frame); });
+    void openAccountComputerFrame().then((frame) => {
+      if (!live) return;
+      setSrc(frame);
+      setFailed(!frame);
+    }).catch(() => {
+      if (live) setFailed(true);
+    });
     return () => { live = false; };
-  }, []);
+  }, [attempt]);
+  if (failed) {
+    return (
+      <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card px-6 text-center text-[12px] text-ink-secondary">
+        <Monitor size={22} />
+        <span>{t("computer.preview.cantConnect")}</span>
+        <button type="button" className="rounded-md bg-control px-3 py-1.5 text-ink hover:bg-raised-hover" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>
+          {t("computer.preview.retry")}
+        </button>
+      </div>
+    );
+  }
   if (!src) {
     return (
       <div role="status" data-computer-waking className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card px-6 text-center text-[12px] text-ink-secondary">
