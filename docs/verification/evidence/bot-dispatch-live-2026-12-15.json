@@ -1,0 +1,69 @@
+{
+  "sourceCommit": "5cc710b7d636658f5f09dec1bce4cc4f01b94902",
+  "cliVersion": "0.172.0-alpha.2",
+  "model": "gpt-6.3-astra",
+  "environment": "Linux isolated product server",
+  "entryPoint": "POST /api/bots/:id/messages",
+  "bots": [
+    {
+      "id": "02a141d2-571b-4ba7-a0d9-68b8075bc6dd",
+      "name": "Live Researcher",
+      "threadId": "4d8cbe3f-f3fd-43c4-959e-103673088b32",
+      "turnId": "112c4f70-b5a3-4b4d-9da7-d5a8868020b9",
+      "busy": false,
+      "turnSucceeded": true,
+      "toolCalls": 1,
+      "tools": [
+        {
+          "itemId": "exec-d62edcf9-46f9-4db3-9d82-a14268796a7b",
+          "command": "/bin/bash -c 'printf researcher-391'",
+          "cwd": "/tmp/lingqitu-verify-data-71n68g/task-workspaces/02a141d2-571b-4ba7-a0d9-68b8075bc6dd/4d8cbe3f-f3fd-43c4-959e-103673088b32",
+          "ok": true,
+          "output": "researcher-391",
+          "exitCode": 0
+        }
+      ],
+      "reply": "researcher-391",
+      "usage": {
+        "input": 40520,
+        "output": 55,
+        "cachedInput": 32124,
+        "costUsd": null
+      }
+    },
+    {
+      "id": "1339c0b0-1128-4843-a263-82f5504b2a11",
+      "name": "Live Reviewer",
+      "threadId": "99270f35-7006-46ef-8017-7c4fb273260b",
+      "turnId": "1d7c734d-0834-4a98-bfe9-dcd32e65a54f",
+      "busy": false,
+      "turnSucceeded": true,
+      "toolCalls": 2,
+      "tools": [
+        {
+          "itemId": "exec-e31d8505-7a39-472b-bce2-d551d1e06261",
+          "command": "/bin/bash -lc 'printf reviewer-verified'",
+          "cwd": "/tmp/lingqitu-verify-data-71n68g/task-workspaces/1339c0b0-1128-4843-a263-82f5504b2a11/99270f35-7006-46ef-8017-7c4fb273260b",
+          "ok": true,
+          "output": "/etc/profile: line 4: id: command not found\n/etc/profile: line 4: [: : integer expression expected\nreviewer-verified",
+          "exitCode": 0
+        },
+        {
+          "itemId": "exec-8b0ad766-e590-4a8d-9e74-01a8732aacfb",
+          "command": "/bin/bash -c 'printf reviewer-verified'",
+          "cwd": "/tmp/lingqitu-verify-data-71n68g/task-workspaces/1339c0b0-1128-4843-a263-82f5504b2a11/99270f35-7006-46ef-8017-7c4fb273260b",
+          "ok": true,
+          "output": "reviewer-verified",
+          "exitCode": 0
+        }
+      ],
+      "reply": "reviewer-verified",
+      "usage": {
+        "input": 60299,
+        "output": 82,
+        "cachedInput": 52027,
+        "costUsd": null
+      }
+    }
+  ]
+}
