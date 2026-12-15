@@ -1,12 +1,11 @@
-// One stub plays the Admin's Boat relay and records every request, so each journey can say which calls a person's action cost.
-import { randomUUID } from "node:crypto";
+// Disposable server home, synthetic engines and loopback ECS/account endpoints.
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { CONTROL_WAITED } from "./control-client.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -15,12 +14,9 @@ import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLAUDE = join(ROOT, "server/testing/fake-claude-cli.ts");
-const INCLUDED = `box_lingqitu_${randomUUID()}`;
-// A one-pixel JPEG: what the relay hands back as a screen frame.
+const ACCOUNT_TOKEN = "4".repeat(64);
+// A one-pixel JPEG returned by the ECS command fixture.
 const FRAME = Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
-
-type Row = { id: string; name?: string; state: string };
-type Request = { method: string; path: string };
 
 describe("a cloud computer starts only when the bot uses it", () => {
   let home = "";
@@ -30,19 +26,10 @@ describe("a cloud computer starts only when the bot uses it", () => {
   let base = "";
   let child: ChildProcess | null = null;
   let output = "";
-  let relay: Server;
+  let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+  let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
   let events: SseRecorder;
-  const rows: Row[] = [];
-  /** Looks a waking computer still answers "resuming" to. */
-  const wakeLooks = { left: 0 };
-  /** The relay refuses every create the way the Admin does once a plan's
-   * hours are used up. */
-  const refuse = { creates: false };
-  const requests: Request[] = [];
-  /** Files the bots wrote on their computers, by path. */
   const written = new Map<string, string>();
-  /** Boat ids in Boat's own alphabet, one per computer created. */
-  const boxId = (n: number) => `bx_${"23456789abcdefgh"[n]}3456789`;
 
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(base + path, {
@@ -68,8 +55,8 @@ describe("a cloud computer starts only when the bot uses it", () => {
   const starts = (botId: string) => events.frames
     .filter(frame => frame.kind === "computer" && frame.botId === botId)
     .map(({ state, place }) => ({ state, place }));
-  const creates = () => requests.filter(request => request.method === "POST" && request.path === "/boxes").length;
-  const resumes = () => requests.filter(request => request.method === "POST" && request.path.endsWith("/resume")).length;
+  const creates = () => ecs.callsTo("RunInstances").length;
+  const resumes = () => ecs.callsTo("StartInstance").length;
   const task = async (botId: string) =>
     (await apiOk("GET", "/api/bots?messages=40")).bots.find((bot: any) => bot.id === botId);
   const idle = (botId: string) => until(() => task(botId), bot => bot?.busy === false);
@@ -124,73 +111,19 @@ describe("a cloud computer starts only when the bot uses it", () => {
   };
 
   beforeAll(async () => {
-    relay = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://relay.test");
-      let raw = "";
-      req.on("data", chunk => { raw += chunk; });
-      req.on("end", () => {
-        const send = (status: number, payload: unknown) => {
-          res.writeHead(status, { "content-type": "application/json" });
-          res.end(JSON.stringify(payload));
-        };
-        // Every request is counted, a stray own-key one included.
-        const path = url.pathname.replace(/^\/relay\/api\/box\/v1/, "");
-        requests.push({ method: req.method ?? "GET", path });
-        // The computer's own transfer links: no key, the file's path in the link.
-        const linked = /^\/sandbox\/(get|put)\/([^/]+)$/.exec(url.pathname);
-        if (linked) {
-          if (req.headers.authorization) return send(400, { ok: false, message: "a transfer link takes no key" });
-          const file = Buffer.from(linked[2]!, "base64url").toString("utf8");
-          if (linked[1] === "put") { written.set(file, raw); res.writeHead(200); return res.end(); }
-          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(FRAME.length) });
-          return res.end(FRAME);
-        }
-        if (req.headers.authorization !== `Bearer ${INCLUDED}` || !url.pathname.startsWith("/relay/api/box/v1")) {
-          return send(401, { ok: false, code: "unauthorized", message: "Unauthorized" });
-        }
-        const body = raw ? JSON.parse(raw) : {};
-        if (path === "/boxes" && req.method === "GET") return send(200, { ok: true, boxes: rows, pageInfo: { nextCursor: null } });
-        if (path === "/boxes" && req.method === "POST") {
-          if (refuse.creates) return send(402, { ok: false, code: "hours_used", message: "This month's 50 cloud computer hours are used up." });
-          const row = { id: boxId(rows.length), state: "provisioning" };
-          rows.push(row);
-          return send(201, { ok: true, box: row });
-        }
-        const [, id = "", verb = ""] = /^\/boxes\/([^/]+)(?:\/(.+))?$/.exec(path) ?? [];
-        const row = rows.find(candidate => candidate.id === id);
-        if (!row) return send(404, { ok: false, code: "not_found", message: "Not found" });
-        if (!verb && req.method === "PATCH") {
-          row.name = body.name;
-          return send(200, { ok: true, box: row });
-        }
-        if (!verb && req.method === "GET") {
-          // A new computer is ready by the next look; a waking one takes longer than the gate's short wait, as a real wake can.
-          const seen = { ...row };
-          if (row.state === "provisioning") row.state = "ready";
-          if (row.state === "resuming" && --wakeLooks.left <= 0) row.state = "ready";
-          return send(200, { ok: true, box: seen });
-        }
-        if (verb === "resume" && req.method === "POST") {
-          row.state = "resuming";
-          wakeLooks.left = 3;
-          return send(200, { ok: true, box: row });
-        }
-        if (verb === "desktop" && req.method === "POST") return send(200, { desktopUrl: `https://desktop.invalid/${row.id}` });
-        if (verb === "commands" && req.method === "POST") return send(200, { exitCode: 0, stdout: "captured", stderr: "" });
-        if ((verb === "files/download-url" || verb === "files/upload-url") && req.method === "POST") {
-          const get = verb === "files/download-url";
-          return send(200, { ok: true, url: `http://${req.headers.host}/sandbox/${get ? "get" : "put"}/${Buffer.from(body.path).toString("base64url")}`,
-            method: get ? "GET" : "PUT", path: body.path, expiresAt: new Date(Date.now() + 300_000).toISOString() });
-        }
-        if (verb === "artifacts" && req.method === "GET") {
-          res.writeHead(200, { "content-type": "image/jpeg", "content-length": String(FRAME.length) });
-          return res.end(FRAME);
-        }
-        send(404, { ok: false, code: "not_found", message: "Not found" });
-      });
+    ecs = await createAliyunEcsStub({
+      frameBase64: FRAME.toString("base64"),
+      onCommand: (command) => {
+        if (command.includes("ogb-panel")) return { stdout: `captured${FRAME.toString("base64")}` };
+        if (command.startsWith("stat -c %s ")) return { stdout: String(FRAME.length) };
+        if (command.startsWith("tail -c +")) return { stdout: FRAME.toString("base64") };
+        const append = /printf %s '([A-Za-z0-9+/=]*)' \| base64 -d >> '([^']*)'/.exec(command);
+        const moved = /mv '([^']*)' '([^']*)'/.exec(command);
+        if (append && moved) written.set(moved[2], Buffer.from(append[1], "base64").toString("utf8"));
+        return { stdout: command.includes("echo WROTE") ? "WROTE" : "ok" };
+      },
     });
-    await new Promise<void>(resolve => relay.listen(0, "127.0.0.1", resolve));
-    const relayBase = `http://127.0.0.1:${(relay.address() as { port: number }).port}`;
+    account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 4 });
 
     home = mkdtempSync(join(tmpdir(), "lingqitu-cloud-lazy-"));
     data = join(home, "data");
@@ -216,16 +149,24 @@ describe("a cloud computer starts only when the bot uses it", () => {
     } }));
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, [join(ROOT, "server/index.ts")], {
+    const allowed = JSON.stringify([base, ecs.url, account.url]);
+    const offlinePrelude = `data:text/javascript,${encodeURIComponent(`
+      const fetchImpl = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        const origin = new URL(input instanceof Request ? input.url : input).origin;
+        return ${allowed}.includes(origin) ? fetchImpl(input, { ...init, redirect: "error" }) : new Response("offline fixture", { status: 503 });
+      };
+    `)}`;
+    child = spawn(process.execPath, ["--import", offlinePrelude, join(ROOT, "server/index.ts")], {
       cwd: ROOT,
       env: {
         PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: data, TEMP: home, TMP: home, TMPDIR: home,
         LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
-        // An own key would go here; nothing may use it.
-        LINGQITU_BOAT_API: `${relayBase}/own-key-must-not-be-used`,
-        LINGQITU_CLOUD_BOAT_URL: `${relayBase}/relay/api/box/v1`,
-        LINGQITU_CLOUD_BOAT_TOKEN: INCLUDED,
+        ...ecs.env(),
+        LINGQITU_PAY_ORIGIN: account.url,
+        LINGQITU_COMPUTER_CALL_ACT_WITHIN_MS: "1000",
+
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -239,31 +180,35 @@ describe("a cloud computer starts only when the bot uses it", () => {
     // turn of its own on Claude: its dump would stand in for the turn under test. Stepped down, each dump is the test's own.
     const seeded = (await apiOk("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.chiefOfStaff);
     await apiOk("PATCH", `/api/bots/${seeded.id}`, { chiefOfStaff: false });
+    await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     events = await openSse(`${base}/api/events`);
     await events.until(frame => frame.kind === "hello");
   }, 60_000);
 
+  beforeEach(() => { ecs.reset(); account.turns = 4; });
+
   afterAll(async () => {
     events?.close();
     if (child) await waitForExit(child, { signal: "SIGTERM" });
-    if (relay) await new Promise<void>(resolve => { relay.closeAllConnections(); relay.close(() => resolve()); });
+    await ecs?.close();
+    await account?.close();
     if (home) await removeTempDir(home);
   });
 
   it("choosing Cloud computer and opening the Computer panel create and wake nothing", async () => {
-    const before = requests.length;
+    const before = ecs.calls.length;
     const bot = await cloudBot("Chooser");
     const status = await apiOk("GET", `/api/bots/${bot.id}/computer?threadId=${bot.threadId}`);
     expect(status).toMatchObject({ surface: "cloud", backend: "box", configured: true, box: null });
     expect(creates()).toBe(0);
     expect(resumes()).toBe(0);
-    expect(requests.slice(before).every(request => request.method === "GET")).toBe(true);
+    expect(ecs.calls.slice(before).every(request => request.action === "DescribeInstances")).toBe(true);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
   });
 
-  it("a plain chat on Cloud computer makes no relay call at all", async () => {
+  it("a plain chat on Cloud computer makes no ECS call at all", async () => {
     const bot = await cloudBot("Chatter");
-    const before = requests.length;
+    const before = ecs.calls.length;
     const sent = await startTurn(bot.id, "hi");
     expect(sent.mcpConfig.mcpServers.computer?.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js)$/), "computer"]);
     expect(sent.systemPrompt).toContain("assigned cloud computer");
@@ -271,23 +216,23 @@ describe("a cloud computer starts only when the bot uses it", () => {
     expect(listed.body.result.tools.map((tool: { name: string }) => tool.name)).toContain("screenshot");
     await finish(bot.id);
     expect(withoutTurnClock((await lastReply(bot.id))?.text ?? "")).toContain("reply to: hi");
-    expect(requests.slice(before)).toEqual([]);
+    expect(ecs.calls.slice(before)).toEqual([]);
     expect(starts(bot.id)).toEqual([]);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
   }, 30_000);
 
-  it("a room message to a member on Cloud computer makes no relay call either", async () => {
+  it("a room message to a member on Cloud computer makes no ECS call either", async () => {
     const bot = await cloudBot("Room member");
     const { group } = await apiOk("POST", "/api/groups", { name: "Lazy room", memberIds: [bot.id] });
     await apiOk("PATCH", `/api/groups/${group.id}/setup`, { action: "skip" });
-    const before = requests.length;
+    const before = ecs.calls.length;
     rmSync(dumpFile, { force: true });
     rmSync(finishFile, { force: true });
     await apiOk("POST", `/api/groups/${group.id}/messages`, { text: "hi" });
     const sent = await dump();
     expect(sent.mcpConfig.mcpServers.computer?.args?.at(-1)).toBe("computer");
     await finish(bot.id);
-    expect(requests.slice(before)).toEqual([]);
+    expect(ecs.calls.slice(before)).toEqual([]);
     await apiOk("DELETE", `/api/groups/${group.id}`);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
   }, 30_000);
@@ -308,11 +253,15 @@ describe("a cloud computer starts only when the bot uses it", () => {
     expect(starts(bot.id)).toEqual([{ state: "provisioning", place: "cloud" }]);
     await finish(bot.id);
 
-    // The wake (four looks, ten seconds) outlasts CONTROL_ACT_WITHIN_MS, so that call is answered unperformed and the next acts at once.
-    rows.find(row => row.name && row.state === "ready")!.state = "archived";
+    [...ecs.instances.values()][0]!.Status = "Stopped";
+    const wakeGate = ecs.gateAction("StartInstance");
     const next = await startTurn(bot.id, "Look again");
     expect(resumes()).toBe(0);
-    const waited = await computerCall(next, "tools/call", { name: "screenshot", arguments: {} });
+    const waiting = computerCall(next, "tools/call", { name: "screenshot", arguments: {} });
+    await wakeGate.entered;
+    await new Promise(resolve => setTimeout(resolve, 1_100));
+    wakeGate.release();
+    const waited = await waiting;
     expect(waited.body.result).toEqual({ isError: true, content: [{ type: "text", text: CONTROL_WAITED }] });
     expect(resumes()).toBe(1);
     const woken = await computerCall(next, "tools/call", { name: "screenshot", arguments: {} });
@@ -325,27 +274,27 @@ describe("a cloud computer starts only when the bot uses it", () => {
     await apiOk("DELETE", `/api/bots/${bot.id}`);
   }, 60_000);
 
-  it("a signed-out engine fails with the existing sign-in row and no relay call", async () => {
+  it("a signed-out engine fails with the existing sign-in row and no ECS call", async () => {
     const bot = await cloudBot("Signed out", { modelSelection: { instanceId: "claude-out", model: "claude-sonnet-5" } });
-    const before = requests.length;
+    const before = ecs.calls.length;
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "hi" });
     const row = await failedRow(bot.id);
     await idle(bot.id);
     expect(row.tool).toMatchObject({ ok: false, setup: true });
     expect(row.tool.name).toMatch(/Not logged in/);
-    expect(requests.slice(before)).toEqual([]);
+    expect(ecs.calls.slice(before)).toEqual([]);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
   }, 30_000);
 
-  it("a tool selection without the computer is refused before any relay call, and select_computer does not offer it", async () => {
+  it("a tool selection without the computer is refused before any ECS call, and select_computer does not offer it", async () => {
     const bot = await cloudBot("Scribe", { toolScope: { deny: ["mcp:computer:*"] } });
-    const before = requests.length;
+    const before = ecs.calls.length;
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "hi" });
     const row = await failedRow(bot.id);
     expect(row.tool.name).toBe("error: What Scribe can use doesn't include a desktop. Change what Scribe can use in its settings.");
     expect(row.tool.place).toEqual({ state: "cc-tools-off", params: { bot: "Scribe" }, source: "works-on" });
     await idle(bot.id);
-    expect(requests.slice(before)).toEqual([]);
+    expect(ecs.calls.slice(before)).toEqual([]);
 
     await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: null });
     const sent = await startTurn(bot.id, "Which computers can you use?");
@@ -358,7 +307,7 @@ describe("a cloud computer starts only when the bot uses it", () => {
       available: false, reason: "What Scribe can use doesn't include a desktop. Change what Scribe can use in its settings.",
     });
     await finish(bot.id);
-    expect(requests.slice(before)).toEqual([]);
+    expect(ecs.calls.slice(before)).toEqual([]);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
   }, 30_000);
 
@@ -380,7 +329,7 @@ describe("a cloud computer starts only when the bot uses it", () => {
     await apiOk("DELETE", `/api/bots/${bot.id}`);
   }, 30_000);
 
-  it("work handed to a bot on Auto runs on that bot's own cloud computer; a consult, and a bot with none, get no computer", async () => {
+  it("work on Auto shares the account computer without creating it; a consult gets no computer", async () => {
     const auto = async (name: string) => {
       const bot = await cloudBot(name);
       const own = await startTurn(bot.id, "Open the cloud desktop");
@@ -412,8 +361,8 @@ describe("a cloud computer starts only when the bot uses it", () => {
     expect(work.systemPrompt).toContain("assigned cloud computer");
     const consult = await handed(asked.id, { message: "Which weather site do you use?", consult: true });
     expect(consult.mcpConfig.mcpServers.computer).toBeUndefined();
-    const none = await handed(fresh.id, { message: "Check the weather site on your desktop" });
-    expect(none.mcpConfig.mcpServers.computer).toBeUndefined();
+    const freshWork = await handed(fresh.id, { message: "Check the weather site on your desktop" });
+    expect(freshWork.mcpConfig.mcpServers.computer?.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js)$/), "computer"]);
     writeFileSync(finishFile, "finish");
     for (const bot of [writer, asked, fresh, sender]) await idle(bot.id);
     // Mounting is lazy: nothing was created or woken without a computer call.
@@ -426,7 +375,7 @@ describe("a cloud computer starts only when the bot uses it", () => {
   }, 90_000);
 
   it("a room member whose cloud computer can't start says why in the room, once, under its own name", async () => {
-    refuse.creates = true;
+    account.turns = 0;
     try {
       const bot = await cloudBot("Roomie", { modelSelection: { instanceId: "uses", model: "claude-sonnet-5" } });
       const { group } = await apiOk("POST", "/api/groups", { name: "Refused room", memberIds: [bot.id] });
@@ -438,17 +387,18 @@ describe("a cloud computer starts only when the bot uses it", () => {
       const rows = await errorRows(group.threadId);
       expect(rows).toHaveLength(1);
       expect(rows[0].from).toMatchObject({ botId: bot.id, name: "Roomie" });
-      expect(rows[0].tool.name).toBe("error: This month's cloud desktop hours are used up. See your plan on the Plan page.");
-      expect(rows[0].tool.place).toEqual({ state: "cc-no-hours", params: { bot: "Roomie" }, source: "room" });
+      expect(rows[0].tool.name).toBe("error: The cloud desktop couldn't start Roomie's desktop: 还没购买额度，云端电脑不会开机。.");
+      expect(creates()).toBe(0);
+      expect(rows[0].tool.place).toEqual({ state: "cc-provider", params: { bot: "Roomie", words: "还没购买额度，云端电脑不会开机。." }, source: "room" });
       await apiOk("DELETE", `/api/groups/${group.id}`);
       await apiOk("DELETE", `/api/bots/${bot.id}`);
     } finally {
-      refuse.creates = false;
+      account.turns = 4;
     }
   }, 45_000);
 
   it("a cloud routine whose computer can't start records that cause on its run", async () => {
-    refuse.creates = true;
+    account.turns = 0;
     try {
       const { bot } = await apiOk("POST", "/api/bots", { name: "Runner" });
       await apiOk("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "uses", model: "claude-sonnet-5" }, browser: false });
@@ -466,13 +416,14 @@ describe("a cloud computer starts only when the bot uses it", () => {
       expect(rows).toHaveLength(1);
       expect(finished.status).toBe("failed");
       expect(`error: ${finished.error}`).toBe(rows[0].tool.name);
-      expect(finished.error).toBe("This month's cloud desktop hours are used up. See your plan on the Plan page.");
-      expect(rows[0].tool.place).toEqual({ state: "cc-no-hours", params: { bot: "Runner" }, source: "routine" });
+      expect(finished.error).toBe("The cloud desktop couldn't start Runner's desktop: 还没购买额度，云端电脑不会开机。. Change where this routine runs.");
+      expect(creates()).toBe(0);
+      expect(rows[0].tool.place).toEqual({ state: "cc-provider", params: { bot: "Runner", words: "还没购买额度，云端电脑不会开机。." }, source: "routine" });
       await until(() => task(bot.id), current => current?.busy === false && current.tasks.every((entry: any) => !entry.busy));
       await apiOk("DELETE", `/api/routines/${routine.id}`);
       await apiOk("DELETE", `/api/bots/${bot.id}`);
     } finally {
-      refuse.creates = false;
+      account.turns = 4;
     }
   }, 60_000);
 
@@ -487,9 +438,10 @@ describe("a cloud computer starts only when the bot uses it", () => {
     expect((await call(sent, "copy_to_computer", { from: "query.sql", path: "/tmp/query.sql" })).body.result.isError).toBeFalsy();
     expect(written.get("/tmp/query.sql")).toBe("select 1;");
     expect((await call(sent, "copy_from_computer", { path: "/tmp/x", to: "../escaped" })).body.result.isError).toBe(true);
-    expect(requests.filter(request => /files\/(download|upload)-url$|^\/sandbox\//.test(request.path)).map(request => `${request.method} ${request.path.split("/").slice(0, 3).join("/")}`))
-      .toEqual([`POST /boxes/${rows.at(-1)!.id}`, "GET /sandbox/get", `POST /boxes/${rows.at(-1)!.id}`, "PUT /sandbox/put"]);
-    expect(JSON.stringify([brought.body])).not.toContain("/sandbox/");
+    const commands = ecs.callsTo("RunCommand").map(({ params }) => Buffer.from(params.CommandContent, "base64").toString("utf8"));
+    expect(commands.some(command => command.startsWith("stat -c %s "))).toBe(true);
+    expect(commands.some(command => command.startsWith("tail -c +"))).toBe(true);
+    expect(commands.some(command => command.includes("base64 -d"))).toBe(true);
     await finish(bot.id);
 
     const { group } = await apiOk("POST", "/api/groups", { name: "Copy room", memberIds: [bot.id] });
