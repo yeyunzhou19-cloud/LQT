@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle } from "lucide-react";
 
@@ -106,6 +106,8 @@ export function ConfirmDialogCard({
   cancelRef?: React.Ref<HTMLButtonElement>;
 }) {
   const danger = tone === "danger";
+  const titleId = useId();
+  const bodyId = useId();
   return (
     <div
       ref={ref}
@@ -113,10 +115,10 @@ export function ConfirmDialogCard({
       tabIndex={-1}
       aria-modal="true"
       aria-busy={pending}
-      aria-labelledby="confirm-dialog-title"
-      aria-describedby="confirm-dialog-body"
+      aria-labelledby={titleId}
+      aria-describedby={bodyId}
       className={cn(
-        "w-full max-w-[420px] rounded-2xl border bg-panel p-5 shadow-2xl",
+        "w-full max-w-[420px] max-h-full overflow-y-auto rounded-2xl border bg-panel p-5 shadow-2xl",
         danger ? "border-danger/30" : "border-hairline/50",
       )}
     >
@@ -125,15 +127,15 @@ export function ConfirmDialogCard({
           {icon ?? <AlertTriangle size={18} />}
         </span>
         <div className="min-w-0">
-          <h2 id="confirm-dialog-title" className="text-[15px] font-semibold text-ink">
+          <h2 id={titleId} className="text-[15px] font-semibold text-ink">
             {title}
           </h2>
-          <p id="confirm-dialog-body" className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">
+          <p id={bodyId} className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">
             {body}
           </p>
         </div>
       </div>
-      <div className="mt-5 flex justify-end gap-2">
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
         <button
           ref={cancelRef}
           type="button"
