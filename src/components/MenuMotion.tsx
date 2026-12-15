@@ -6,7 +6,7 @@ export const MENU_MOTION_MS = 200;
 function reducedMotion(): boolean {
   if (typeof document === "undefined") return false;
   if (document.documentElement.dataset.reducedMotion === "true") return true;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
 
 export interface MenuMotion {
@@ -29,8 +29,18 @@ export function useMenuMotion(open: boolean): MenuMotion {
       setMounted(false);
       return;
     }
-    const timer = window.setTimeout(() => setMounted(false), MENU_MOTION_MS);
-    return () => window.clearTimeout(timer);
+    const finish = () => setMounted(false);
+    const timer = window.setTimeout(finish, MENU_MOTION_MS);
+    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const onPreferenceChange = () => { if (reducedMotion()) finish(); };
+    query?.addEventListener?.("change", onPreferenceChange);
+    const onVisibilityChange = () => { if (document.visibilityState === "hidden") finish(); };
+    document.addEventListener?.("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearTimeout(timer);
+      query?.removeEventListener?.("change", onPreferenceChange);
+      document.removeEventListener?.("visibilitychange", onVisibilityChange);
+    };
   }, [open, mounted]);
 
   // Read `open` itself, not only the trailing state, so the menu shows on the render its trigger flips and goes inert
