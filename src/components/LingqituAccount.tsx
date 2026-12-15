@@ -598,39 +598,86 @@ export function LingqituModelNote() {
   const [conversationId, setConversationId] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [partial, setPartial] = useState("");
+  const active = useRef<AbortController | null>(null);
+  const started = useRef(false);
+  const account = useRef(readLingqituSession());
 
   useEffect(() => {
-    if (!readLingqituSession()) return;
+    const token = readLingqituSession();
+    account.current = token;
+    if (!token) return;
     let gone = false;
     void loadLingqituArchive().then((archive) => {
-      if (gone || !archive) return;
+      if (gone || started.current || token !== readLingqituSession() || !archive) return;
       setConversationId(archive.id);
       setTurns(archive.messages);
     });
-    return () => { gone = true; };
+    const changed = () => {
+      if (readLingqituSession() === token) return;
+      active.current?.abort();
+      active.current = null;
+      setBusy(false);
+      setPartial("");
+      setTurns([]);
+      setConversationId("");
+      setNote("");
+      setDraft("");
+      account.current = "";
+    };
+    window.addEventListener("storage", changed);
+    return () => {
+      gone = true;
+      active.current?.abort();
+      active.current = null;
+      window.removeEventListener("storage", changed);
+    };
   }, []);
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
     const token = readLingqituSession();
-    if (!text || !token || busy) return;
+    if (!text || !token || active.current || account.current !== token) return;
     if (hostedChatBlocked()) {
       if (paymentGateAnswered()) setNote(t(chatAccountUnpaid() ? "lingqitu.pay.gate" : "lingqitu.quota.spentClosed"));
       return;
     }
+    const controller = new AbortController();
+    active.current = controller;
+    started.current = true;
+    const current = () => active.current === controller && token === readLingqituSession();
     setBusy(true);
+    setPartial("");
     setNote("");
     setDraft("");
     const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
     setTurns(messages);
-    const spoken = await completeLingqituChat(messages, conversationId);
-    if (spoken.ok) {
-      if (spoken.conversationId) setConversationId(spoken.conversationId);
-      setTurns((current) => [...current, { role: "assistant", content: spoken.text }]);
+    try {
+      const spoken = await completeLingqituChat(messages, conversationId, {
+        signal: controller.signal,
+        onDelta: (delta) => {
+          if (current() && !controller.signal.aborted) setPartial((value) => value + delta);
+        },
+      });
+      if (!current() || controller.signal.aborted) return;
+      if (spoken.ok) {
+        if (spoken.conversationId) setConversationId(spoken.conversationId);
+        setTurns((previous) => [...previous, { role: "assistant", content: spoken.text }]);
+      } else setNote(spoken.message || t("lingqitu.gate.network"));
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setPartial("");
+        setBusy(false);
+        if (token !== readLingqituSession()) {
+          setTurns([]);
+          setConversationId("");
+          setNote("");
+          setDraft("");
+        }
+      }
     }
-    else setNote(spoken.message || t("lingqitu.gate.network"));
-    setBusy(false);
   };
 
   return (
@@ -646,6 +693,7 @@ export function LingqituModelNote() {
             {turn.content}
           </p>
         ))}
+        {partial && <p className="whitespace-pre-wrap text-[14px] text-ink-secondary">{partial}</p>}
         {note && <p role="status" className="text-[13px] text-danger">{note}</p>}
       </div>
       <form onSubmit={(event) => void send(event)} className="flex gap-2 border-t border-hairline px-6 py-4">
@@ -655,9 +703,15 @@ export function LingqituModelNote() {
           placeholder={t("lingqitu.model.placeholder")}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <button type="submit" disabled={busy || !draft.trim()} className="ui-button ui-button-primary rounded-full px-4 py-2 text-[14px] font-medium disabled:opacity-50">
-          {t("lingqitu.model.send")}
-        </button>
+        {busy ? (
+          <button type="button" onClick={() => active.current?.abort()} className="ui-button ui-button-primary rounded-full px-4 py-2 text-[14px] font-medium">
+            {t("lingqitu.model.stop")}
+          </button>
+        ) : (
+          <button type="submit" disabled={!draft.trim()} className="ui-button ui-button-primary rounded-full px-4 py-2 text-[14px] font-medium disabled:opacity-50">
+            {t("lingqitu.model.send")}
+          </button>
+        )}
       </form>
     </main>
   );
