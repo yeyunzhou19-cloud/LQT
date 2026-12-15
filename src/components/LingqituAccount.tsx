@@ -705,7 +705,7 @@ export function LingqituModelNote() {
         />
         {busy ? (
           <button type="button" onClick={() => active.current?.abort()} className="ui-button ui-button-primary rounded-full px-4 py-2 text-[14px] font-medium">
-            {t("lingqitu.model.stop")}
+            {t("chat.stop")}
           </button>
         ) : (
           <button type="submit" disabled={!draft.trim()} className="ui-button ui-button-primary rounded-full px-4 py-2 text-[14px] font-medium disabled:opacity-50">
