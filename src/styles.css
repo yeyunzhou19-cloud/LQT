@@ -2272,6 +2272,20 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
 /* The onboarding preview page flips this to show the reduced variant
    without touching system settings; the welcome flow also reads it to skip
    its view transitions. Mirrors the media block above for its own classes. */
+:root[data-reduced-motion="true"] .animate-computer-glow,
+:root[data-reduced-motion="true"] .animate-link-flow,
+:root[data-reduced-motion="true"] .animate-sent-border,
+:root[data-reduced-motion="true"] .animate-caret,
+:root[data-reduced-motion="true"] .animate-msg-in,
+:root[data-reduced-motion="true"] .turn-now-card,
+:root[data-reduced-motion="true"] .turn-now-chevron,
+:root[data-reduced-motion="true"] .turn-phrase-in,
+:root[data-reduced-motion="true"] .turn-mascot-in,
+:root[data-reduced-motion="true"] .turn-mascot-out,
+:root[data-reduced-motion="true"] .turn-answer,
+:root[data-reduced-motion="true"] .reply-bubble-in,
+:root[data-reduced-motion="true"] .animate-ripple,
+:root[data-reduced-motion="true"] .animate-bolt,
 :root[data-reduced-motion="true"] .animate-rise,
 :root[data-reduced-motion="true"] .animate-spot-in,
 :root[data-reduced-motion="true"] .animate-pop-in,
@@ -2283,6 +2297,12 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   animation: none !important;
   transition: none !important;
 }
+
+:root[data-reduced-motion="true"] .animate-status-pulse {
+  animation: none;
+  opacity: 0.6;
+}
+:root[data-reduced-motion="true"] .thinking-sheen { display: none; }
 
 /* SupaMaus vector motion. The fast horizontal compression is the edge-on
    moment of a turn; face parallax, surface lighting, and orbiting vector marks
