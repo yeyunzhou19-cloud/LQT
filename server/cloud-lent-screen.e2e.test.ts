@@ -105,7 +105,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: dataDir, LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
       LINGQITU_CLOUD_ROLE: "home", LINGQITU_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", LINGQITU_CLOUD_ADMIN_URL: "https://cloud.example.test",
-      LINGQITU_PUBLIC_URL: `https://${HOST}`, ...ecs.env,
+      LINGQITU_PUBLIC_URL: `https://${HOST}`, ...ecs.env(),
       LINGQITU_CLOUD_SECRETS_FD: "3",
     }, { LINGQITU_CLOUD_BOOTSTRAP_SECRET: secret, LINGQITU_CLOUD_BOAT_TOKEN: `box_lingqitu_${randomBytes(32).toString("base64url")}` }, undefined, true);
     for (const stream of [child.stdout, child.stderr]) stream?.on("data", (chunk) => { log += chunk; });

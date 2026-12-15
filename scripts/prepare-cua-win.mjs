@@ -1,7 +1,7 @@
 // Stage the Windows CUA executable and native SDK outside ASAR.
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,7 +75,8 @@ async function officialBinary() {
     windowsHide: true,
   });
   if ((await binaryVersion(cachedBinary)) !== expectedVersion) {
-    throw new Error(`downloaded CUA Driver does not report version ${expectedVersion} (${lastProbeDetail})`);
+    const extracted = existsSync(cache) ? readdirSync(cache) : [];
+    throw new Error(`downloaded CUA Driver does not report version ${expectedVersion} (${lastProbeDetail}; cacheFiles=${JSON.stringify(extracted)})`);
   }
   return cachedBinary;
 }

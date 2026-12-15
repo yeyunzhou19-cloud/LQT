@@ -12,7 +12,8 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
       return { stdout: `captured${Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==").toString("utf8")}` };
     },
   });
-  const account = await createLingqituAccountStub();
+  const ACCOUNT_TOKEN = "a".repeat(64);
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
   const upstream = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://fixture").pathname;
     let raw = ""; for await (const part of req) raw += part;
@@ -34,7 +35,7 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
   const address = upstream.address();
   if (!address || typeof address === "string") throw new Error("fixture failed to bind");
   const origin = `http://127.0.0.1:${address.port}`;
-  const fixture = await launchVerificationServer({ ...process.env, ...ecs.env, LINGQITU_ACCOUNT_URL: account.url, LINGQITU_AGENTS_TOOL_BRIDGE: "0" }).catch(async error => {
+  const fixture = await launchVerificationServer({ ...process.env, ...ecs.env(), ...account.env(), LINGQITU_AGENTS_TOOL_BRIDGE: "0" }).catch(async error => {
     await ecs.close(); await account.close();
     upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve())); throw error;
   });
@@ -46,7 +47,7 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
   };
   const control = (args: string[]) => runControlOmb([...args, "--url", fixture.info.url]) as Promise<any>;
   try {
-    await api("POST", "/api/lingqitu/session", { token: account.token });
+    await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     await api("PATCH", "/api/config", { openaiCompat: { key: "synthetic-model-key", url: origin + "/v1", model: "other-default" } });
     const { bot } = await control(["new-bot", "--name", "Boat API fixture"]);
     await control(["set-model", "--bot", bot.id, "--instance", "openaiCompat", "--model", "chosen-vision-model"]);
@@ -88,7 +89,7 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
     const { routine } = await api("POST", "/api/routines", { name: "Cloud fixture", botId: bot.id,
       prompt: "Inspect the assigned cloud desktop.", runOn: "cloud", enabled: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
-    const readiness = ecs.gate("DescribeInstances");
+    const readiness = ecs.gateAction("DescribeInstances");
     const { run } = await api("POST", `/api/routines/${routine.id}/run`, {});
     let routineThread = "";
     await expect.poll(async () => {
@@ -101,7 +102,6 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
       .tasks.find((task: any) => task.threadId === routineThread);
     expect(preparing).toMatchObject({ busy: true, activity: "working" });
     expect((await control(["wait", ...destination, "--timeout", "1"])).status).toBe("timed-out");
-    ecs.clearGate("DescribeInstances");
     readiness.release();
     const waiting = await control(["wait", ...destination, "--timeout", "20"]);
     expect(waiting.status, JSON.stringify(waiting)).toBe("needs-user");
@@ -113,7 +113,7 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
     expect(requests.slice(beforeRoutine)).toHaveLength(2);
     expect(requests.slice(beforeRoutine).every(request => request.model === "chosen-vision-model")).toBe(true);
     expect(commands.some(command => command.includes(".model.jpg"))).toBe(true);
-    const cancelledReadiness = ecs.gate("DescribeInstances");
+    const cancelledReadiness = ecs.gateAction("DescribeInstances");
     const beforeCancel = requests.length;
     const { run: cancelled } = await api("POST", `/api/routines/${routine.id}/run`, {});
     let cancelledThread = "";
@@ -123,7 +123,6 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
     }, { timeout: 15_000 }).not.toBe("");
     await cancelledReadiness.entered;
     expect((await api("POST", `/api/routine-runs/${cancelled.id}/cancel`, {})).run.status).toBe("cancelled");
-    ecs.clearGate("DescribeInstances");
     cancelledReadiness.release();
     const stopped = await control(["wait", "--bot", bot.id, "--task", cancelledThread, "--timeout", "20"]);
     expect(stopped.status).toBe("settled");
@@ -145,11 +144,11 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
     await api("PATCH", "/api/config", { openaiCompat: { key: "", url: origin + "/v1", model: "other-default" } });
     await expectBlockedRun(/target bot's model is not ready/i);
     await api("PATCH", "/api/config", { openaiCompat: { key: "synthetic-model-key", url: origin + "/v1", model: "other-default" } });
-    ecs.fault("DescribeInstances", { status: 503, code: "ServiceUnavailable", message: "Fixture ECS unavailable" });
+    ecs.failAction("DescribeInstances", { status: 503, code: "ServiceUnavailable", message: "Fixture ECS unavailable" });
     // A Boat that answers 503 is a temporary outage, not something only the owner can fix.
     await expectBlockedRun(/cloud computer could not be checked/i, "provider");
   } finally {
-    ecs.clearGate("DescribeInstances");
+    ecs.reset();
     await fixture.close(); await ecs.close(); await account.close(); upstream.closeAllConnections();
     await new Promise<void>(resolve => upstream.close(() => resolve()));
   }

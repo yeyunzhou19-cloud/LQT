@@ -49,7 +49,8 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
       return { stdout: `captured${JPEG.toString("utf8")}` };
     },
   });
-  const account = await createLingqituAccountStub();
+  const ACCOUNT_TOKEN = "a".repeat(64);
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
   const upstream = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://fixture").pathname;
     let raw = ""; for await (const part of req) raw += part;
@@ -67,7 +68,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
   if (!address || typeof address === "string") throw new Error("fixture failed to bind");
   const origin = `http://127.0.0.1:${address.port}`;
   const gate = join(await import("node:os").then(os => os.tmpdir()), `lingqitu-hosted-desktop-gate-${process.pid}-${Date.now()}`);
-  const fixture = await launchVerificationServer({ ...ecs.env, LINGQITU_ACCOUNT_URL: account.url, FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1" }).catch(async error => {
+  const fixture = await launchVerificationServer({ ...ecs.env(), ...account.env(), FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1" }).catch(async error => {
     await ecs.close(); await account.close();
     upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve())); throw error;
   });
@@ -139,7 +140,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
   };
 
   try {
-    await apiOk("POST", "/api/lingqitu/session", { token: account.token });
+    await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     const { bot } = await control(["new-bot", "--name", "Hosted fixture"]);
     const model = (await apiOk("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).modelSelection.model as string;
     expect(model).not.toBe("claude-fable-5");
@@ -168,7 +169,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     expect(ecs.instances.size).toBe(0);
     expect(ecs.calls.length - callsBeforeAuto).toBe(0);
 
-    ecs.fault("RunInstances", { status: 500, message: "fixture refused create" });
+    ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
     const { bot: fenced } = await control(["new-bot", "--name", "Fenced fixture"]);
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: "cloud" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Use the hosted desktop."]);
@@ -185,7 +186,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "what is 2+2?"]);
     await finish(fenced.id, fenced.activeTaskId);
     expect(ecs.calls.length).toBe(callsBeforeFencedAuto);
-    ecs.clearFault("RunInstances");
+    ecs.failAction("RunInstances", null);
     expect(ecs.instances.size).toBe(0);
 
     await apiOk("PUT", "/api/config", { openaiCompat: { url: `${origin}/v1`, key: "synthetic-fixture-key", model: "tools-off-model" } });

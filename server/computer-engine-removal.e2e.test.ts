@@ -95,7 +95,7 @@ function install(home: string, aliyunEnv: () => Record<string, string>, accountT
       if (proc.exitCode !== null) throw new Error(`server exited during boot:\n${output}`);
       try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
     }, { timeout: 20_000, interval: 50 }).toBe(true);
-    await api("POST", "/api/lingqitu/session", { token: accountToken() });
+    await api("PUT", "/api/lingqitu/session", { token: accountToken() });
   }
   async function stop() {
     if (!child) return;
@@ -119,19 +119,20 @@ const savedOnEngine = (saved: any) => {
 describe("removing the Computer engine", () => {
   const homes: string[] = [];
   const running: Array<{ stop: () => Promise<void> }> = [];
+  const ACCOUNT_TOKEN = "a".repeat(64);
   let ecs: AliyunEcsStub;
   let account: LingqituAccountStub;
   const fresh = () => {
     const home = mkdtempSync(join(tmpdir(), "lingqitu-computer-engine-"));
     homes.push(home);
-    const server = install(home, () => ({ ...ecs.env, LINGQITU_ACCOUNT_URL: account.url }), () => account.token);
+    const server = install(home, () => ({ ...ecs.env(), ...account.env() }), () => ACCOUNT_TOKEN);
     running.push(server);
     return { home, server };
   };
 
   beforeAll(async () => {
     ecs = await createAliyunEcsStub();
-    account = await createLingqituAccountStub();
+    account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
   });
   afterAll(async () => {
     for (const server of running) await server.stop();

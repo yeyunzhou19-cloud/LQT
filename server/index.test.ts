@@ -114,6 +114,7 @@ let child: ChildProcess;
 /** stands in for the boat provider so config saving never touches the network */
 let boatStub: Server;
 let boatStubPort = 0;
+const ACCOUNT_TOKEN = "a".repeat(64);
 let ecs: AliyunEcsStub;
 let account: LingqituAccountStub;
 const boatRouteCalls: Array<{ method: string; path: string }> = [];
@@ -1218,7 +1219,7 @@ beforeAll(async () => {
     ));
   });
   ecs = await createAliyunEcsStub();
-  account = await createLingqituAccountStub();
+  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
   await new Promise<void>((r) => boatStub.listen(0, "127.0.0.1", r));
   boatStubPort = (boatStub.address() as { port: number }).port;
 
@@ -1267,8 +1268,8 @@ beforeAll(async () => {
       LINGQITU_WEBHOOK_PORT: String(WEBHOOK_PORT),
       LINGQITU_EXTRA_PATH: fakeDockerDir,
       LINGQITU_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
-      ...ecs.env,
-      LINGQITU_ACCOUNT_URL: account.url,
+      ...ecs.env(),
+      ...account.env(),
       LINGQITU_COMPOSIO_API: `http://127.0.0.1:${boatStubPort}/api/v3.1`,
       LINGQITU_COMPOSIO_TOOLKITS_API: `http://127.0.0.1:${boatStubPort}/api/v3`,
       // A managed connected-apps broker on the stub, so relayed MCP frames are observable without any network.
@@ -1301,7 +1302,7 @@ beforeAll(async () => {
     try {
       const res = await fetch(`${BASE}/api/health`);
       if (res.ok) {
-        await fetch(`${BASE}/api/lingqitu/session`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ token: account.token }) });
+        await fetch(`${BASE}/api/lingqitu/session`, { method: "PUT", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ token: ACCOUNT_TOKEN }) });
         break;
       }
     } catch {
@@ -3360,13 +3361,13 @@ describe("harness HTTP API", () => {
       expect(ecs.calls.length).toBe(beforeBlocked);
 
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
-      ecs.fault("RunInstances", { status: 500, message: "fixture refused create" });
+      ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
       const provisioned = await api("POST", `/api/bots/${bot.id}/computer/provision`, {});
       expect(provisioned.status).toBe(500);
       expect(provisioned.body.error).toMatch(/fixture refused create/);
       expect(ecs.calls.slice(beforeBlocked).some((c) => c.action === "RunInstances")).toBe(true);
     } finally {
-      ecs.clearFault("RunInstances");
+      ecs.failAction("RunInstances", null);
       if (botId) await api("DELETE", `/api/bots/${botId}`);
       await api("PUT", "/api/config", { box: { token: "" } });
       boatRouteCalls.length = 0;
@@ -3433,7 +3434,7 @@ describe("harness HTTP API", () => {
       expect(await record()).toBeUndefined();
       expect(ecs.calls.slice(beforeTeamCalls).every(call => call.action === "DescribeInstances")).toBe(true);
 
-      ecs.fault("RunInstances", { status: 500, message: "fixture refused create" });
+      ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
       const runBeforeFail = ecs.calls.filter(c => c.action === "RunInstances").length;
       const failed = await api("POST", "/api/team-computers", { requestId, name: "Build machine", acknowledgeCost: true });
       expect(failed.status).toBe(500);
@@ -3446,8 +3447,8 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/team-computers/${requestId}/provision`, {})).status).toBe(400);
       expect(ecs.calls.filter(c => c.action === "RunInstances").length - runBeforeFail).toBe(1);
 
-      ecs.clearFault("RunInstances");
-      const createGate = ecs.gate("RunInstances");
+      ecs.failAction("RunInstances", null);
+      const createGate = ecs.gateAction("RunInstances");
       pendingCreate = api("POST", `/api/team-computers/${requestId}/provision`, { acknowledgeCost: true });
       await Promise.race([createGate.entered, pendingCreate.then(({ status }) => {
         throw new Error(`team computer retry returned ${status} before reaching the provider create gate`);
@@ -3455,7 +3456,6 @@ describe("harness HTTP API", () => {
       expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null });
       expect((await api("POST", `/api/team-computers/${requestId}/provision`, { acknowledgeCost: true })).status).toBe(409);
       createGate.release();
-      ecs.clearGate("RunInstances");
       expect((await pendingCreate).status).toBe(200);
       pendingCreate = undefined;
       expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, state: "idle" });
@@ -3793,8 +3793,8 @@ describe("harness HTTP API", () => {
         LINGQITU_PORT: String(isolatedPort),
         LINGQITU_WEBHOOK_PORT: String(isolatedPort + 1),
         LINGQITU_STATIC_DIR: isolatedStatic,
-        ...ecs.env,
-        LINGQITU_ACCOUNT_URL: account.url,
+        ...ecs.env(),
+        ...account.env(),
         FAKE_CLAUDE_MODE: "hang",
         FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1",
         FAKE_CLAUDE_PROMPTS: join(isolatedHome, "desktop-prompts.jsonl"),
@@ -3822,7 +3822,7 @@ describe("harness HTTP API", () => {
     let roomId = "";
     try {
       await waitForIsolatedServer(isolatedChild, isolatedPort, () => isolatedStderr);
-      await isolatedApi("POST", "/api/lingqitu/session", { token: account.token });
+      await isolatedApi("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       const bot = (await isolatedApi("POST", "/api/bots", {
         name: "Park holder", section,
         modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
@@ -4021,8 +4021,8 @@ describe("harness HTTP API", () => {
         LINGQITU_PORT: String(isolatedPort),
         LINGQITU_WEBHOOK_PORT: String(isolatedPort + 1),
         LINGQITU_STATIC_DIR: isolatedStatic,
-        ...ecs.env,
-        LINGQITU_ACCOUNT_URL: account.url,
+        ...ecs.env(),
+        ...account.env(),
         LINGQITU_COMPUTER_WAIT_MAX_MS: "2000",
         LINGQITU_COMPUTER_CALL_WAIT_MS: "500",
       },
@@ -4058,7 +4058,7 @@ describe("harness HTTP API", () => {
     let roomId = "";
     try {
       await waitForIsolatedServer(isolatedChild, isolatedPort, () => isolatedStderr);
-      await isolatedApi("POST", "/api/lingqitu/session", { token: account.token });
+      await isolatedApi("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       const holder = (await isolatedApi("POST", "/api/bots", {
         name: "Goal park holder", section,
         modelSelection: { instanceId: "holder", model: "claude-sonnet-5" },
@@ -4170,7 +4170,7 @@ describe("harness HTTP API", () => {
       });
       expect(nullConfirmation.status).toBe(400);
 
-      const stopGate = ecs.gate("StopInstance");
+      const stopGate = ecs.gateAction("StopInstance");
       const sleeping = api("POST", `/api/computers/boxes/${entry.boxId}/sleep`, {});
       await stopGate.entered;
       const racedTurn = await api("POST", `/api/bots/${bot.id}/messages`, { text: "do not race deletion" });
@@ -4180,14 +4180,13 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "take" })).status).toBe(409);
       expect((await api("DELETE", `/api/bots/${bot.id}`)).status).toBe(409);
       stopGate.release();
-      ecs.clearGate("StopInstance");
       expect((await sleeping).status).toBe(200);
 
       const removed = await api("POST", `/api/computers/boxes/${entry.boxId}/delete`, { confirmName: entry.name });
       expect(removed.status).toBe(202);
       expect(ecs.instances.size).toBe(0);
     } finally {
-      ecs.clearGate("StopInstance");
+      ecs.reset();
       ecs.instances.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
     }
