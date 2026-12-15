@@ -1,6 +1,6 @@
 <div align="center">
 
-# lingqitu
+# 灵启途 / lingqitu
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -10,7 +10,7 @@
 
 <br>
 
-<img src="docs/screenshots/hero.png" alt="lingqitu — a Telegram-style chat app where every chat is a real AI agent" width="900">
+<img src="docs/screenshots/hero.png" alt="灵启途桌面端界面" width="900">
 
 </div>
 
@@ -18,7 +18,18 @@
 
 > **No affiliation with any cryptocurrency.** lingqitu has no token. Any coin using the lingqitu name is not created, endorsed, or affiliated with this project.
 
-## Why
+## 灵启途（中国）
+
+灵启途是面向个人用户的通用 Agent。你可以让自己的 Core Agent 长期负责一件事，由它理解目标、规划工作，在你的授权范围内执行，并根据证据验收和持续跟进。
+
+| 项目 | 当前状态 |
+| --- | --- |
+| 官网与网页端 | [灵启途官网](https://vgyryo.com/) · [网页端](https://vgyryo.com/app/) |
+| 公司云端 | 中国产品路径使用公司提供的模型，账号云电脑使用阿里云 ECS。真实云电脑和专业 Bot 的端到端验收仍在进行。 |
+| 本机执行与购买 | 本机执行默认关闭。中国产品路径在购买并确认本机执行权限后才能启用。官网购买尚未开放。 |
+| 数据与协议 | 国内路径是产品默认方向。部署的数据处理细节待核实，官网协议和隐私政策仍为草案。 |
+
+## Product and open harness
 
 lingqitu is a personal, general-purpose Agent product. You can ask your Core Agent to take long-term responsibility
 for something: understand the goal, plan, choose tools and runtimes within your authorization, execute, verify the
