@@ -79,13 +79,15 @@ test("every site page links help, feedback and the ICP filing, and nothing upstr
   assert.match(feedbackPage, /payOrigin \+ "\/api\/feedback"/);
 });
 
-test("sign-up links the terms and privacy pages, which say where conversations are processed", () => {
-  assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>，知道对话记录默认保存在公司的国内服务器上，美国路径只作备用，不是默认。/);
-  assert.equal(app.includes("知道对话内容在美国的服务器上处理"), false);
-  assert.match(privacy, /对话记录默认保存在公司的国内服务器上/);
-  assert.match(privacy, /美国路径只作备用/);
-  assert.doesNotMatch(privacy, /对话内容只在美国|深圳的服务器不接收/);
-  assert.match(privacy, /备用路径启用条件和涉及的数据：〔待填写〕/);
+test("sign-up links both policies and the drafts mark unverified production data locations", () => {
+  assert.match(app, /<a href="\/terms\/"[^>]*>用户协议<\/a>和<a href="\/privacy\/"[^>]*>隐私政策<\/a>。/);
+  const consent = app.match(/<label class="agree"[^>]*>[\s\S]*?<\/label>/)?.[0];
+  assert.doesNotMatch(consent ?? "", /在美国|国内服务器|备用路径/);
+  assert.match(privacy, /生产存储地域与保留期限在本草案生效前核实/);
+  assert.match(privacy, /实际部署、启用条件和涉及的数据：〔待核实〕/);
+  assert.match(terms, /实际存储位置和备用路径仍待核实/);
+  assert.doesNotMatch(privacy, /对话内容只在美国|在中国境内（深圳）的服务器处理/);
+  assert.doesNotMatch(help, /点头记录在深圳/);
   assert.match(privacy, /草案<\/strong>/);
   assert.match(home, /办事默认使用这个账号的国内云电脑/);
   assert.match(help, /本机执行默认关闭/);

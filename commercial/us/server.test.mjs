@@ -77,14 +77,21 @@ test("usage reports go to Shenzhen signed, and wait in order until it takes them
     if (down) throw new Error("unreachable");
     return new Response("{}", { status: sent.length === 3 ? 409 : 200 });
   };
-  queueUsage({ uid: "user-1", tid: "task-1", ok: true, usage: { prompt_tokens: 5, completion_tokens: 2 } }, usageKey);
+  queueUsage({ uid: "user-1", tid: "task-1", ok: true, usage: { prompt_tokens: 5, completion_tokens: 2 }, messages: hi }, usageKey);
   queueUsage({ uid: "user-1", tid: "task-2", ok: false }, usageKey);
   assert.equal(await flushReports("https://sz.example", shenzhenHost), false);
   assert.equal(pendingReports(), 2);
 
   const file = join(mkdtempSync(join(tmpdir(), "us-state-")), "state.json");
   saveUsState(file);
-  assert.equal(readFileSync(file, "utf8").includes("hi"), false);
+  const snapshot = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(snapshot.outbox.length, 2);
+  for (const report of snapshot.outbox) {
+    const payload = JSON.parse(Buffer.from(report.split(".")[0], "base64url").toString("utf8"));
+    assert.deepEqual(Object.keys(payload).sort(), ["k", "n", "ok", "tid", "uid", "usage", "v"]);
+    assert.deepEqual(Object.keys(payload.usage).sort(), ["completion_tokens", "prompt_tokens"]);
+  }
+  assert.equal(JSON.stringify({ ...snapshot, outbox: [] }).includes(JSON.stringify(hi)), false);
   loadUsState(join(file, "..", "missing.json"));
   assert.equal(pendingReports(), 0);
   loadUsState(file);
