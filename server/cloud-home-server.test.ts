@@ -229,6 +229,121 @@ it("starts and wakes one ECS instance for the signed-in account through the clou
   }
 });
 
+it("blocks account ECS lifecycle changes while a direct turn owns the bot", async () => {
+  const { bot } = (await api("POST", "/api/bots", { body: {
+    name: "Active computer fixture",
+    modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+    requireAvailableModel: true,
+    computer: "off",
+  } })).body;
+  const botPath = `/api/bots/${bot.id}`;
+  const computer = `${botPath}/computer`;
+  const dump = join(home, "spawn-hang.json");
+  const hang = join(home, "hang");
+  let threadId = bot.threadId;
+  try {
+    expect((await api("PUT", "/api/lingqitu/session", { body: { token: accountToken } })).status).toBe(200);
+    expect((await api("PATCH", botPath, { body: { computer: "off" } })).status).toBe(200);
+    rmSync(dump, { force: true });
+    writeFileSync(hang, "");
+    const sent = await api("POST", `${botPath}/messages`, { body: { text: "Hold the direct turn", threadId } });
+    expect(sent.status).toBe(202);
+    threadId = sent.body.threadId ?? threadId;
+    await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
+    expect((await api("PATCH", botPath, { body: { computer: "cloud" } })).status).toBe(200);
+
+    const name = instanceNameFor("cloud-home-fixture");
+    const instance = {
+      InstanceId: "i-active", InstanceName: name, Status: "Running" as const, PublicIpAddress: { IpAddress: ["203.0.113.10"] },
+    };
+    ecs.instances.set(name, instance);
+    const before = ecs.calls.length;
+    for (const action of ["provision", "sleep"]) {
+      const blocked = await api("POST", `${computer}/${action}`, { body: {} });
+      expect(blocked.status, action).toBe(409);
+      expect(blocked.body.error, action).toMatch(/active turn.*interrupt/i);
+    }
+    expect(ecs.calls.slice(before)).toEqual([]);
+
+    expect(await api("POST", `${computer}/join`, { body: {} })).toMatchObject({
+      status: 200, body: { state: "idle", joinUrl: "https://203.0.113.10:6901/" },
+    });
+    ecs.instances.set(name, { ...instance, Status: "Stopped" });
+    const sleepingJoin = await api("POST", `${computer}/join`, { body: {} });
+    expect(sleepingJoin.status).toBe(409);
+    expect(sleepingJoin.body.error).toMatch(/sleeping or starting.*interrupt/i);
+    expect(ecs.calls.slice(before).map(({ action }) => action)).toEqual(["DescribeInstances", "DescribeInstances"]);
+
+    expect((await api("POST", `${botPath}/interrupt`, { body: { threadId } })).status).toBe(200);
+    await expect.poll(async () => {
+      const { bots } = (await api("GET", "/api/bots?messages=0")).body;
+      return bots.find((entry: { id: string }) => entry.id === bot.id)?.busy;
+    }, { timeout: 15_000 }).toBe(false);
+  } finally {
+    rmSync(hang, { force: true });
+    rmSync(dump, { force: true });
+    await api("POST", `${botPath}/interrupt`, { body: { threadId } });
+    await api("DELETE", botPath);
+    await api("DELETE", "/api/lingqitu/session");
+    ecs.reset();
+  }
+});
+
+it("blocks account ECS lifecycle changes while a room turn owns the bot", async () => {
+  const { bot } = (await api("POST", "/api/bots", { body: {
+    name: "Room computer fixture",
+    modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+    requireAvailableModel: true,
+  } })).body;
+  const botPath = `/api/bots/${bot.id}`;
+  const dump = join(home, "spawn-hang.json");
+  const hang = join(home, "hang");
+  let roomPath: string | undefined;
+  try {
+    expect((await api("PUT", "/api/lingqitu/session", { body: { token: accountToken } })).status).toBe(200);
+    expect((await api("PATCH", botPath, { body: { computer: "off" } })).status).toBe(200);
+    const created = await api("POST", "/api/groups", { body: { name: "ECS lifecycle race", memberIds: [bot.id] } });
+    expect(created.status).toBe(201);
+    const roomId = created.body.group.id;
+    roomPath = `/api/groups/${roomId}`;
+    expect((await api("PATCH", `${roomPath}/setup`, { body: { action: "skip" } })).status).toBe(200);
+
+    rmSync(dump, { force: true });
+    writeFileSync(hang, "");
+    expect((await api("POST", `${roomPath}/messages`, { body: { text: "Hold the room turn" } })).status).toBe(202);
+    const state = async () => {
+      const { bots, groups } = (await api("GET", "/api/bots?messages=0")).body;
+      return {
+        busy: bots.find((entry: { id: string }) => entry.id === bot.id)?.busy,
+        roomOwner: groups.find((entry: { id: string }) => entry.id === roomId)?.busyBotId,
+      };
+    };
+    await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
+    await expect.poll(async () => (await state()).roomOwner).toBe(bot.id);
+    expect((await api("PATCH", botPath, { body: { computer: "cloud" } })).status).toBe(200);
+
+    const before = ecs.calls.length;
+    for (const action of ["provision", "sleep"]) {
+      const blocked = await api("POST", `${botPath}/computer/${action}`, { body: {} });
+      expect(blocked.status, action).toBe(409);
+      expect(blocked.body.error, action).toMatch(/active turn.*interrupt/i);
+    }
+    expect(ecs.calls.slice(before)).toEqual([]);
+    expect((await api("POST", `${roomPath}/interrupt`, { body: {} })).status).toBe(200);
+    await expect.poll(state, { timeout: 15_000 }).toEqual({ busy: false, roomOwner: null });
+  } finally {
+    rmSync(hang, { force: true });
+    rmSync(dump, { force: true });
+    if (roomPath) {
+      await api("POST", `${roomPath}/interrupt`, { body: {} });
+      await api("DELETE", roomPath);
+    }
+    await api("DELETE", botPath);
+    await api("DELETE", "/api/lingqitu/session");
+    ecs.reset();
+  }
+});
+
 it("pairs the app on a signed request and tells it its first run is the engine sign-in; no gateway models are served", async () => {
   const body = JSON.stringify({ label: "lingqitu app (Cloud)", ttlSeconds: 300 });
   const timestamp = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(16).toString("base64url");

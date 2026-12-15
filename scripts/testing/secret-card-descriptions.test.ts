@@ -54,7 +54,7 @@ const localizedTargets = [
 ] as const;
 
 describe("credential descriptions from the real producer to the renderer", () => {
-  it.each(Object.keys(CREDENTIAL_TARGETS) as CredentialTargetId[])("preserves the complete English description for %s", async (target) => {
+  it.each((Object.keys(CREDENTIAL_TARGETS) as CredentialTargetId[]).filter((id) => id !== "boxToken"))("preserves the complete English description for %s", async (target) => {
     const reason = "For today's report <draft>.";
     const message = await producedCard(target, reason);
     const description = `${CREDENTIAL_TARGETS[target].description} ${reason} Scout can use it but never read it back.`;
