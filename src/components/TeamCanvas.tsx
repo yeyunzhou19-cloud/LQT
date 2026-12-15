@@ -226,15 +226,15 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
       if ((event.target as HTMLElement).closest("details[open]")) return;
       event.preventDefault();
       if (gesture.current) return;
-      const previous = current.current.view;
       const bounds = element.getBoundingClientRect();
-      if (event.ctrlKey || event.metaKey) {
-        const scale = Math.min(1.5, Math.max(0.3, previous.scale * Math.exp(-event.deltaY * 0.006)));
-        setView(zoomAt(previous, scale, { x: event.clientX - bounds.left, y: event.clientY - bounds.top }));
-      } else {
-        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1;
-        setView({ ...previous, x: previous.x - event.deltaX * unit, y: previous.y - event.deltaY * unit });
-      }
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1;
+      const dx = event.deltaX * unit, dy = event.deltaY * unit;
+      const point = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      const zooming = event.ctrlKey || event.metaKey;
+      // Functional updates accumulate all wheel events, even when React batches them.
+      setView((previous) => zooming
+        ? zoomAt(previous, Math.min(1.5, Math.max(0.3, previous.scale * Math.exp(-dy * 0.006))), point)
+        : { ...previous, x: previous.x - dx, y: previous.y - dy });
     };
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
@@ -274,13 +274,13 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   const move = (event: ReactPointerEvent<HTMLDivElement>) => {
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
-    if (event.buttons === 0) { finish(event, true); return; }
+    if (event.pointerType === "mouse" && event.buttons === 0) { finish(event, true); return; }
     const dx = event.clientX - active.start.x, dy = event.clientY - active.start.y;
     if (!active.moved && Math.hypot(dx, dy) < 5) return;
     active.moved = true;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
     if (active.kind === "pan") setView({ ...active.view, x: active.view.x + dx, y: active.view.y + dy });
-    if (active.kind === "team") setPositions({ ...active.positions, [active.key]: { x: active.origin.x + dx / view.scale, y: active.origin.y + dy / view.scale } });
+    if (active.kind === "team") setPositions({ ...active.positions, [active.key]: { x: active.origin.x + dx / active.view.scale, y: active.origin.y + dy / active.view.scale } });
     if (active.kind === "bot") {
       const bounds = event.currentTarget.getBoundingClientRect();
       setDragged({ bot: active.bot, point: { x: event.clientX - bounds.left, y: event.clientY - bounds.top } });
@@ -328,7 +328,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   };
   const zoom = (factor: number) => {
     const bounds = viewport.current?.getBoundingClientRect();
-    if (bounds) setView(zoomAt(view, Math.max(0.3, Math.min(1.5, view.scale * factor)), { x: bounds.width / 2, y: bounds.height / 2 }));
+    if (bounds && !gesture.current) setView((previous) => zoomAt(previous, Math.max(0.3, Math.min(1.5, previous.scale * factor)), { x: bounds.width / 2, y: bounds.height / 2 }));
   };
   const botById = new Map(sections.flatMap((section) => [...section.chiefs, ...section.members]).map((bot) => [bot.id, bot] as const));
   const computerById = new Map(computers.map((computer) => [computer.id, computer] as const));
@@ -392,7 +392,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
       if (event.target !== event.currentTarget) return;
       const directions: Record<string, Point> = { ArrowLeft: { x: 60, y: 0 }, ArrowRight: { x: -60, y: 0 }, ArrowUp: { x: 0, y: 60 }, ArrowDown: { x: 0, y: -60 } };
       const delta = directions[event.key];
-      if (delta) { event.preventDefault(); setView({ ...view, x: view.x + delta.x, y: view.y + delta.y }); }
+      if (delta) { event.preventDefault(); setView((previous) => ({ ...previous, x: previous.x + delta.x, y: previous.y + delta.y })); }
       if (event.key === "+" || event.key === "=") { event.preventDefault(); zoom(1.2); }
       if (event.key === "-") { event.preventDefault(); zoom(1 / 1.2); }
       if (event.key === "0") { event.preventDefault(); fit(); }
