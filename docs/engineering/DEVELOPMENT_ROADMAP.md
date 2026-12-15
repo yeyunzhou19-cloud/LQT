@@ -276,3 +276,43 @@
 仍未关闭的未决问题：主动跟进触发条件、失败恢复策略、是否复用 harness routines，均按 OPEN_QUESTIONS.md 保持未决。本次新观察到一条已知语义，记录但不扩大范围：桌面任务异步完成时，最后一条审计决策停在派发时的 `running`／`allowed`，verified 证据挂在同一 dispatch 行上一并展示；`completed` 决策只在同步完成路径写审计。跟进取景与导出展示的任务状态以存储状态为准，不受审计措辞影响。
 
 明确未做项：购买开关仍以源码 `PAYMENTS_OPEN = false` 为准，安装包签名与线上部署是否打开不由本记录推断；场景 G 是隔离环境里的产品化验收，不等于真实桌面客户端、真实云主机与真实支付链路的上线验收。本记录没有引用 `test:site` 通过数代替场景验收，也没有用功能数量代替场景；`471f0a6d` 仍不是可靠工程基线。
+
+### 附：2026-12-14 既有基线问题分类补充
+
+阶段 1 记录的四个未完成项本次逐一分类，结论、证据与仍待决定项如下。分类本身只形成记录，除 broker 测试断言外不改动任何代码，不扩大范围。
+
+- **`pnpm broker:test` 安装令牌哈希断言（已修复）**：根因是测试里的 sha256 金值自引入提交起就写错了。`sha256("lingqitu")` 的正确值是 `4ce9bf7d3d5ebe222880e2b8fbec2d6fdf6d1388a4be48df641902156917c687`，测试原来断言的 `63c74f70…` 与任何实现都不符；`cloudflare/composio-broker/src/common.ts` 的 sha256 是标准 Web Crypto 实现，没有任何生产代码或迁移引用错误值。本次仅修正该测试断言一行，未改实现、未降低断言标准。另确认一个环境前提：同一棵代码树在 Node 24.4.1 上有 58 项失败（`column index out of range`、`no such table` 等），属 `node:sqlite` 实验接口的版本漂移而非代码缺陷；在 Node 24.24.0 上套件 102 项全部通过，broker 套件因此要求 Node ≥ 24.24.0。
+- **全量 Vitest「无最终汇总」（已分类为规模问题，非挂起）**：根 Vitest 配置的 9 个 include 共 2558 个测试文件，默认单 worker 串行执行；仅 `server/index.test.ts` 一个文件就需要 143 秒。运行十余分钟只完成一个文件属于该规模下的预期吞吐，不是进程失去进展。完整全量汇总需要更长时间窗口或显式提高 `LINGQITU_VITEST_WORKERS` 并发后复跑，本次未取得全量最终结果，该项保持已分类、未关闭。
+- **全量 Vitest 中 24 个 boat 相关失败（已分类，根因是一个真实功能问题，待产品决定）**：`server/index.ts:96` 为 `import * as boat from "./aliyun-computer.ts"`（阿里云电脑提供方），而 `server/routes/config.ts:2` 为 `import * as boat from "../boat.ts"`（box.dev 提供方）；两者暴露同名 `boat.*` 接口但判定逻辑不同。配置路由用 box.dev 实现校验并保存 Boat token（写入 config.json 与 `BOX_TOKEN` 环境变量），而 `loadConfig()` 之后状态接口与机器人云电脑接口全部走阿里云实现，其 `boatConfigured` 只认阿里云六个环境变量。结果是保存成功的 Boat token 在状态接口永远显示未配置。已用真实服务与 stub 复现：PUT 返回 200、config.json 含 token、GET 仍报 `configured: false`。云电脑提供方统一为 box.dev 还是阿里云属于产品决定，本次只记录不改代码；这 24 项失败在该决定落地前保持已分类、未修复。
+- **完整 `typecheck`（部分推进，未关闭）**：分阶段复跑后，`tsc -b` 在 3GB 堆下通过；`tsc -p tsconfig.server.json` 单独运行仍超出沙箱 280 秒时限，无法完成。比阶段 1 的「2.5GB 堆内存耗尽」前进一步，但服务端 tsconfig 的完整结果仍未取得，保持未关闭。
+- **`pnpm test:electron` 缺 X Server（该项关闭，余下既有失败仍分类保留）**：在 Xvfb 下复跑，1958 项中 1932 通过；13 项为阶段 1 已分类的既有文案／路径顺序断言失败，另有 4 个测试文件在 Xvfb 下挂起未产出结果。「缺少 X Server 导致图形进程无法启动」不再成立；13 项既有失败与 4 个挂起文件保持已分类、未修复。
+
+#### 2026-12-15 阶段 0 复核
+
+主干为 `d69c26c`，各项在独立工作树按 PR 提交验证。Linux x64、Node 24.22.3、pnpm 10.33.0。根目录冻结锁文件安装通过。以下为定向结果，整体验收继续以完整 CI 和真实环境为准。
+
+| 项目 | 本次验证 | 待验收 |
+| --- | --- | --- |
+| #85 工程基线 | Broker 四个文件在 main 为 101 通过、1 个哈希断言失败，在 `5b81167` 为 102 通过。Node 24.22.3 已复现通过，因此先前的 24.24.0 记录属于通过样本。该 PR 工作树的 `tsc -b` 与 `tsc -p tsconfig.server.json` 均通过（4GB 堆上限）。 | [旧 CI](https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49170523558) 和 [main CI](https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49457445601)；整套门禁仍待通过。 |
+| #86 阿里云 | 复用两项 localhost fixture，覆盖账户登录、零额度拒绝、同账号共用实例、休眠和唤醒；定向 6 项通过。服务端全量类型检查发现 fixture JSON 是 `unknown`，由 `dcd064b` 修正并通过完整服务端类型检查。 | `server/index.test.ts` 和其他旧端到端用例仍需逐项移植；真实 ECS 生命周期未验收。 |
+| #84 工程入口 | `ac9bf12` 的站点套件 218 通过、1 跳过，工程入口与 CI 范围定向合计 186 项通过。Vite 生产构建在 4GB 堆上限下 1 分 2 秒完成；旧、现预览 URL 返回相同 HTML。 | 生产构建仍有既有 CSS 和分包警告；[该 PR 的全量 CI](https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49168633204) 有失败。 |
+| #87 专业 Bot | 定向派发和桌面 Runtime 重跑 9 项通过，能力注册和验收场景 10 项通过。轮询检查当前指派和在本机启用的目标，授权按能力、动作和资源范围匹配。一次定向运行少收到一条桌面证据，重跑通过。 | 驱动目前上报 `input.instanceId`，真实 Bot 注册表还未接入。库存 POST 仍覆盖整份库存，跨桌面唯一领取和当前 revision 证据绑定尚未解决。真实配对桌面和两个 Bot 执行待验收。 |
+| #88 标题栏 | `e29dccf` 仍有 Daylight 色值失败，`2964517` 对齐为 `#fcfcfe` 后原测试 10 项通过。 | Windows 原生标题栏目视检查。 |
+| #90 实机归档 | 42 张 PNG 和 1 段视频的 SHA256 全部通过。图片均为 1920×1080，视频完整解码、时长 109.467 秒。 `e396c2b` 标出浅色搜索和深色通用设置缺图。 | 两处缺失状态待补拍。 |
+| #91 额度 | `943af9e` 的语言目录校验通过，桌面 7 项、网页 9 项通过。余额响应按会话和请求编号核对，桌面使用服务端余额和累计购买字段。 | 真实多端截图与全部语言文案验收。账本尚无可直接用于本界面的已结算消耗字段。 |
+| #92 按压反馈 | 补上页面隐藏场景，定向 5 项测试通过。 | Electron 实机前后录屏。 |
+| #41、#49、#50 历史提案 | 将适用于当前主干的 README、官网、帮助及法务草案文案整合到 [#93](https://github.com/yeyunzhou19-cloud/LQT/pull/93)，站点定向 9 项通过。 | 备用路径启用条件、数据范围和告知方式仍需运营方核实。 |
+
+[CI 的失败注解](https://github.com/yeyunzhou19-cloud/LQT/actions/runs/49170523558) 仍可查阅。完整日志下载重定向返回 403。以下为已核对的例子，保留各自的失败原因和待办：
+
+- 第 1 分片包含 `KeysPage.dom.test.ts:164` 与 `:197` 的空 DOM 目标、`windows-desktop-path.test.ts:114` 的路径断言，以及 `safety-floor.e2e.test.ts:54` 的权限回复超时。前两个测试文件已在本地复跑，12 项通过，上述 3 条断言或 DOM 失败均复现。
+- 第 3、4、6 分片的云电脑问题涉及 `cloud-computer-lazy.e2e.test.ts:64` 的 fixture 等待超时、`index.test.ts:4277` 的空实例清单、`cloud-home-server.test.ts:163` 的配置状态差异。正式账号云电脑采用阿里云 ECS，Boat relay 继续承担独立兼容职责。
+- 渲染器冒烟仍有团队回合、房间回合和 Bot 工具结算失败。Browser Driver S4 的页数断言与 DEB 安装升级分别保留在各自 CI 作业，需独立复现。
+
+复跑命令在对应 PR 工作树执行：
+
+- Broker：`node node_modules/vitest/vitest.mjs run --config cloudflare/composio-broker/vitest.config.ts`
+- ECS：`node node_modules/vitest/vitest.mjs run server/account-computer-session.test.ts server/testing/aliyun-ecs-stub.test.ts`
+- 工程入口：`node scripts/run-site-tests.mjs`、`node node_modules/vitest/vitest.mjs run scripts/run-site-tests.test.mjs scripts/ci-scope.test.ts` 和 `NODE_OPTIONS=--max-old-space-size=4096 node node_modules/vite/bin/vite.js build`
+- Bot：`node node_modules/vitest/vitest.mjs run server/core-dispatch.test.ts server/desktop-runtime-turns.test.ts` 和 `node --test commercial/capability-registry.test.mjs commercial/acceptance-1.0.test.mjs`
+- 界面和网页：`node node_modules/vitest/vitest.mjs run` 分别运行 `electron/skin-overlay.test.mjs`、`src/components/LingqituAccount.quota.test.ts`、`src/lib/press-feedback.test.ts`。网页文案和额度走 `node --test site/app-pay.test.mjs`，语言目录用 `node scripts/generate-locale.mjs --check`。
