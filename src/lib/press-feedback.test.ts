@@ -91,7 +91,7 @@ describe("press feedback events", () => {
 });
 
 describe("press feedback cleanup", () => {
-  it("clears a held control on lost capture, window blur and uninstall", () => {
+  it("clears press feedback when capture, focus, or visibility is lost, and on uninstall", () => {
     const window = new Window();
     const document = window.document;
     document.body.innerHTML = '<button id="go">Go</button>';
@@ -106,6 +106,13 @@ describe("press feedback cleanup", () => {
     expect(go.hasAttribute("data-pressing")).toBe(false);
     press();
     window.dispatchEvent(new window.Event("blur"));
+    expect(go.hasAttribute("data-pressing")).toBe(false);
+    press();
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    expect(go.getAttribute("data-pressing")).toBe("true");
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
     expect(go.hasAttribute("data-pressing")).toBe(false);
     press();
     stopListening();
