@@ -8,7 +8,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { CLOUD_IGNORED_KEYS, cloudHomePlaceRefusal, cloudPairingSignature, cloudRequestSignature } from "./cloud-home.ts";
+import { instanceNameFor } from "../commercial/aliyun-computer.mjs";
 import { cloudHomePrompt } from "./system-prompt.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
@@ -21,20 +23,22 @@ const gateway = {
   LINGQITU_HOSTED_MODEL_TOKEN: token,
   LINGQITU_HOSTED_MODELS: JSON.stringify({ anthropic: [], openai: ["gpt-fixture"], openrouter: ["anthropic/claude-fixture"] }),
 };
-// Cloud Pro's included Boat computers, voice and decisions.
+// Cloud Pro's included voice and decisions.
 const included = {
-  LINGQITU_CLOUD_BOAT_URL: "https://cloud.example.test/api/cloud/services/boat/api/box/v1",
-  LINGQITU_CLOUD_BOAT_TOKEN: `box_lingqitu_${randomBytes(24).toString("base64url")}`,
   LINGQITU_CLOUD_VOICE_URL: "https://cloud.example.test/api/cloud/services/voice/v1",
   LINGQITU_CLOUD_VOICE_TOKEN: `lingqitu_voice_${randomBytes(24).toString("base64url")}`,
   LINGQITU_TTS_DEFAULT_VOICE: "preset0voice0id",
   LINGQITU_CLOUD_DECIDER_URL: "https://cloud.example.test/api/cloud/services/decider",
   LINGQITU_CLOUD_DECIDER_TOKEN: `lingqitu_decide_${randomBytes(32).toString("base64url")}`,
 };
-const includedTokens = [included.LINGQITU_CLOUD_BOAT_TOKEN, included.LINGQITU_CLOUD_VOICE_TOKEN, included.LINGQITU_CLOUD_DECIDER_TOKEN];
+const ecsSecret = randomBytes(24).toString("hex");
+const accountToken = "a".repeat(64);
+const includedTokens = [ecsSecret, included.LINGQITU_CLOUD_VOICE_TOKEN, included.LINGQITU_CLOUD_DECIDER_TOKEN];
 let home: string;
 let base: string;
 let child: ChildProcess;
+let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
 let log = "";
 
 let ownerToken = "";
@@ -55,10 +59,12 @@ async function api(method: string, path: string, options: { body?: unknown; remo
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
-  return { status: response.status, body: await response.json().catch(() => null) as any };
+  return { status: response.status, headers: response.headers, body: await response.json().catch(() => null) as any };
 }
 
 beforeAll(async () => {
+  ecs = await createAliyunEcsStub({ accessKeySecret: ecsSecret });
+  account = await createLingqituAccountStub({ token: accountToken, accountId: "cloud-home-fixture", turns: 4 });
   home = mkdtempSync(join(tmpdir(), "lingqitu-cloud-home-server-"));
   const dataDir = join(home, ".lingqitu");
   mkdirSync(dataDir, { recursive: true });
@@ -97,7 +103,15 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   writeFileSync(join(home, "web", "index.html"), "<!doctype html><title>lingqitu</title>");
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
-  const offlinePrelude = `data:text/javascript,${encodeURIComponent('globalThis.fetch = async () => new Response("offline fixture", { status: 503 });')}`;
+  const allowed = JSON.stringify([ecs.url, account.url]);
+  const offlinePrelude = `data:text/javascript,${encodeURIComponent(`
+    const fetchImpl = globalThis.fetch;
+    const allowed = ${allowed};
+    globalThis.fetch = async (input, init) => {
+      const origin = new URL(input instanceof Request ? input.url : input).origin;
+      return allowed.includes(origin) ? fetchImpl(input, { ...init, redirect: "error" }) : new Response("offline fixture", { status: 503 });
+    };
+  `)}`;
   child = spawn(process.execPath, ["--import", offlinePrelude, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
@@ -109,6 +123,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       LINGQITU_CLOUD_BOOTSTRAP_SECRET: secret, LINGQITU_PUBLIC_URL: `https://${HOST}`,
       ...gateway,
       ...included,
+      ...ecs.env(),
+      LINGQITU_PAY_ORIGIN: account.url,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -140,6 +156,7 @@ async function ownerPairing(): Promise<string> {
 
 afterAll(async () => {
   if (child) await waitForExit(child, { signal: "SIGTERM" });
+  await Promise.all([ecs?.close(), account?.close()]);
   if (home) await removeTempDir(home);
 });
 
@@ -157,16 +174,58 @@ it.skipIf(process.platform === "win32")("rewrites the data folder of the compute
   expect(JSON.parse(readFileSync(join(dataDir, ".backups", "last-restore.json"), "utf8")).pathsRewritten).toBe(true);
 });
 
-it("offers the included computers, voice and decisions with no key, and never shows or saves their tokens", async () => {
+it("reports the account ECS provider and included voice and decisions without exposing credentials", async () => {
   const status = await api("GET", "/api/config");
   expect(status.status).toBe(200);
-  expect(status.body.box).toEqual({ configured: true, included: true });
+  expect(status.body.box).toEqual({ configured: true });
+  expect(ecs.calls.every((call) => call.action === "DescribeInstances")).toBe(true);
+  const legacy = await api("PUT", "/api/config", { body: { box: { token: "legacy-fixture" } } });
+  expect(legacy).toMatchObject({ status: 403, body: { code: "account_computer_managed" } });
   expect(status.body.tts).toMatchObject({ configured: true, ready: true, provider: "elevenlabs", voice: "preset0voice0id", included: true });
   expect(status.body.decider).toEqual({ provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true } });
   const saved = readFileSync(join(home, ".lingqitu", "config.json"), "utf8");
   for (const includedToken of includedTokens) {
     expect(JSON.stringify(status.body)).not.toContain(includedToken);
     expect(saved).not.toContain(includedToken);
+  }
+});
+
+it("starts and wakes one ECS instance for the signed-in account through the cloud computer route", async () => {
+  const bot = (await api("POST", "/api/bots", { body: { name: "Account computer fixture" } })).body.bot;
+  const path = `/api/bots/${bot.id}/computer`;
+  try {
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { body: { computer: "cloud" } })).status).toBe(200);
+    expect((await api("PUT", "/api/lingqitu/session", { body: { token: accountToken } })).status).toBe(200);
+    const teamComputers = (await api("GET", "/api/team-computers")).body.computers.length;
+    const foreign = instanceNameFor("a-different-account");
+    ecs.instances.set(foreign, {
+      InstanceId: "i-other", InstanceName: foreign, Status: "Running", PublicIpAddress: { IpAddress: ["203.0.113.11"] },
+    });
+    const none = await api("GET", "/api/computers/usage");
+    expect(none).toMatchObject({ status: 200, body: { cloudComputers: 0, teamComputers } });
+    expect(none.headers.get("cache-control")).toBe("private, no-store");
+    account.turns = 0;
+    expect((await api("POST", `${path}/provision`, { body: {} })).status).not.toBe(200);
+    expect(ecs.callsTo("RunInstances")).toHaveLength(0);
+    account.turns = 4;
+
+    const created = await api("POST", `${path}/provision`, { body: {} });
+    expect(created).toMatchObject({ status: 200, body: { boxId: "i-stub-1", state: "idle" } });
+    expect(ecs.callsTo("RunInstances")).toHaveLength(1);
+    const counted = await api("GET", "/api/computers/usage");
+    expect(counted).toMatchObject({ status: 200, body: { cloudComputers: 1, teamComputers } });
+    expect(counted.headers.get("cache-control")).toBe("private, no-store");
+    expect(ecs.callsTo("DescribeInstances").some(({ params }) => params.InstanceName === foreign)).toBe(false);
+    expect((await api("POST", `${path}/sleep`, { body: {} })).status).toBe(200);
+    expect(ecs.callsTo("StopInstance")).toHaveLength(1);
+    const woken = await api("POST", `${path}/provision`, { body: {} });
+    expect(woken).toMatchObject({ status: 200, body: { boxId: created.body.boxId, state: "idle" } });
+    expect(ecs.callsTo("StartInstance")).toHaveLength(1);
+    expect(ecs.callsTo("RunInstances")).toHaveLength(1);
+  } finally {
+    await api("DELETE", `/api/bots/${bot.id}`);
+    await api("DELETE", "/api/lingqitu/session");
+    ecs.reset();
   }
 });
 
@@ -300,12 +359,15 @@ it("does not count a turn that was stopped before it finished", async () => {
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const botId = created.body.bot.id;
   const dump = join(home, "spawn-hang.json");
+  let threadId = created.body.bot.threadId;
   try {
-    expect((await api("POST", `/api/bots/${botId}/messages`, { body: { text: "wait for me" } })).status).toBe(202);
+    const sent = await api("POST", `/api/bots/${botId}/messages`, { body: { text: "wait for me", threadId } });
+    expect(sent.status).toBe(202);
+    threadId = sent.body.threadId ?? threadId;
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
   } finally {
     rmSync(join(home, "hang"), { force: true });
-    await api("POST", `/api/bots/${botId}/interrupt`, { body: {} });
+    expect((await api("POST", `/api/bots/${botId}/interrupt`, { body: { threadId } })).status).toBe(200);
   }
   const busy = async () => {
     const { bots } = (await api("GET", "/api/bots?messages=10")).body as { bots: Array<{ id: string; busy?: boolean }> };
@@ -362,8 +424,11 @@ it("offers its bots the browser and cloud computers only, and tells them they ca
   } });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const botId = created.body.bot.id;
+  let threadId = created.body.bot.threadId;
   try {
-    expect((await api("POST", `/api/bots/${botId}/messages`, { body: { text: "list the files on my desktop" } })).status).toBe(202);
+    const sent = await api("POST", `/api/bots/${botId}/messages`, { body: { text: "list the files on my desktop", threadId } });
+    expect(sent.status).toBe(202);
+    threadId = sent.body.threadId ?? threadId;
     const dump = join(home, "spawn-hang.json");
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
     const { systemPrompt, mcpConfig } = JSON.parse(readFileSync(dump, "utf8"));
@@ -376,12 +441,16 @@ it("offers its bots the browser and cloud computers only, and tells them they ca
     expect(agents.env.LINGQITU_CLOUD_HOME).toBe("1");
     const preview = (await api("GET", `/api/bots/${botId}/system-prompt`)).body.sections as Array<{ id: string; text: string }>;
     expect(preview.find((section) => section.id === "cloud-home")?.text).toBe(cloudHomePrompt(true, [], [], true));
+    const upstream = agents.env.LINGQITU_GATE_UPSTREAM ? JSON.parse(agents.env.LINGQITU_GATE_UPSTREAM).env : agents.env;
+    expect(upstream.LINGQITU_COMMS_TOKEN).toBeTruthy();
     const select = (surface?: string) => fetch(`${base}/api/internal/computer/select`, {
       method: surface === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${agents.env.LINGQITU_COMMS_TOKEN}`, ...(surface === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { authorization: `Bearer ${upstream.LINGQITU_COMMS_TOKEN}`, ...(surface === undefined ? {} : { "content-type": "application/json" }) },
       ...(surface === undefined ? {} : { body: JSON.stringify({ surface }) }),
     });
-    const listed = await (await select()).json() as { canSelect: boolean; options: Array<{ surface: string }> };
+    const listing = await select();
+    expect(listing.status).toBe(200);
+    const listed = await listing.json() as { canSelect: boolean; options: Array<{ surface: string }> };
     expect(listed.canSelect).toBe(true);
     expect(listed.options.map((option) => option.surface)).toEqual(["cloud", "browser"]);
     expect(JSON.stringify(listed)).not.toMatch(/this computer|Local VM|container runtime/i);
@@ -392,7 +461,7 @@ it("offers its bots the browser and cloud computers only, and tells them they ca
     }
   } finally {
     rmSync(join(home, "hang"), { force: true });
-    await api("POST", `/api/bots/${botId}/interrupt`, { body: {} });
+    expect((await api("POST", `/api/bots/${botId}/interrupt`, { body: { threadId } })).status).toBe(200);
   }
 });
 

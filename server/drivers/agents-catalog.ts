@@ -479,7 +479,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         credential_id: {
           type: "string",
-          enum: [...Object.keys(CREDENTIAL_TARGETS), EMAIL_CREDENTIAL],
+          enum: [...Object.keys(CREDENTIAL_TARGETS).filter((id) => id !== "boxToken"), EMAIL_CREDENTIAL],
         },
         address: { type: "string", description: "credential_id email only: the mailbox's address, when you know it." },
         label: { type: "string", description: "Other secret's card title, e.g. Stripe secret key." },

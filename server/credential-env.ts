@@ -42,7 +42,12 @@ export const WORKSPACE_CREDENTIAL_ENV = [
 ] as const;
 
 /** Operator secrets only this process reads, plus every `LINGQITU_CLOUD_` var (the underscore leaves out LINGQITU_CLOUDFLARED_PATH). */
-export const CONTROL_PLANE_ENV = ["LINGQITU_LICENSE_KEY", "LINGQITU_INSTALLATION_CREDENTIAL"] as const;
+export const CONTROL_PLANE_ENV = [
+  "LINGQITU_LICENSE_KEY",
+  "LINGQITU_INSTALLATION_CREDENTIAL",
+  "LINGQITU_ALIYUN_ACCESS_KEY_ID",
+  "LINGQITU_ALIYUN_ACCESS_KEY_SECRET",
+] as const;
 export const CONTROL_PLANE_ENV_PREFIX = "LINGQITU_CLOUD_";
 
 /** Names compare case-insensitively because Windows environments do. */

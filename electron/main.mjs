@@ -2723,7 +2723,7 @@ ipcMain.handle("desktop:capabilities", async (event) =>
 
 async function saveWorkspaceCredential(name, value) {
   const patchFor = CREDENTIAL_PATCH[name];
-  if (!patchFor || typeof value !== "string") {
+  if (name === "boxToken" || !patchFor || typeof value !== "string") {
     throw new Error("Unsupported credential");
   }
   if (app.isPackaged && !(await safeStorage.isAsyncEncryptionAvailable())) {
