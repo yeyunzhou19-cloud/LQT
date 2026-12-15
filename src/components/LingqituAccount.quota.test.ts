@@ -2,6 +2,7 @@ import { createElement, type EffectCallback, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fetchLingqituBoard } from "../../shared/lingqitu-service";
 import { setLocale } from "@/lib/i18n";
 
 const f = vi.hoisted(() => ({
@@ -176,6 +177,25 @@ describe("desktop account quota display", () => {
     const mid = render();
     expect(mid).not.toContain(">40<");
     expect(mid).toContain("正在读取额度");
+    await flush();
+    const html = render();
+    expect(html).toContain(">5<");
+    expect(html).not.toContain(">40<");
+  });
+
+  it("ignores an old account response that arrives after the new balance", async () => {
+    let respond!: (board: Awaited<ReturnType<typeof fetchLingqituBoard>>) => void;
+    vi.mocked(fetchLingqituBoard).mockReturnValueOnce(new Promise((resolve) => { respond = resolve; }));
+    render();
+    await mounted();
+
+    f.session = "b".repeat(64);
+    f.board = { tasks: [], quota: { turns: 5, total: 70 }, paid: true };
+    render();
+    await mounted();
+    expect(render()).toContain(">5<");
+
+    respond({ tasks: [], quota: { turns: 40, total: 70 }, paid: true });
     await flush();
     const html = render();
     expect(html).toContain(">5<");
