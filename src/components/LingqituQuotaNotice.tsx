@@ -32,16 +32,21 @@ export function useLingqituTurns(): number | null {
   useEffect(() => {
     let live = true;
     let seenToken = readLingqituSession();
+    let request = 0;
     const load = () => {
       const token = readLingqituSession();
+      const current = ++request;
       if (token !== seenToken) {
         seenToken = token;
         if (live) setTurns(null);
       }
       if (!token) return;
+      const isCurrent = () => live && current === request && token === readLingqituSession();
       void fetchLingqituBoard(lingqituPayOrigin(), token)
-        .then((board) => { if (live) setTurns(typeof board?.quota.turns === "number" ? board.quota.turns : null); })
-        .catch(() => undefined);
+        .then((board) => {
+          if (isCurrent()) setTurns(typeof board?.quota.turns === "number" ? board.quota.turns : null);
+        })
+        .catch(() => { if (isCurrent()) setTurns(null); });
     };
     load();
     window.addEventListener("focus", load);

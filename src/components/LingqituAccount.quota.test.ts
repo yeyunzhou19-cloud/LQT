@@ -110,14 +110,15 @@ afterEach(() => {
 });
 
 describe("desktop account quota display", () => {
-  it("shows a real balance with purchased and used points from the same answer", async () => {
+  it("shows the reported balance and purchased points without estimating consumption", async () => {
     f.board = { tasks: [], quota: { turns: 40, total: 70 }, paid: true };
     render();
     await mounted();
     const html = render();
     expect(html).toContain('data-lingqitu-quota-state="ready"');
     expect(html).toContain(">40<");
-    expect(html).toContain("累计购买额度 70 点，已使用 30 点。");
+    expect(html).toContain("累计购买额度 70 点。");
+    expect(html).not.toContain("已使用");
     expect(html).not.toContain("正在读取额度");
     expect(html).not.toContain("网络异常");
   });
@@ -129,7 +130,7 @@ describe("desktop account quota display", () => {
     const html = render();
     expect(html).toContain(">0<");
     expect(html).toContain("还没有可用额度。购买尚未开放。");
-    expect(html).toContain("累计购买额度 70 点，已使用 70 点。");
+    expect(html).toContain("累计购买额度 70 点。");
     expect(html).not.toContain("暂不可用");
   });
 
@@ -170,8 +171,7 @@ describe("desktop account quota display", () => {
     expect(render()).toContain(">40<");
     f.session = "b".repeat(64);
     f.board = { tasks: [], quota: { turns: 5, total: 70 }, paid: true };
-    render();
-    // The load effect runs synchronously up to the fetch: the old number is gone before the new answer arrives.
+    expect(render()).not.toContain(">40<");
     for (const effect of f.effects) void effect();
     const mid = render();
     expect(mid).not.toContain(">40<");

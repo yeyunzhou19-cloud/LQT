@@ -307,14 +307,12 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   );
 }
 
-/** Purchased, used and remaining come from the same board answer; used is derived only when both totals are real numbers. */
-function quotaLine(quota: LingqituQuota, signedIn: boolean): string {
+function quotaLine(quota: LingqituQuota): string {
   if (typeof quota.total === "number" && quota.total > 0) {
-    if (typeof quota.turns === "number") return t("lingqitu.account.purchasedUsed", { total: String(quota.total), used: String(quota.total - quota.turns) });
     return t("lingqitu.account.purchased", { total: String(quota.total) });
   }
   if (quota.turns === 0) return t("lingqitu.account.gift");
-  if (signedIn) return t("lingqitu.account.unknown");
+  if (typeof quota.turns !== "number") return t("lingqitu.account.unknown");
   return "";
 }
 
@@ -353,6 +351,7 @@ export function LingqituAccountPanel() {
   const [quota, setQuota] = useState<LingqituQuota>({});
   const [quotaState, setQuotaState] = useState<QuotaState>("loading");
   const quotaSession = useRef<string | null>(null);
+  const quotaRequest = useRef(0);
   const [note, setNote] = useState("");
   const [paid, setPaid] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -368,6 +367,7 @@ export function LingqituAccountPanel() {
         setPackages(Array.isArray(body.packages) ? body.packages : []);
       })
       .catch(() => { setPaymentsOpen(false); setPackages([]); });
+    const request = ++quotaRequest.current;
     if (!token) {
       quotaSession.current = null;
       setQuota({});
@@ -380,8 +380,10 @@ export function LingqituAccountPanel() {
       setQuota({});
       setQuotaState("loading");
     }
+    const isCurrent = () => quotaRequest.current === request && readLingqituSession() === token;
     void fetchLingqituBoard(lingqituPayOrigin(), token)
       .then((board) => {
+        if (!isCurrent()) return;
         if (!board) {
           setQuotaState("error");
           return;
@@ -389,7 +391,7 @@ export function LingqituAccountPanel() {
         setQuota(board.quota ?? {});
         setQuotaState("ready");
       })
-      .catch(() => setQuotaState("error"));
+      .catch(() => { if (isCurrent()) setQuotaState("error"); });
   }, [token]);
   const arrived = useCallback(() => {
     setPaid(true);
@@ -467,12 +469,13 @@ export function LingqituAccountPanel() {
     }
     await signOut();
   };
-  const turns = quotaState === "ready" && typeof quota.turns === "number" ? quota.turns : null;
-  const line = quotaState === "loading"
+  const visibleQuotaState = !token ? "ready" : quotaSession.current === token ? quotaState : "loading";
+  const turns = token && visibleQuotaState === "ready" && typeof quota.turns === "number" ? quota.turns : null;
+  const line = visibleQuotaState === "loading"
     ? (token ? t("lingqitu.account.loading") : "")
-    : quotaState === "error"
+    : visibleQuotaState === "error"
       ? t("lingqitu.account.loadError")
-      : quotaLine(quota, Boolean(token));
+      : token ? quotaLine(quota) : "";
   return (
     <section data-lingqitu-account className="space-y-4">
       <div className="flex items-start justify-between gap-3">
@@ -488,13 +491,13 @@ export function LingqituAccountPanel() {
       </div>
       <div className="rounded-2xl border border-hairline/60 bg-card p-4">
         <p className="text-[13px] text-ink-secondary">{t("lingqitu.account.left")}</p>
-        <p className="mt-1 text-[32px] font-semibold leading-none text-ink" data-lingqitu-turns data-lingqitu-quota-state={quotaState}>
-          {quotaState === "loading" && token ? "…" : turns ?? "–"}
+        <p className="mt-1 text-[32px] font-semibold leading-none text-ink" data-lingqitu-turns data-lingqitu-quota-state={visibleQuotaState}>
+          {visibleQuotaState === "loading" && token ? "…" : turns ?? "–"}
           <span className="ml-1.5 text-[14px] font-normal text-ink-secondary">{t("lingqitu.account.unit")}</span>
         </p>
         {line && <p className="mt-2 text-[13px] text-ink-secondary">{line}</p>}
         {paid && <p role="status" className="mt-3 rounded-xl bg-success/10 px-3 py-2 text-[13px] text-success">{t("lingqitu.pay.paid")}</p>}
-        {quotaState === "ready" && turns === 0 && !paid && <p className="mt-3 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t(paymentsOpen ? "lingqitu.account.empty" : "lingqitu.quota.cardBodyClosed")}</p>}
+        {visibleQuotaState === "ready" && turns === 0 && !paid && <p className="mt-3 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t(paymentsOpen ? "lingqitu.account.empty" : "lingqitu.quota.cardBodyClosed")}</p>}
       </div>
       {packages.length > 0 && (
         <div>
