@@ -124,6 +124,7 @@ export interface CloudTeamFixture {
   home: string;
   id: string;
   name: string;
+  slackWorkerToken: string;
   /** The Admin's signed pairing for one member, as the Admin hands it to the app: a one-time code, not redeemed. */
   grant(member: TeamMember): Promise<{ origin: string; code: string; expiresAt: number }>;
   /** The Admin's signed pairing for one member, redeemed into a bearer. `body` replaces the member and team claims
@@ -274,6 +275,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     return { status: response.status, body: parse(await response.text()) };
   };
   const CAPABILITY_KEY = randomBytes(16).toString("hex");
+  const SLACK_WORKER_TOKEN = `lingqitu_slack_${randomBytes(32).toString("base64url")}`;
   let teamFixture: CloudTeamFixture | null = null;
   if (team) {
     const teamPort = await freePortBlock([0, 1]);
@@ -289,7 +291,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     }
     const startTeam = (more: NodeJS.ProcessEnv = {}) => start("team", { LINGQITU_CLOUD_ROLE: "team", LINGQITU_CLOUD_TEAM_ID: team.id, LINGQITU_CLOUD_TEAM_NAME: team.name,
       LINGQITU_CLOUD_MACHINE_ID: "0d9e8f7a-6b5c-4d3e-9f8a-7b6c5d4e3f2a", LINGQITU_CLOUD_ADMIN_URL: "https://cloud.example.test", LINGQITU_CLOUD_BOOTSTRAP_SECRET: secret,
-      LINGQITU_PUBLIC_URL: `https://${CLOUD_HOST}`, LINGQITU_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY, ...(broker ? { LINGQITU_COMPOSIO_BROKER_URL: broker.url } : {}), ...team.env, ...more },
+      LINGQITU_PUBLIC_URL: `https://${CLOUD_HOST}`, LINGQITU_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY, LINGQITU_SLACK_WORKER_TOKEN: SLACK_WORKER_TOKEN, ...(broker ? { LINGQITU_COMPOSIO_BROKER_URL: broker.url } : {}), ...team.env, ...more },
       teamPort, stopOverIpc ? ["--import", stopOnMessage] : [], stopOverIpc, onePasswordToken, 0, team.engine ?? "", true);
     let teamServer = await startTeam();
     const as: CloudTeamFixture["as"] = async (token, method, path, body, headers = {}) => {
@@ -309,7 +311,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       if (renamed.status !== 200) throw new Error(`could not name the team's Chief: ${renamed.status} ${JSON.stringify(renamed.body)}`);
     };
     teamFixture = {
-      base: teamBase, home: join(root, "team"), id: team.id, name: team.name,
+      base: teamBase, home: join(root, "team"), id: team.id, name: team.name, slackWorkerToken: SLACK_WORKER_TOKEN,
       async grant(member) {
         const body = JSON.stringify({ label: "lingqitu app (Team Cloud)", ttlSeconds: 300, team: { id: team.id, name: team.name }, member });
         const timestamp = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(16).toString("base64url");
