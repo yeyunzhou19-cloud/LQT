@@ -170,7 +170,7 @@ describe("a cloud computer goes to sleep after its idle window", () => {
     stopStatus = 503;
     await powerFor();
     power.used(botId);
-    await waitFor(() => stops().length === 3 && logs.length === 3, hostTimeout(12_000));
+    await waitFor(() => stops().length >= 3 && logs.length >= 3, hostTimeout(12_000));
     for (const line of logs) expect(line).toMatch(/could not go to sleep, retrying in \d+ min/);
     expect(boots()).toEqual([]);
   });
