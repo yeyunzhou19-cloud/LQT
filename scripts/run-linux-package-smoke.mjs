@@ -33,7 +33,7 @@ const executables = [
   path.join(root, "release", appImage),
 ];
 if (process.env.LINGQITU_SMOKE_INSTALLED_DEB === "1") {
-  executables.push("/opt/lingqitu/lingqitu");
+  executables.push("/opt/灵启途/lingqitu");
 }
 
 for (const executable of executables) {

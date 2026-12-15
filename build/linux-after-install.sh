@@ -24,7 +24,7 @@ if [ -n "${LINGQITU_POSTINSTALL_TEST_ROOT:-}" ]; then
   APPARMOR_STATUS=$APP_ROOT/test-system/apparmor_status
   USERNS_RESTRICTION=$APP_ROOT/test-system/apparmor_restrict_unprivileged_userns
 else
-  APP_ROOT=/opt/lingqitu
+  APP_ROOT=/opt/灵启途
   EXPECTED_OWNER=root:root
   TEST_MODE=0
   APPARMOR_DIR=/etc/apparmor.d
@@ -177,6 +177,12 @@ install_browser_apparmor_profile() {
   "$APPARMOR_PARSER" -r "$target"
 }
 
+if [ "$TEST_MODE" -eq 0 ] && [ ! -L /opt/lingqitu ] && [ -d /opt/lingqitu ]; then
+  repair_directory /opt/lingqitu
+  if [ ! -L /opt/lingqitu/resources ] && [ -d /opt/lingqitu/resources ]; then
+    repair_directory /opt/lingqitu/resources
+  fi
+fi
 CUA_ROOT=$APP_ROOT/resources/cua-linux-x64
 repair_directory "$APP_ROOT"
 repair_directory "$APP_ROOT/resources"
