@@ -40,7 +40,7 @@ const TIMER_LEAD_MS = 1;
 
 export function createMascotClock(env: ClockEnvironment): MascotClock {
   const entries = new Set<Entry>();
-  const byElement = new Map<Element, Entry>();
+  const byElement = new Map<Element, Set<Entry>>();
   let frameHandle: number | null = null;
   let timerHandle: unknown = null;
   let hidden = false;
@@ -51,10 +51,14 @@ export function createMascotClock(env: ClockEnvironment): MascotClock {
       env.clearTimer(timerHandle);
       timerHandle = null;
     }
-    if (frameHandle !== null || hidden) return;
     let next = Infinity;
     for (const entry of entries) if (entry.onScreen && entry.due < next) next = entry.due;
-    if (next === Infinity) return;
+    if (hidden || next === Infinity) {
+      if (frameHandle !== null) env.cancelFrame(frameHandle);
+      frameHandle = null;
+      return;
+    }
+    if (frameHandle !== null) return;
     const wait = next - env.now() - FRAME_SLACK_MS;
     if (wait <= FULL_FRAME_MS) {
       frameHandle = env.requestFrame(run);
@@ -96,8 +100,8 @@ export function createMascotClock(env: ClockEnvironment): MascotClock {
     });
     watch = env.watchVisibility((changes) => {
       for (const change of changes) {
-        const entry = byElement.get(change.target);
-        if (entry) entry.onScreen = change.isIntersecting;
+        const group = byElement.get(change.target);
+        if (group) for (const entry of group) entry.onScreen = change.isIntersecting;
       }
       schedule();
     });
@@ -109,8 +113,14 @@ export function createMascotClock(env: ClockEnvironment): MascotClock {
       const entry: Entry = { frame, due: -Infinity, onScreen: true };
       entries.add(entry);
       if (element && watch) {
-        byElement.set(element, entry);
-        watch.observe(element);
+        const group = byElement.get(element);
+        if (group) {
+          entry.onScreen = group.values().next().value?.onScreen ?? true;
+          group.add(entry);
+        } else {
+          byElement.set(element, new Set([entry]));
+          watch.observe(element);
+        }
       }
       schedule();
       return {
@@ -121,10 +131,15 @@ export function createMascotClock(env: ClockEnvironment): MascotClock {
         },
         remove() {
           entries.delete(entry);
-          if (element && byElement.get(element) === entry) {
-            byElement.delete(element);
-            watch?.unobserve(element);
+          if (element) {
+            const group = byElement.get(element);
+            group?.delete(entry);
+            if (group?.size === 0) {
+              byElement.delete(element);
+              watch?.unobserve(element);
+            }
           }
+          schedule();
         },
       };
     },
