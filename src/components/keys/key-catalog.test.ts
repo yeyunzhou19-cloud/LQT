@@ -17,6 +17,7 @@ const NOT_A_PERSONS_KEY: Record<string, string> = {
   LINGQITU_CLOUD_AI_TOKEN: "lingqitu Cloud's included AI",
   LINGQITU_CLOUD_X_TOKEN: "lingqitu Cloud's included X research",
   LINGQITU_CLOUD_CONNECTED_APPS_GRANT: "lingqitu Cloud's connected apps",
+  LINGQITU_SLACK_WORKER_TOKEN: "lingqitu Cloud's Slack worker credential",
   LINGQITU_BROWSER_CONNECTION: "the app's own browser, not a credential",
   LINGQITU_USER_DATA: "the app's own data folder, not a credential",
   LINGQITU_BOAT_API: "the Boat address, not a credential",
