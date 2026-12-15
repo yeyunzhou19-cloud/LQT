@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-lingqitu.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { openSse } from "./testing/sse.ts";
 
-async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }) {
-  const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, enterprise, undefined, [], boat);
+async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }, extraEnv: NodeJS.ProcessEnv = {}) {
+  const fixture = await launchVerificationServer({ ...process.env, ...extraEnv }, undefined, undefined, undefined, enterprise, undefined, [], boat);
   const { url, dataDir } = fixture.info;
   const api = async (method: string, path: string, body?: unknown, token?: string, expectedStatus = 200) => {
     const response = await fetch(url + path, {
@@ -249,40 +250,14 @@ it("reviews the work it handed on from a report without the Chief's computer, ev
 }, 150_000);
 
 it("keeps the team computer for a report turn, and reports a run that reaches for one that has gone missing", async () => {
-  // A loopback Boat: the team computer is created, then disappears; one listing can be held open.
-  const boxes: Array<{ id: string; name: string; state: string }> = [];
-  let gone = false;
-  let hold: { held?: () => void; release?: Promise<void> } | null = null;
-  const upstream = createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://fixture").pathname;
-    let raw = ""; for await (const part of req) raw += part;
-    const body = raw ? JSON.parse(raw) : {};
-    res.setHeader("content-type", "application/json");
-    if (path === "/sandboxes" && req.method === "GET" && hold?.release) {
-      const { held, release } = hold;
-      hold = null;
-      held?.();
-      await release;
-    }
-    if (path === "/sandboxes" && req.method === "POST") {
-      const box = { id: `bx_${boxes.length + 23456789}`, name: body.name, state: "idle" };
-      boxes.push(box);
-      return res.end(JSON.stringify({ sandbox: box }));
-    }
-    if (path === "/sandboxes") return res.end(JSON.stringify({ sandboxes: gone ? [] : boxes }));
-    if (path.endsWith("/desktop")) return res.end(JSON.stringify({ desktopUrl: "https://desktop.fixture.invalid" }));
-    const box = gone ? undefined : boxes.find((row) => path === `/sandboxes/${row.id}`);
-    if (box) {
-      if (req.method === "PATCH" && typeof body.name === "string") box.name = body.name;
-      return res.end(JSON.stringify({ sandbox: box }));
-    }
-    res.statusCode = 404;
-    res.end("{}");
+  const ACCOUNT_TOKEN = "4".repeat(64);
+  const ecs = await createAliyunEcsStub();
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 4 });
+  const { api, control, file, dump, messages, useCli, incidentsThread, close } = await launch(undefined, undefined, {
+    ...ecs.env(),
+    ...account.env(),
+    LINGQITU_CLOUD_BOAT_TOKEN: "box_fixture",
   });
-  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  const address = upstream.address();
-  if (!address || typeof address === "string") throw new Error("fixture failed to bind");
-  const { api, control, file, dump, messages, useCli, incidentsThread, close } = await launch(`http://127.0.0.1:${address.port}`);
   try {
     // Everyone on Auto inherits the Ops team's shared computer, except Ben, set to Off.
     const chief = (await control(["new-bot", "--name", "Clive", "--section", "Ops"])).bot;
@@ -291,6 +266,7 @@ it("keeps the team computer for a report turn, and reports a run that reaches fo
     const team = { ada: await bot("Ada"), ben: await bot("Ben"), cara: await bot("Cara"), dan: await bot("Dan") };
     await api("PATCH", `/api/bots/${team.ben.id}`, { computer: "off" });
     await useCli(`${JSON.stringify([team.ada.activeTaskId, team.ben.activeTaskId])}.includes(thread) ? "exit-early" : "slow"`);
+    await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     const requestId = randomUUID();
     await api("POST", "/api/team-computers", { requestId, name: "Ops desktop", acknowledgeCost: true }, undefined, 201);
     await api("PATCH", `/api/team-computers/${requestId}`, { section: "Ops", acknowledgeSharedAccess: true });
@@ -307,22 +283,19 @@ it("keeps the team computer for a report turn, and reports a run that reaches fo
     writeFileSync(file(incidents, "gate"), "finish");
     expect((await control(["wait", "--bot", chief.id, "--task", incidents, "--timeout", "30"])).status).toBe("settled");
 
-    let releaseListing = () => {};
-    const listingHeld = new Promise<void>((resolve) => {
-      hold = { held: resolve, release: new Promise<void>((done) => { releaseListing = done; }) };
-    });
+    const listingGate = ecs.gateAction("DescribeInstances");
     const changing = api("PUT", "/api/config", { box: { token: "box_rotated_fixture" } });
-    await listingHeld;
+    await listingGate.entered;
     await control(["send", "--bot", team.ben.id, "--text", "Draft the vendor letter."]);
     await reportRan("Ben's run in its thread #Draft the vendor letter. failed");
     const duringChange = await dump(incidents);
     expect(Object.keys(duringChange.mcpConfig.mcpServers)).not.toContain("computer");
     expect(duringChange.systemPrompt).toContain("your computer could not be prepared for it (Boat account settings are being updated");
     expect((await control(["wait", "--bot", chief.id, "--task", incidents, "--timeout", "30"])).status).toBe("settled");
-    releaseListing();
+    listingGate.release();
     await changing;
 
-    gone = true;
+    ecs.instances.clear();
     rmSync(file(incidents, "gate"));
     // A turn runs without the computer until it reaches for it, which is when a missing one stops it.
     const reachForComputer = async (threadId: string) => {
@@ -348,8 +321,8 @@ it("keeps the team computer for a report turn, and reports a run that reaches fo
     expect((await messages(incidents)).some((m) => /could not reach|error:/.test(m.tool?.name ?? ""))).toBe(false);
   } finally {
     await close();
-    upstream.closeAllConnections();
-    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    await account.close();
+    await ecs.close();
   }
 }, 150_000);
 
