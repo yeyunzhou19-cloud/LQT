@@ -77,7 +77,7 @@ export function harnessRouteInput(body) {
   return input;
 }
 
-function harnessCompletion(result, { stream, model }) {
+function harnessCompletion(result, { stream, model, published = "" }) {
   const toolCalls = Array.isArray(result.toolCalls) ? result.toolCalls : [];
   const message = {
     role: "assistant",
@@ -99,7 +99,8 @@ function harnessCompletion(result, { stream, model }) {
     };
   }
   const delta = {};
-  if (message.content) delta.content = message.content;
+  const remainder = message.content.slice(published.length);
+  if (remainder) delta.content = remainder;
   if (toolCalls.length) {
     delta.tool_calls = toolCalls.map((call, index) => ({
       index,
@@ -120,13 +121,19 @@ function harnessCompletion(result, { stream, model }) {
 }
 
 /** One harness chat call. The reply is a chat completion the runtime already parses. */
-export async function domesticHarnessCall(body, env = process.env, fetchImpl = fetch, signal) {
+export async function domesticHarnessCall(body, env = process.env, fetchImpl = fetch, signal, onFrame) {
   const input = harnessRouteInput(body);
   if (input.problem) return failure(400);
-  const result = await routeLk666Chat(input, env, fetchImpl, signal);
-  if (result?.ok !== true) return failure(Number.isInteger(result?.status) ? result.status : 502);
   const model = companyCatalogId(body?.model);
-  return { ok: true, status: 200, ...harnessCompletion(result, { stream: body?.stream === true, model }) };
+  let published = "";
+  const live = input.stream === true && typeof onFrame === "function";
+  const result = await routeLk666Chat(input, env, fetchImpl, signal, live ? (text) => {
+    published += text;
+    onFrame(`data: ${JSON.stringify({ ...(model ? { model } : {}), choices: [{ index: 0, delta: { content: text } }] })}\n\n`);
+  } : undefined);
+  if (result?.ok !== true) return failure(Number.isInteger(result?.status) ? result.status : 502);
+  if (live && !(result.text ?? "").startsWith(published)) return failure(502);
+  return { ok: true, status: 200, ...harnessCompletion(result, { stream: body?.stream === true, model, published }) };
 }
 
 function actionOf(result) {

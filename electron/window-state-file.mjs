@@ -53,6 +53,11 @@ export function createWindowStateFile({ file, log = () => {} }) {
     win.on("maximize", schedule);
     win.on("unmaximize", schedule);
     win.on("close", flush);
+    // A destroyed window cannot be written; discard any scheduled save immediately.
+    win.once("closed", () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    });
   }
   return { read, write, install };
 }

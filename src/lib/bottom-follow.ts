@@ -38,10 +38,22 @@ export function useBottomFollowResize(
     const transcript = transcriptRef.current;
     if (!scroller || !transcript || observeKey === null) return;
 
+    if (typeof ResizeObserver === "undefined") return;
+    // Coalesce layout changes from streaming text, images and viewport resizing.
+    // Recheck intent at the frame boundary: a user may scroll up after the observer fired.
+    let frame: number | null = null;
     const observer = new ResizeObserver(() => {
-      followBottomGrowth(scroller, followingRef.current);
+      if (!followingRef.current || frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        followBottomGrowth(scroller, followingRef.current);
+      });
     });
     observer.observe(transcript);
-    return () => observer.disconnect();
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [followingRef, observeKey, scrollRef, transcriptRef]);
 }
