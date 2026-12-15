@@ -213,7 +213,10 @@ export async function listManagedBoats(
   const seen = new Map<string, ManagedBoatOwner>();
   for (const owner of owners) {
     const accountId = accountOf(owner.botId);
-    if (!seen.has(accountId)) seen.set(accountId, owner);
+    const previous = seen.get(accountId);
+    seen.set(accountId, previous
+      ? { ...previous, inUse: previous.inUse || owner.inUse }
+      : owner);
   }
   try {
     const instances = [];
