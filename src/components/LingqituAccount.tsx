@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { LogOut } from "lucide-react";
+import { useBottomFollowResize, BOTTOM_FOLLOW_THRESHOLD } from "@/lib/bottom-follow";
+import { JumpToLatestButton } from "./JumpToLatestButton";
 import {
   fetchLingqituBoard,
   fetchLingqituMe,
@@ -602,6 +604,25 @@ export function LingqituModelNote() {
   const active = useRef<AbortController | null>(null);
   const started = useRef(false);
   const account = useRef(readLingqituSession());
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const followingRef = useRef(true);
+  const [following, setFollowing] = useState(true);
+  const previousTop = useRef(0);
+  const touchY = useRef(0);
+  const setFollow = (next: boolean) => {
+    followingRef.current = next;
+    setFollowing(next);
+  };
+  useBottomFollowResize(scrollRef, transcriptRef, followingRef, "hosted-chat");
+  const jumpToLatest = () => {
+    setFollow(true);
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight });
+      previousTop.current = el.scrollTop;
+    }
+  };
 
   useEffect(() => {
     const token = readLingqituSession();
@@ -653,6 +674,7 @@ export function LingqituModelNote() {
     setDraft("");
     const messages: LingqituChatTurn[] = [...turns, { role: "user" as const, content: text }].slice(-20);
     setTurns(messages);
+    setFollow(true);
     try {
       const spoken = await completeLingqituChat(messages, conversationId, {
         signal: controller.signal,
@@ -687,7 +709,28 @@ export function LingqituModelNote() {
         <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.body")}</p>
         <p className="mt-1 text-[13px] text-ink-secondary">{t("lingqitu.model.archive")}</p>
       </header>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+      <div className="relative min-h-0 flex-1">
+      <div ref={scrollRef} tabIndex={0} className="h-full overflow-y-auto overscroll-y-contain px-6 py-4 [overflow-anchor:none]"
+        onWheel={(event) => { if (event.deltaY < 0) setFollow(false); }}
+        onTouchStart={(event) => { touchY.current = event.touches[0]?.clientY ?? 0; }}
+        onTouchMove={(event) => {
+          const y = event.touches[0]?.clientY ?? touchY.current;
+          if (y > touchY.current) setFollow(false);
+          touchY.current = y;
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") setFollow(false);
+        }}
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget && event.nativeEvent.offsetX >= event.currentTarget.clientWidth) setFollow(false);
+        }}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          const top = el.scrollTop;
+          if (!followingRef.current && top > previousTop.current && el.scrollHeight - el.clientHeight - top < BOTTOM_FOLLOW_THRESHOLD) setFollow(true);
+          previousTop.current = top;
+        }}>
+      <div ref={transcriptRef} className="space-y-3">
         {turns.map((turn, index) => (
           <p key={`${turn.role}-${index}`} className={turn.role === "user" ? "text-right text-[14px]" : "text-[14px] text-ink-secondary"}>
             {turn.content}
@@ -695,6 +738,9 @@ export function LingqituModelNote() {
         ))}
         {partial && <p className="whitespace-pre-wrap text-[14px] text-ink-secondary">{partial}</p>}
         {note && <p role="status" className="text-[13px] text-danger">{note}</p>}
+      </div>
+      </div>
+      {!following && <JumpToLatestButton onClick={jumpToLatest} className="bottom-2" />}
       </div>
       <form onSubmit={(event) => void send(event)} className="flex gap-2 border-t border-hairline px-6 py-4">
         <input
