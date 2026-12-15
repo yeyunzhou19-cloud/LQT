@@ -24,6 +24,9 @@ const ORDERS = { name: "lookup_order", server: "orders", input: {} };
 const GMAIL = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { max_results: 1 } }] } };
 
 let adminServer: Server, relay: Server, gateway: FakeHttpMcp, broker: BrokerFake, fx: CloudSendFixture, team: CloudTeamFixture;
+let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
+const ACCOUNT_TOKEN = "4".repeat(64);
 let owner = "", botId = "", teamUser = "";
 let answer: unknown = { policy: null }, version = 0;
 const reports: { loaded: { fingerprint: string } | null }[] = [];
