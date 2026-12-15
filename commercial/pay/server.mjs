@@ -928,7 +928,7 @@ function spendPass(note) {
 
 /** Desktop harness and screen calls. Null for every other route.
  * The company key stays in `env`. The task is not given the conversation. */
-export async function handleDesktopModel(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch, pass = "" } = {}) {
+export async function handleDesktopModel(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch, pass = "", signal, onFrame } = {}) {
   const harness = method === "POST" && path === "/api/cloud/harness";
   const screen = method === "POST" && path === "/api/cloud/screen";
   if (!harness && !screen) return null;
@@ -947,7 +947,7 @@ export async function handleDesktopModel(method, path, body, authorization, now 
     return { status: 200, body: { ok: true, action: redactLk666Secret(action, lk666Key(runtime)) } };
   }
   let result;
-  try { result = await domesticHarnessCall(record, runtime, fetchImpl); } catch { result = null; }
+  try { result = await domesticHarnessCall(record, runtime, fetchImpl, signal, onFrame); } catch { result = null; }
   if (!result?.ok) return { status: result?.status || 502, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
   return {
     status: 200,
@@ -1669,6 +1669,59 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     const now = Date.now();
     const media = createDomesticMedia(env);
     const passHeader = request.headers["x-lingqitu-pass"];
+    if (request.method === "POST" && url.pathname === "/api/cloud/harness" && body?.stream === true) {
+      const abort = new AbortController();
+      const disconnected = () => abort.abort();
+      response.once("close", disconnected);
+      let started = false;
+      const frame = (chunk) => {
+        if (abort.signal.aborted || response.destroyed || response.writableEnded) throw new Error("harness disconnected");
+        if (!started) {
+          response.writeHead(200, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-store, no-transform",
+            "x-accel-buffering": "no",
+            ...cors,
+          });
+          started = true;
+        }
+        response.write(chunk);
+        if (response.writableLength > 2_000_000) {
+          abort.abort();
+          throw new Error("harness client too slow");
+        }
+      };
+      try {
+        const harness = await handleDesktopModel("POST", url.pathname, body, request.headers.authorization, now, {
+          env, pass: typeof passHeader === "string" ? passHeader : "",
+          signal: abort.signal, onFrame: frame,
+        });
+        await store.write(paySnapshot());
+        if (!abort.signal.aborted && !response.destroyed) {
+          if (harness.status === 200 && harness.type === "raw") {
+            frame(harness.body);
+            response.end();
+          } else if (started) {
+            // No finish_reason or DONE on failure: the runtime must reject a partial reply.
+            response.end("data: " + JSON.stringify({ error: { message: LK666_CHAT_UNAVAILABLE } }) + "\n\n");
+          } else {
+            response.writeHead(harness.status, { "content-type": "application/json; charset=utf-8", ...cors });
+            response.end(JSON.stringify(harness.body));
+          }
+        } else if (!response.destroyed) response.destroy();
+      } catch {
+        if (!response.destroyed && !response.writableEnded) {
+          if (started) response.destroy();
+          else {
+            response.writeHead(502, { "content-type": "application/json; charset=utf-8", ...cors });
+            response.end(JSON.stringify({ ok: false, message: LK666_CHAT_UNAVAILABLE }));
+          }
+        }
+      } finally {
+        response.removeListener("close", disconnected);
+      }
+      return;
+    }
     let result = await handleDesktopModel(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
       env,
       pass: typeof passHeader === "string" ? passHeader : "",
