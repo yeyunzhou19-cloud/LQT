@@ -71,3 +71,38 @@ test("the commercial registry lists company capabilities and drops own engines",
   assert.equal(search.actions[0].executor, "runtime");
   assert.equal(search.actions[0].availability, "available");
 });
+
+test("inventory bots become bot capabilities bound to the paired desktop", () => {
+  const clean = sanitizeInventory({
+    bots: [
+      { id: "bot-1", name: "小助手", token: "secret-token", extra: "drop-me" },
+      { id: "bot-1", name: "重复" },
+      { id: "claude" },
+      { id: "self-host" },
+      { id: "bad id with spaces" },
+      { id: "bot-2", enabled: false },
+    ],
+  });
+  assert.deepEqual(clean.bots, [{ id: "bot-1", name: "小助手" }, { id: "bot-2", enabled: false }]);
+  assert.equal(JSON.stringify(clean).includes("secret-token"), false);
+  assert.equal(JSON.stringify(clean).includes("drop-me"), false);
+
+  const unpaired = buildRegistry({ inventory: clean });
+  const bot = unpaired.find((row) => row.id === "bot:bot-1");
+  assert.equal(bot.kind, "bot");
+  assert.equal(bot.title, "小助手");
+  assert.equal(bot.botId, "bot-1");
+  assert.equal(bot.environment, "local");
+  assert.equal(bot.availability, "offline");
+  assert.equal(bot.actions.length, 1);
+  assert.equal(bot.actions[0].name, "work");
+  assert.equal(bot.actions[0].executor, "runtime");
+  assert.equal(bot.actions[0].risk, "R1");
+  assert.deepEqual(bot.actions[0].permission, { path: "approval-mode" });
+  assert.equal(unpaired.find((row) => row.id === "bot:bot-2").availability, "unavailable");
+  assert.equal(unpaired.some((row) => row.id === "bot:claude" || row.id === "bot:self-host"), false);
+
+  const paired = buildRegistry({ desktopPaired: true, inventory: clean });
+  assert.equal(paired.find((row) => row.id === "bot:bot-1").availability, "available");
+  assert.equal(paired.find((row) => row.id === "bot:bot-1").actions[0].availability, "available");
+});

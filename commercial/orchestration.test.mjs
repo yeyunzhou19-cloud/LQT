@@ -38,6 +38,42 @@ function world() {
   return { user, tables, goal: made.body.goal, task: made.body.goal.tasks[0], agentId: made.body.coreAgent.id };
 }
 
+test("each paired desktop owns its bot snapshot and cannot replace another desktop or the account tools", async () => {
+  const { user, tables } = world();
+  const foreign = { id: crypto.randomUUID() };
+  tables.desktops.set("desk-1", { accountId: user.id });
+  tables.desktops.set("desk-2", { accountId: user.id });
+  tables.desktops.set("desk-other", { accountId: foreign.id });
+  const web = { user, surface: "web" };
+  const desktop = (desktopId) => ({ user, surface: "desktop", desktopId });
+  const inventory = (body, account, now) => routeOrchestration("POST", "/api/core-agent/inventory", body, account, tables, now);
+  const capabilities = async (now, account = web) =>
+    (await routeOrchestration("GET", "/api/core-agent/capabilities", {}, account, tables, now)).body.capabilities;
+  await inventory({ skills: [{ name: "weekly", enabled: true }], mcp: [{ name: "files", enabled: true, tools: ["read"] }] }, web, 10);
+  assert.equal((await inventory({ bots: [{ id: "false" }] }, web, 10)).status, 403);
+  assert.equal((await inventory({ bots: [{ id: "false" }] }, desktop("desk-other"), 10)).status, 403);
+
+  await Promise.all([
+    inventory({ bots: [{ id: "Ada" }], skills: [] }, desktop("desk-1"), 20),
+    inventory({ bots: [{ id: "Bo" }, { id: "Cy", enabled: false }] }, desktop("desk-2"), 20),
+  ]);
+  const list = await capabilities(21);
+  assert.ok(list.find((row) => row.id === "skill:weekly"));
+  assert.ok(list.find((row) => row.id === "mcp:files"));
+  assert.equal(list.find((row) => row.id === "bot:Ada").desktopId, "desk-1");
+  assert.equal(list.find((row) => row.id === "bot:Bo").desktopId, "desk-2");
+  assert.equal(list.find((row) => row.id === "bot:Cy").availability, "unavailable");
+  assert.equal((await capabilities(21, { user: foreign, surface: "web" })).some((row) => row.kind === "bot"), false);
+  assert.equal((await capabilities(45_021)).find((row) => row.id === "bot:Bo").availability, "offline");
+
+  await inventory({ bots: [{ id: "Ada" }] }, desktop("desk-2"), 45_025);
+  assert.equal((await capabilities(45_026)).find((row) => row.id === "bot:Ada").availability, "offline");
+  await inventory({ bots: [] }, desktop("desk-1"), 45_027);
+  assert.equal((await capabilities(45_028)).find((row) => row.id === "bot:Ada").desktopId, "desk-2");
+  tables.desktops.delete("desk-2");
+  assert.equal((await capabilities(45_029)).some((row) => row.kind === "bot"), false);
+});
+
 test("a nod stops a delete, a model reply does not finish a task, and a grant keeps the agent id", async () => {
   const { user, tables, goal, task, agentId } = world();
   const added = routeCoreAgent("POST", `/api/core-agent/goals/${goal.id}/tasks`, {
