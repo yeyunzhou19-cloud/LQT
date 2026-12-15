@@ -20,6 +20,7 @@ export interface EcsStubInstance {
 }
 
 export interface EcsCall {
+  at: number;
   method: string;
   action: string;
   params: Record<string, string>;
@@ -172,7 +173,7 @@ export async function createAliyunEcsStub(options: AliyunEcsStubOptions = {}): P
       const params = Object.fromEntries(url.searchParams) as Record<string, string>;
       const method = req.method ?? "GET";
       const action = params.Action ?? "";
-      calls.push({ method, action, params });
+      calls.push({ method, action, params, at: Date.now() });
 
       if (options.accessKeySecret !== undefined && !signatureMatches(method, params, options.accessKeySecret)) {
         return error(res, 403, "SignatureDoesNotMatch", "the request signature does not conform to Aliyun standards");

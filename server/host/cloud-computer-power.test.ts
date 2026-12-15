@@ -108,6 +108,31 @@ describe("cloud computer power", () => {
     expect(fake.provisionBoat).not.toHaveBeenCalled();
   });
 
+  it("renews one account idle window through either teammate's control key", async () => {
+    shareAccountComputer("acct-1", ["bot-a", "bot-b"]);
+    fake.states.set("acct-1", "ready");
+    power.used("bot-a");
+    await vi.advanceTimersByTimeAsync(9 * MINUTE);
+    power.renew("bot-b");
+    await vi.advanceTimersByTimeAsync(10 * MINUTE - 1);
+    expect(sleeps()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sleeps()).toEqual(["acct-1"]);
+  });
+
+  it("a teammate's scheduled routine holds the shared account computer awake", async () => {
+    shareAccountComputer("acct-1", ["bot-a", "bot-b"]);
+    fake.states.set("acct-1", "ready");
+    computers.set("bot-b", "bot-b");
+    routines.push({ botId: "bot-b", runOn: "cloud", enabled: true, nextRunAt: Date.now() + 20 * MINUTE });
+    power.used("bot-a");
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    expect(sleeps()).toEqual([]);
+    routines[0]!.enabled = false;
+    await vi.advanceTimersByTimeAsync(11 * MINUTE);
+    expect(sleeps()).toEqual(["acct-1"]);
+  });
+
   it("keeps the window in one constant: ten minutes, as the computer's status line says", () => {
     expect(CLOUD_COMPUTER_IDLE_MS).toBe(10 * MINUTE);
     expect(PLACE_EN["place.view.ccOn.line"]).toContain(`after ${CLOUD_COMPUTER_IDLE_MS / MINUTE} minutes without use`);
