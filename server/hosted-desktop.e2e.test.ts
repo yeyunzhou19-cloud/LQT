@@ -50,7 +50,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     },
   });
   const ACCOUNT_TOKEN = "a".repeat(64);
-  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN });
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   const upstream = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://fixture").pathname;
     let raw = ""; for await (const part of req) raw += part;

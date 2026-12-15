@@ -3364,7 +3364,7 @@ describe("harness HTTP API", () => {
       ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
       const provisioned = await api("POST", `/api/bots/${bot.id}/computer/provision`, {});
       expect(provisioned.status).toBe(500);
-      expect(provisioned.body.error).toMatch(/fixture refused create/);
+      expect(provisioned.body.error).toMatch(/云端电脑暂时打不开/);
       expect(ecs.calls.slice(beforeBlocked).some((c) => c.action === "RunInstances")).toBe(true);
     } finally {
       ecs.failAction("RunInstances", null);
@@ -3438,8 +3438,8 @@ describe("harness HTTP API", () => {
       const runBeforeFail = ecs.calls.filter(c => c.action === "RunInstances").length;
       const failed = await api("POST", "/api/team-computers", { requestId, name: "Build machine", acknowledgeCost: true });
       expect(failed.status).toBe(500);
-      expect(failed.body.error).toMatch(/fixture refused create/);
-      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/fixture refused create/) });
+      expect(failed.body.error).toMatch(/云端电脑暂时打不开/);
+      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/云端电脑暂时打不开/) });
       expect(ecs.calls.filter(c => c.action === "RunInstances").length - runBeforeFail).toBe(1);
       const persisted = JSON.parse(readFileSync(join(home, ".lingqitu", "team-computers.json"), "utf8"));
       expect(persisted.computers).toContainEqual(expect.objectContaining({ id: requestId, name: "Build machine", section: null }));
@@ -3500,6 +3500,7 @@ describe("harness HTTP API", () => {
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(false);
     } finally {
+      ecs.failAction("RunInstances", null);
       managedBoatCreateGate?.release();
       await pendingCreate?.catch(() => undefined);
       managedBoatCreateGate = null;
