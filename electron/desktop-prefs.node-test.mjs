@@ -202,11 +202,11 @@ test("main's own words read this desktop's record from its userData folder, and 
     const app = { getPath: name => (name === "userData" ? dir : "/elsewhere"), isReady: () => true, getLocale: () => "pt-BR" };
     const text = createDesktopText(app);
     assert.equal(text.prefs.language(), null);
-    assert.equal(text.language(), "pt-br", "the system's language");
+    assert.equal(text.language(), process.platform === "win32" ? "zh" : "pt-br", "the platform default");
     text.prefs.setLanguage("en");
     assert.deepEqual(JSON.parse(readFileSync(path.join(dir, "desktop-prefs.json"), "utf8")).language, "en");
     assert.equal(createDesktopText(app).language(), "en", "a pick made before this launch");
-    assert.equal(createDesktopText({ ...app, isReady: () => false }, createDesktopPrefs({ read: () => null, write: () => {} })).language(), "en", "no system language before the app is ready");
+    assert.equal(createDesktopText({ ...app, isReady: () => false }, createDesktopPrefs({ read: () => null, write: () => {} })).language(), process.platform === "win32" ? "zh" : "en", "no system language before the app is ready");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

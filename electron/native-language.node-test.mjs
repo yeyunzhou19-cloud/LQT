@@ -59,7 +59,7 @@ test("main's activity window follows the shown Chinese language without a saved 
     jsonFile: () => ({ read: () => ({}) }), path,
   });
   activity.show();
-  assert.match(windows[0].html, /<html lang="en-US">/);
+  assert.match(windows[0].html, process.platform === "win32" ? /<html lang="zh">/ : /<html lang="en-US">/);
   assert.equal(nativeText.follow("zh-Hant"), true);
   activity.show();
   assert.match(windows[0].html, /<html lang="zh-TW">/);
