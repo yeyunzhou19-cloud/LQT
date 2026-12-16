@@ -24,6 +24,7 @@ test("main's Cloud account factory keeps the same client in the current app lang
     createDesktopText: app => createDesktopText(app, prefs), cloudAccountClient,
   });
   const client = createClient({
+    fixture: true, origin: "http://127.0.0.1:8787",
     store: {}, platform: "darwin", deviceName: "Test computer", appVersion: "1.0.0",
     fetch: () => assert.fail("unexpected Cloud request"),
   });

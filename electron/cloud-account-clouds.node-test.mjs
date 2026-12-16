@@ -6,7 +6,7 @@ import { createCloudAccountClient } from "./cloud-account.mjs";
 
 const accessToken = `omc_${"T".repeat(43)}`;
 const NOW = 1_800_000_000_000;
-const HOME = "https://lingqitu-u-1a2b3c4d5e6f.fly.dev", CLIENT_A = "https://lingqitu-c-a.fly.dev", TEAM = "https://lingqitu-t-acme.fly.dev";
+const HOME = "https://home-7f3k2.example.test", CLIENT_A = "https://lingqitu-c-a.fly.dev", TEAM = "https://lingqitu-t-acme.fly.dev";
 const CHECKOUT = "https://test.checkout.dodopayments.com/session/cks_new";
 const entry = (over = {}) => ({ id: "c-a", name: "Client A", color: "green", role: "owner", tier: "pro", runsOn: "cloud", status: "ready", origin: CLIENT_A,
   teamId: null, seats: null, renewsAt: null, cancelAtPeriodEnd: false, primary: false, ...over });
