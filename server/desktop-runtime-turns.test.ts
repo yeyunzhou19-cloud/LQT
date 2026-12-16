@@ -86,8 +86,9 @@ afterEach(async () => {
     started.stop();
     await started.instance.dispose();
   }
-  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+  // Windows keeps the SQLite files locked until the dispatch stores close.
   coreDispatch.closeDispatchRuntimes();
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function world(email) {
