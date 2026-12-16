@@ -79,9 +79,18 @@ function launchOpensLocalExecution() {
 let localExecutionSessionOpen = false;
 let localExecutionChain = Promise.resolve();
 
-function enqueueLocalExecution(work) {
+// Share only adjacent desktop retries. A halt or any other queued operation
+// must separate requests, even while the previous restart is still pending.
+let pendingDesktopRetry = null;
+function enqueueLocalExecution(work, desktopRetry = false) {
+  if (desktopRetry && pendingDesktopRetry) return pendingDesktopRetry;
+  pendingDesktopRetry = null;
   const run = localExecutionChain.then(work, work);
-  localExecutionChain = run.then(() => {}, () => {});
+  if (desktopRetry) pendingDesktopRetry = run;
+  const settled = () => {
+    if (pendingDesktopRetry === run) pendingDesktopRetry = null;
+  };
+  localExecutionChain = run.then(settled, settled);
   return run;
 }
 
@@ -622,7 +631,7 @@ export function registerCuaIpc() {
       console.error("[cua] Linux retry failed:", error);
     }
     return (await ensureLinuxRuntime()).getStatus();
-  })));
+  }, process.platform === "darwin" || process.platform === "win32")));
   ipcMain.handle("cua:resume", localOnly("cua:resume", () => resumeOptedInLocalExecution()));
   ipcMain.handle("cua:halt", localOnly("cua:halt", () => haltLocalExecution()));
 }
