@@ -5,6 +5,7 @@ import {
   applyCriteria,
   attachObservations,
   cleanCommandResults,
+  cleanFileContents,
   combineEvidence,
   desktopObservation,
   readCriteriaInput,
@@ -154,4 +155,51 @@ test("command results keep real outcomes and redact credentials and self-reporte
     { commandResults: [{ command: "npm test", exitCode: 0, stdout: "ok" }] },
   );
   assert.deepEqual(merged.commandResults, [{ command: "npm test", exitCode: 0, stdout: "ok" }]);
+});
+
+test("fileContents bind to observed paths, redact secrets, cap size, and keep task/bot/thread context", () => {
+  const dispatchId = "11111111-1111-4111-8111-111111111111";
+  const runtimeAssignmentId = "22222222-2222-4222-8222-222222222222";
+  const taskId = "33333333-3333-4333-8333-333333333333";
+  const large = "a".repeat(9500);
+  const cleaned = cleanFileContents([
+    { path: "notes/out.txt", text: "ok Bearer secret_token_123456 password=hunter2" },
+    { path: "notes/bin.dat", text: "binary\0payload" },
+    { path: "notes/big.txt", text: large },
+    { path: "notes/unbound.txt", text: "ignored" },
+    { path: "../escape.txt", text: "ignored" },
+  ], ["notes/out.txt", "notes/bin.dat", "notes/big.txt"]);
+  assert.equal(cleaned.length, 2);
+  assert.equal(cleaned[0].path, "notes/out.txt");
+  assert.equal(cleaned[0].text.includes("secret_token_123456"), false);
+  assert.equal(cleaned[0].text.includes("hunter2"), false);
+  assert.equal(cleaned.some((row) => row.path === "notes/bin.dat"), false);
+  assert.equal(cleaned[1].text.length, 8000);
+
+  const observed = desktopObservation({
+    tools: [{ itemId: "t1", ok: true, name: "write" }],
+    filesChanged: ["notes/out.txt"],
+    fileContents: [
+      { path: "notes/out.txt", text: "hello world" },
+      { path: "notes/invented.txt", text: "forged" },
+    ],
+  }, {
+    surface: "desktop",
+    taskId,
+    dispatchId,
+    runtimeAssignmentId,
+    botId: "ada",
+    threadId: `bot-ada-task-${taskId}`,
+    desktopId: "desk-1",
+    criteriaSnapshot: {
+      schemaVersion: 1,
+      revision: 2,
+      criteria: [{ id: "f", type: "file_output", description: "out", required: true, config: { path: "notes/out.txt", contains: "hello" } }],
+    },
+  });
+  assert.equal(observed.taskId, taskId);
+  assert.equal(observed.botId, "ada");
+  assert.equal(observed.threadId, `bot-ada-task-${taskId}`);
+  assert.deepEqual(observed.fileContents, [{ path: "notes/out.txt", text: "hello world" }]);
+  assert.deepEqual(serverObservations([observed]), [observed]);
 });

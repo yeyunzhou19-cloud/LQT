@@ -244,7 +244,13 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
         const task: TurnTask = {};
         const previous = byThread.get(turn.threadId);
         byThread.set(turn.threadId, task);
-        if (turn.companyTask) bindDesktopRuntimeTask(turn.threadId, turn.companyTask);
+        if (turn.companyTask) {
+          bindDesktopRuntimeTask(turn.threadId, {
+            ...turn.companyTask,
+            ...(turn.botId ? { botId: turn.botId } : {}),
+            workspaceRoot: turn.cwd ?? turn.toolResultFolder ?? process.cwd(),
+          });
+        }
         try {
           return await current.run(task, () => sendTurn(turn));
         } catch (error) {
@@ -302,6 +308,7 @@ export async function startPairedDesktopRuntime(
   input: DriverCreateInput<unknown>,
   deps: LingqituRuntimeDeps & {
     integrations?: () => SendTurnInput["integrations"] | undefined;
+    cwd?: () => string | undefined;
     observeTurn?: (turn: SendTurnInput) => void;
     bots?: () => BotInventoryEntry[];
     prepareBotTurn?: (input: SendTurnInput) => SendTurnInput;
@@ -314,6 +321,7 @@ export async function startPairedDesktopRuntime(
     payOrigin: deps.origins.pay,
     fetchImpl: deps.fetch,
     integrations: deps.integrations,
+    cwd: deps.cwd,
     bots: deps.bots,
     sendTurn: (turn) => {
       const prepared = turn.botId && deps.prepareBotTurn ? deps.prepareBotTurn(turn) : turn;

@@ -15,6 +15,9 @@ const SECRET_ASSIGNMENT = /\b(token|secret|password|api[-_]?key|cookie)\b\s*[:=]
 const BEARER_VALUE = /\bbearer\s+[a-z0-9._~+/=-]{8,}/gi;
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gi;
 const TEXT_MAX = 4000;
+const FILE_TEXT_MAX = 8000;
+const TOTAL_FILE_TEXT_MAX = 32000;
+const BOT_ID = /^[A-Za-z0-9._:-]{1,80}$/;
 const MAX_CRITERIA = 20;
 const CONFIG_CHARS = 4000;
 const CONFIG_DEPTH = 4;
@@ -172,6 +175,38 @@ export function cleanRelativePaths(list) {
   return files;
 }
 
+function redactText(text) {
+  return text
+    .replaceAll("\0", "")
+    .replace(PRIVATE_KEY, "[redacted]")
+    .replace(AUTHORIZATION, "Authorization: [redacted]")
+    .replace(SECRET_ASSIGNMENT, (_match, key) => `${key}=[redacted]`)
+    .replace(BEARER_VALUE, "Bearer [redacted]");
+}
+
+/** Observed file contents from a paired desktop, bound to allowed relative paths and scrubbed of credentials. */
+export function cleanFileContents(list, allowedPaths = null) {
+  if (!Array.isArray(list)) return [];
+  const allowed = Array.isArray(allowedPaths) ? new Set(cleanRelativePaths(allowedPaths)) : null;
+  const rows = [];
+  const seen = new Set();
+  let total = 0;
+  for (const item of list) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const path = cleanRelativePaths([item.path])[0] ?? "";
+    if (!path || seen.has(path)) continue;
+    if (allowed && !allowed.has(path)) continue;
+    if (typeof item.text !== "string" || item.text.includes("\0")) continue;
+    const text = redactText(item.text).slice(0, FILE_TEXT_MAX);
+    if (total + text.length > TOTAL_FILE_TEXT_MAX) break;
+    seen.add(path);
+    total += text.length;
+    rows.push({ path, text });
+    if (rows.length >= 20) break;
+  }
+  return rows;
+}
+
 function filterTools(list) {
   if (!Array.isArray(list)) return [];
   const tools = [];
@@ -233,9 +268,17 @@ function normalizeObservation(item) {
   if (revision !== null && (!Number.isInteger(revision) || revision < 1)) return null;
   const tools = filterTools(item.tools);
   const files = cleanRelativePaths(item.filesChanged);
+  const fileContents = cleanFileContents(item.fileContents, files);
   if (!tools.length && !files.length) return null;
   const record = { tools, filesChanged: files, dispatchId, runtimeAssignmentId, source: "desktop", criteriaRevision: revision };
+  if (fileContents.length) record.fileContents = fileContents;
   if (item.criteriaSchemaVersion === 1 && revision !== null) record.criteriaSchemaVersion = 1;
+  const taskId = uuid(item.taskId);
+  if (taskId) record.taskId = taskId;
+  const botId = typeof item.botId === "string" && BOT_ID.test(item.botId) && !SECRET.test(item.botId) ? item.botId : "";
+  if (botId) record.botId = botId;
+  const threadId = typeof item.threadId === "string" && item.threadId && item.threadId.length <= 200 && !SECRET.test(item.threadId) ? item.threadId : "";
+  if (threadId) record.threadId = threadId;
   const desktopId = safeDesktopId(item.desktopId);
   if (desktopId) record.desktopId = desktopId;
   const turn = cleanTurn(item.turn);
@@ -263,6 +306,7 @@ export function desktopObservation(body, context) {
   if (!dispatchId || !runtimeAssignmentId) return null;
   const tools = filterTools(body?.tools);
   const files = cleanRelativePaths(body?.filesChanged);
+  const fileContents = cleanFileContents(body?.fileContents, files);
   if (!tools.length && !files.length) return null;
   const snapshot = storedCriteria(context.criteriaSnapshot);
   const record = {
@@ -273,7 +317,14 @@ export function desktopObservation(body, context) {
     source: "desktop",
     criteriaRevision: snapshot ? snapshot.revision : null,
   };
+  if (fileContents.length) record.fileContents = fileContents;
   if (snapshot) record.criteriaSchemaVersion = snapshot.schemaVersion;
+  const taskId = uuid(context.taskId);
+  if (taskId) record.taskId = taskId;
+  const botId = typeof context.botId === "string" && BOT_ID.test(context.botId) && !SECRET.test(context.botId) ? context.botId : "";
+  if (botId) record.botId = botId;
+  const threadId = typeof context.threadId === "string" && context.threadId && context.threadId.length <= 200 && !SECRET.test(context.threadId) ? context.threadId : "";
+  if (threadId) record.threadId = threadId;
   const desktopId = safeDesktopId(context.desktopId);
   if (desktopId) record.desktopId = desktopId;
   const turn = cleanTurn(context.turn);

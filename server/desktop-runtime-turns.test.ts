@@ -615,3 +615,114 @@ it("runs two Bot assignments through the local driver and writes each tool resul
     expect(completed.acceptance.outcome).toBe("no_criteria");
   }
 }, 30_000);
+
+it("runs two Bot assignments with file_output criteria and passes structured acceptance via trusted readback", async () => {
+  const desk = world("two-bots-criteria@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  expect(paired.status).toBe(200);
+  const desktopToken = paired.body.token;
+  const assignments = [[desk.first, "ada"], [desk.second, "bo"]];
+  const bots = assignments.map(([, id]) => ({ id }));
+  expect((await handlePayRequest("POST", "/api/core-agent/inventory", { bots }, `Bearer ${desktopToken}`, desk.clock.now)).status).toBe(200);
+  const ids = new Map();
+  for (const [task, bot] of assignments) {
+    const updated = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}`, {
+      action: "edit",
+      criteria: {
+        schemaVersion: 1,
+        criteria: [{
+          id: `file-${bot}`,
+          type: "file_output",
+          description: `Write notes/${bot}.txt`,
+          required: true,
+          config: { path: `notes/${bot}.txt`, equals: bot },
+        }],
+      },
+    }, desk.auth, desk.clock.now);
+    expect(updated.status).toBe(200);
+    const capability = `bot:${bot}`;
+    expect((await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability, action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "full",
+    }, desk.auth, desk.clock.now)).status).toBe(200);
+    const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: capability, action: "work",
+    }, desk.auth, desk.clock.now);
+    expect(dispatched.body.task.status).toBe("verifying");
+    ids.set(task.id, dispatched.body.task.runtimeAssignmentId);
+  }
+
+  const { fetchImpl, seen } = transport(desk, "two-bots");
+  const started = await startPairedDesktopRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    {
+      origins: { pay: ORIGIN, us: ORIGIN },
+      session: () => SESSION,
+      desktopToken: () => desktopToken,
+      fetch: fetchImpl,
+      bots: () => bots,
+      cwd: () => desk.root,
+      intervalMs: 60_000,
+      integrations: () => ({
+        custom: { notes: { command: process.execPath, args: [desk.script], env: { LQT_FIXTURE_OUTPUT: desk.root } } },
+      }),
+    },
+  );
+  open.push(started);
+  await started.started;
+  const readTasks = async () => (await handlePayRequest("GET", "/api/core-agent", {}, desk.auth, desk.clock.now))
+    .body.coreAgent.goals.flatMap((goal) => goal.tasks);
+  await expect.poll(async () => (await readTasks()).map((task) => task.status), { timeout: 8_000 })
+    .toEqual(["completed", "completed"]);
+  const evidence = seen.filter((entry) => entry.path.endsWith("/evidence"));
+  expect(evidence).toHaveLength(2);
+  for (const [task, bot] of assignments) {
+    const posted = evidence.find((row) => row.path.endsWith(`/${task.id}/evidence`)).body;
+    expect(posted).toMatchObject({
+      assignmentId: ids.get(task.id),
+      botId: bot,
+      threadId: `bot-${bot}-task-${task.id}`,
+      filesChanged: [`notes/${bot}.txt`],
+      fileContents: [{ path: `notes/${bot}.txt`, text: bot }],
+    });
+    const completed = (await readTasks()).find((row) => row.id === task.id);
+    expect(completed.execution.verified).toBe(true);
+    expect(completed.acceptance.outcome).toBe("completed");
+    expect(completed.acceptance.items[0].result).toBe("passed");
+  }
+}, 30_000);
+
+it("sends assignmentId on failed bot turn completion", async () => {
+  const desk = world("bot-turn-fail@b.c");
+  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  const desktopToken = paired.body.token;
+  expect((await handlePayRequest("POST", "/api/core-agent/inventory", { bots: [{ id: "ada" }] }, `Bearer ${desktopToken}`, desk.clock.now)).status).toBe(200);
+  expect((await handlePayRequest("POST", "/api/core-agent/grants", {
+    capability: "bot:ada", action: "work", resourceScope: `tasks/${desk.first.id}.txt`, decisionMode: "full",
+  }, desk.auth, desk.clock.now)).status).toBe(200);
+  const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${desk.first.id}/dispatch`, {
+    capabilityId: "bot:ada", action: "work",
+  }, desk.auth, desk.clock.now);
+  const assignmentId = dispatched.body.task.runtimeAssignmentId;
+
+  const { fetchImpl, seen } = transport(desk, "fail");
+  const started = await startPairedDesktopRuntime(
+    { instanceId: "lingqitu-us", displayName: "灵启途", enabled: true, config: {}, environment: {} },
+    {
+      origins: { pay: ORIGIN, us: ORIGIN },
+      session: () => SESSION,
+      desktopToken: () => desktopToken,
+      fetch: fetchImpl,
+      bots: () => [{ id: "ada" }],
+      intervalMs: 60_000,
+      integrations: () => ({ custom: { notes: { command: process.execPath, args: [desk.script], env: {} } } }),
+    },
+  );
+  open.push(started);
+  await started.started;
+  await expect.poll(() => seen.some((entry) => entry.path.endsWith("/desktop-turn") && entry.body.event === "failed")).toBe(true);
+  const failCall = seen.find((entry) => entry.path.endsWith("/desktop-turn") && entry.body.event === "failed");
+  expect(failCall.body).toEqual({ event: "failed", assignmentId });
+  const tree = await handlePayRequest("GET", "/api/core-agent", {}, `Bearer ${desktopToken}`, desk.clock.now);
+  const task = tree.body.coreAgent.goals.flatMap((goal) => goal.tasks).find((row) => row.id === desk.first.id);
+  expect(task.execution.records.map((row) => row.kind)).toEqual(["dispatched", "turn_opened", "turn_failed"]);
+}, 30_000);
