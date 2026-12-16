@@ -4199,7 +4199,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("deletes a bot-owned Boat automatically even after the bot changes destination", async () => {
+  it("preserves the account computer after changing destination and deleting a bot", async () => {
     let botId = "";
     try {
       const bot = (await api("POST", "/api/bots")).body.bot;
@@ -4212,8 +4212,8 @@ describe("harness HTTP API", () => {
       const deleted = await api("DELETE", `/api/bots/${bot.id}`);
 
       expect(deleted).toMatchObject({ status: 200, body: { ok: true } });
-      expect(ecs.calls.some((c) => c.action === "DeleteInstance")).toBe(true);
-      expect(ecs.instances.size).toBe(0);
+      expect(ecs.calls.some((c) => c.action === "DeleteInstance")).toBe(false);
+      expect(ecs.instances.size).toBe(1);
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(false);
@@ -4237,7 +4237,7 @@ describe("harness HTTP API", () => {
 
       // Applies at Ask too: the Chief's own deletion request runs the guarded lifecycle, with no card.
       const token = await mintTestCapability(BASE, chief.id, chief.threadId);
-      deleteGate = ecs.gateAction("DeleteInstance");
+      deleteGate = ecs.gateAction("DescribeInstances");
       const deleting = fetch(`${BASE}/api/internal/bot-deletion-requests`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -4266,7 +4266,7 @@ describe("harness HTTP API", () => {
       expect(fleet.find((candidate: { id: string }) => candidate.id === target.id)).toMatchObject({
         title: "Changed while cloud cleanup was pending",
       });
-      expect(ecs.calls.filter((c) => c.action === "DeleteInstance")).toHaveLength(1);
+      expect(ecs.calls.filter((c) => c.action === "DeleteInstance")).toHaveLength(0);
     } finally {
       deleteGate?.release();
       ecs.reset();
@@ -4287,22 +4287,28 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps the bot while an owned Boat deletion is pending and finishes on retry", async () => {
+  it("keeps the bot and shared computer on failed explicit deletion and retries safely", async () => {
     let botId = "";
     try {
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
       expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
+      const [entry] = (await api("GET", "/api/computers/boxes")).body.instances;
+      expect(entry.ownerBotId).toBe(account.accountId);
+      const remove = () => api("POST", `/api/computers/boxes/${entry.boxId}/delete`, { confirmName: entry.name });
       ecs.failAction("DeleteInstance", { status: 500, message: "deletion failed" });
 
-      const failed = await api("DELETE", `/api/bots/${bot.id}`);
+      const failed = await remove();
+      expect(ecs.instances.size).toBe(1);
       expect(failed.status).toBe(500);
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(true);
 
       ecs.failAction("DeleteInstance", null);
+      expect(await remove()).toMatchObject({ status: 202, body: { ok: true } });
+      expect(ecs.instances.size).toBe(0);
       const completed = await api("DELETE", `/api/bots/${bot.id}`);
       expect(completed).toMatchObject({ status: 200, body: { ok: true } });
       expect(ecs.instances.size).toBe(0);
@@ -4391,7 +4397,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps the bot owner while Boat creation recovery is unresolved", async () => {
+  it("preserves the account computer after provisioning recovers and its bot is removed", async () => {
     let ambiguousBotId = "";
     try {
       const ambiguousBot = (await api("POST", "/api/bots")).body.bot;
@@ -4403,7 +4409,8 @@ describe("harness HTTP API", () => {
       ecs.failAction("RunInstances", null);
       expect((await api("POST", `/api/bots/${ambiguousBot.id}/computer/provision`, {})).status).toBe(200);
       expect((await api("DELETE", `/api/bots/${ambiguousBot.id}`)).status).toBe(200);
-      expect(ecs.instances.size).toBe(0);
+      expect(ecs.instances.size).toBe(1);
+      expect(ecs.calls.some(c => c.action === "DeleteInstance")).toBe(false);
       ambiguousBotId = "";
     } finally {
       ecs.reset();
@@ -4412,7 +4419,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("finds and deletes a remembered Boat even while account LIST omits it", async () => {
+  it("retains the same listed account instance when its bot is deleted", async () => {
     let botId = "";
     try {
       const bot = (await api("POST", "/api/bots")).body.bot;
@@ -4427,9 +4434,12 @@ describe("harness HTTP API", () => {
         ownerBotId: "acct_stub",
       }));
 
+      const [shared] = ecs.instances.values();
       const deletion = await api("DELETE", `/api/bots/${bot.id}`);
       expect(deletion).toMatchObject({ status: 200, body: { ok: true } });
-      expect(ecs.instances.size).toBe(0);
+      expect(ecs.instances.size).toBe(1);
+      expect(ecs.calls.some(c => c.action === "DeleteInstance")).toBe(false);
+      expect([...ecs.instances.values()]).toEqual([shared]);
       botId = "";
     } finally {
       ecs.reset();
