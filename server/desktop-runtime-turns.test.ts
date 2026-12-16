@@ -1,13 +1,15 @@
 // The pay process is JavaScript. This test is its TypeScript runtime importer.
 // @ts-nocheck
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
 import { resetDesktopEvidence } from "../commercial/desktop-evidence.mjs";
 import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost } from "../commercial/orchestration.mjs";
-import { credit, handlePay, handlePayRequest, loadPayState } from "../commercial/pay/server.mjs";
+import { newKeyPair } from "../commercial/pass.mjs";
+import { startPayServer, credit, handlePay, handlePayRequest, loadPayState } from "../commercial/pay/server.mjs";
 import * as coreDispatch from "./core-dispatch.ts";
 import { syncDesktopRuntimeTurns } from "./desktop-runtime-turns.ts";
 import { createLingqituRuntime, startPairedDesktopRuntime } from "./drivers/lingqitu.ts";
@@ -76,6 +78,7 @@ function toolName(body) {
 }
 
 const open = [];
+const payServers = [];
 const roots = [];
 
 afterEach(async () => {
@@ -86,6 +89,7 @@ afterEach(async () => {
     started.stop();
     await started.instance.dispose();
   }
+  for (const server of payServers.splice(0)) await new Promise(resolve => server.close(resolve));
   // Windows keeps the SQLite files locked until the dispatch stores close.
   coreDispatch.closeDispatchRuntimes();
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -132,6 +136,11 @@ function transport(desk, mode = "ok") {
     const method = init.method ?? "GET";
     seen.push({ method, path: target.pathname, authorization, body });
     if (target.pathname.startsWith("/api/core-agent")) {
+      if (desk.payOrigin) {
+        const response = await fetch(new URL(target.pathname + target.search, desk.payOrigin), init);
+        if (target.pathname.endsWith("/evidence")) desk.evidenceResponses.push(response.status);
+        return response;
+      }
       const result = await handlePayRequest(method, target.pathname, body, authorization, desk.clock.now);
       return new Response(JSON.stringify(result.body ?? {}), { status: result.status, headers: { "content-type": "application/json" } });
     }
@@ -558,21 +567,46 @@ it("reports the desktop's bots and opens a bot-dispatched task on that bot's own
   expect(turns[0].approvalMode).toBe("full");
 });
 
-it("runs two Bot assignments through the local driver and writes each tool result to its own task", async () => {
+it.each(["direct", "http"])("runs two Bot assignments through the local driver and writes each tool result to its own task (%s)", async (transportKind) => {
+  let snapshot, payOrigin;
+  if (transportKind === "http") {
+    const dir = mkdtempSync(join(tmpdir(), "desktop-pay-"));
+    roots.push(dir);
+    snapshot = join(dir, "pay.json");
+    const server = await startPayServer(0, {
+      LINGQITU_PAY_STATE: snapshot,
+      LINGQITU_PASS_SIGNING_KEY: newKeyPair().privateKey,
+      LINGQITU_USAGE_VERIFY_KEY: newKeyPair().publicKey,
+    });
+    if (!server.listening) await once(server, "listening");
+    payServers.push(server);
+    payOrigin = `http://127.0.0.1:${server.address().port}`;
+  }
   const desk = world("two-desktop-bots@b.c");
-  const paired = handlePay("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
+  desk.payOrigin = payOrigin;
+  desk.evidenceResponses = [];
+  const request = async (method, path, body, authorization, now) => {
+    if (!payOrigin) return handlePayRequest(method, path, body, authorization, now);
+    const response = await fetch(payOrigin + path, {
+      method, headers: { authorization, "content-type": "application/json" },
+      ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+    });
+    expect(response.status).toBe(200);
+    return { status: response.status, body: await response.json() };
+  };
+  const paired = await request("POST", "/api/cloud/desktops", {}, desk.auth, desk.clock.now);
   expect(paired.status).toBe(200);
   const desktopToken = paired.body.token;
   const assignments = [[desk.first, "ada"], [desk.second, "bo"]];
   const bots = assignments.map(([, id]) => ({ id }));
-  expect((await handlePayRequest("POST", "/api/core-agent/inventory", { bots }, `Bearer ${desktopToken}`, desk.clock.now)).status).toBe(200);
+  expect((await request("POST", "/api/core-agent/inventory", { bots }, `Bearer ${desktopToken}`, desk.clock.now)).status).toBe(200);
   const ids = new Map();
   for (const [task, bot] of assignments) {
     const capability = `bot:${bot}`;
-    expect((await handlePayRequest("POST", "/api/core-agent/grants", {
+    expect((await request("POST", "/api/core-agent/grants", {
       capability, action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "full",
     }, desk.auth, desk.clock.now)).status).toBe(200);
-    const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+    const dispatched = await request("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
       capabilityId: capability, action: "work",
     }, desk.auth, desk.clock.now);
     expect(dispatched.body.task.status).toBe("verifying");
@@ -598,7 +632,12 @@ it("runs two Bot assignments through the local driver and writes each tool resul
   );
   open.push(started);
   await started.started;
-  const readTasks = async () => (await handlePayRequest("GET", "/api/core-agent", {}, desk.auth, desk.clock.now))
+  if (snapshot) {
+    await expect.poll(() => desk.evidenceResponses, { timeout: 8_000 }).toEqual([200, 200]);
+    // Reload before any polling GET can persist the in-memory state.
+    loadPayState(snapshot);
+  }
+  const readTasks = async () => (await request("GET", "/api/core-agent", {}, desk.auth, desk.clock.now))
     .body.coreAgent.goals.flatMap((goal) => goal.tasks);
   await expect.poll(async () => (await readTasks()).map((task) => task.status), { timeout: 8_000 })
     .toEqual(["completed", "completed"]);
@@ -614,6 +653,7 @@ it("runs two Bot assignments through the local driver and writes each tool resul
       assignmentId: ids.get(task.id), filesChanged: [`notes/${bot}.txt`], okToolCalls: 1,
     });
     const completed = (await readTasks()).find((row) => row.id === task.id);
+    expect(completed.status).toBe("completed");
     expect(completed.execution.verified).toBe(false);
     expect(completed.acceptance.outcome).toBe("no_criteria");
   }
