@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { HOST_WHILE_UPDATING, LOCAL_VM_UPDATING, LOCAL_VM_UPDATING_PROBLEM, VPS_OUTDATED_HINT } from "./desktop-updates.ts";
@@ -128,7 +128,7 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
     }, Boolean, "the server starting");
     // Chief first makes the seeded bot its team's Chief, which answers a teammate's failed run with a Problems to look at turn
     // of its own that quotes the failed request, on this computer: dumpFor would take it for the turn under test. Stepped
-    // down, each dump is the test's own. Only the first boot finds it a Chief.
+    // down, each dump is the test's own.
     const seeded = (await apiOk("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.chiefOfStaff);
     if (seeded) await apiOk("PATCH", `/api/bots/${seeded.id}`, { chiefOfStaff: false });
   }
@@ -141,7 +141,7 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
     rmSync(finishFile, { force: true });
   }
 
-  beforeAll(() => {
+  beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "lingqitu-desktop-updates-"));
     data = join(home, "data");
     stateFile = join(home, "vm.json");
@@ -168,13 +168,9 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
       environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_SLOW_FINISH_GATE: finishFile },
     } } }));
   });
-  afterAll(async () => {
-    await stop();
-    if (home) await removeTempDir(home);
-  });
   afterEach(async () => {
     await stop();
-    rmSync(dumpFile, { force: true });
+    if (home) await removeTempDir(home);
   });
 
   it("gives an Auto chat no computer and a plain note, updates the desktop by itself keeping sign-ins, then uses it", async () => {
