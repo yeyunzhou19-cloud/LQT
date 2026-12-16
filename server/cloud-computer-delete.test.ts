@@ -6,9 +6,12 @@ import { flushDecisionLog, readDecisions } from "./decision-log.ts";
 import { createCloudDeleteNods } from "./cloud-computer-delete.ts";
 
 const dirs: string[] = [];
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) {
+    await flushDecisionLog(dir);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const bot = { id: "b1", name: "Scout", color: "green" as const, notifications: true, avatarUrl: undefined };
