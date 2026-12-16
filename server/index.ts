@@ -15250,7 +15250,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         const controlLeaseId = leaseResult?.data;
         if (action === "release") cloudComputerPower.renew(controlKey);
-        if (action === "take" && (boatLifecycleBusyBots.has(bot.id) || boatLifecycleBusyBots.has(controlKey))) {
+        if (action === "take" && (boatLifecycleBusyBots.has(bot.id) || boatLifecycleBusyBots.has(controlKey) || boatLifecycleBusyBots.has(computerOwnerForBot(controlKey)))) {
           return json(res, 409, { error: "this bot's cloud computer is being changed — wait before taking control" });
         }
         if (action === "take" && controlLeaseId) {
