@@ -28,6 +28,20 @@ function alive(pid: number): boolean {
   }
 }
 
+// Linux retains an exited orphan's PID until its adopter reaps it.
+// Treat stopped and sleeping helpers as live, and surface unexpected read errors.
+function helperRunning(pid: number): boolean {
+  if (process.platform !== "linux") return alive(pid);
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+    return state !== "Z" && state !== "X";
+  } catch (error) {
+    if (["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    throw error;
+  }
+}
+
 describe("killCliTree", () => {
   it("owns stdin pipe errors before a CLI can be force-stopped", async () => {
     const child = spawnCli(process.execPath, ["-e", IDLE], { stdio: ["pipe", "pipe", "pipe"] });
@@ -38,7 +52,7 @@ describe("killCliTree", () => {
     }
   });
 
-  it("reaps a grandchild, not just the process it was handed", async () => {
+  it("stops a grandchild as well as the process it was handed", async () => {
     const parent = spawnCli(
       process.execPath,
       [
@@ -58,21 +72,21 @@ describe("killCliTree", () => {
         });
       });
       expect(grandchild).toBeGreaterThan(0);
-      expect(alive(grandchild)).toBe(true);
+      expect(helperRunning(grandchild)).toBe(true);
 
       await expect(killCliTree(parent)).resolves.toBe(true);
 
       // A POSIX parent stays a live pid as a zombie until Node reaps it, so read its death off the child object.
       const exited = () => parent.exitCode !== null || parent.signalCode !== null;
       const deadline = Date.now() + 10_000;
-      while ((alive(grandchild) || !exited()) && Date.now() < deadline) {
+      while ((helperRunning(grandchild) || !exited()) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      expect(alive(grandchild)).toBe(false);
+      expect(helperRunning(grandchild)).toBe(false);
       expect(exited()).toBe(true);
     } finally {
       await killCliTree(parent);
-      if (grandchild && alive(grandchild)) {
+      if (grandchild && helperRunning(grandchild)) {
         try {
           process.kill(grandchild, "SIGKILL");
         } catch {
@@ -98,15 +112,10 @@ describe("killCliTree", () => {
         await closed;
       }
       await expect(killCliTree(parent, 80)).resolves.toBe(true);
-      let running = false;
-      try {
-        const stat = readFileSync(`/proc/${helper}/stat`, "utf8");
-        running = !["Z", "X"].includes(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]!);
-      } catch {}
-      expect(running).toBe(false);
+      expect(helperRunning(helper)).toBe(false);
     } finally {
       await killCliTree(parent, 0);
-      if (helper && alive(helper)) {
+      if (helper && helperRunning(helper)) {
         try { process.kill(helper, "SIGKILL"); } catch {}
       }
     }
@@ -141,13 +150,13 @@ describe("killCliTree", () => {
     try {
       helper = await reportedPid(parent.stdout);
       if (exitFirst) await rootClosed;
-      expect(alive(helper)).toBe(true);
+      expect(helperRunning(helper)).toBe(true);
       await expect(killCliTree(parent, 80)).resolves.toBe(true);
-      expect(alive(helper)).toBe(false);
+      expect(helperRunning(helper)).toBe(false);
       expect(parent.exitCode !== null || parent.signalCode !== null).toBe(true);
     } finally {
       await killCliTree(parent, 0);
-      if (helper && alive(helper)) process.kill(helper, "SIGKILL");
+      if (helper && helperRunning(helper)) process.kill(helper, "SIGKILL");
     }
   });
 
