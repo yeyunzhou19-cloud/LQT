@@ -7788,7 +7788,7 @@ async function beginTurn(
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the engine was read");
       }
       if (opts?.runOn === "cloud") {
-        const readiness = await cloudRoutineReadiness(botId, threadId);
+        const readiness = await cloudRoutineReadiness(botId, "run", threadId);
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
           throw new DirectTurnSetupCancelled("turn stopped during cloud readiness");
         }
@@ -8966,7 +8966,7 @@ if (recoveryOwners.length > 0) {
   );
 }
 
-async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<{ ready: boolean; reason?: string }> {
+async function cloudRoutineReadiness(botId: string, phase: "schedule" | "run", threadId?: string): Promise<{ ready: boolean; reason?: string }> {
   const projected = threadId ? store.projectBotForTask(botId, threadId) : store.bot(botId);
   const selection = threadId ? turnSelection(botId, threadId) : projected?.modelSelection;
   const bot = projected && selection ? { ...projected, modelSelection: selection } : projected;
@@ -8991,7 +8991,7 @@ async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<
     if (teamComputer && !machine) {
       return { ready: false, reason: "The team's cloud computer is missing; explicitly create or retry it from the Team map." };
     }
-    const reason = await cloudRoutineQuotaRefusal(boatNotConfigured(bot, "routine").message);
+    const reason = phase === "schedule" && await cloudRoutineQuotaRefusal(boatNotConfigured(bot, "routine").message);
     return reason ? { ready: false, reason } : { ready: true };
   } catch (error) {
     const { status, providerCode } = (error ?? {}) as { status?: unknown; providerCode?: unknown };
@@ -9003,7 +9003,7 @@ const routineRequests = new RoutineRequestService({
   store,
   routines, engines: { name: engineName, resetAt: (engine) => limitClock.resetAt(engine), botEngine: (botId) => store.bot(botId)?.modelSelection.instanceId },
   autoApply: routineAppliesDirectly,
-  cloudReady: cloudRoutineReadiness,
+  cloudReady: botId => cloudRoutineReadiness(botId, "schedule"),
   canPersist: proposalPersistence,
   // The card can sit open indefinitely, so the target is re-authorized at confirm, not just at proposal.
   validateTarget: (proposerBotId, target) => {
