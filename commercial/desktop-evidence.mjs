@@ -510,13 +510,14 @@ export async function flushDesktopTurn(threadId, transport) {
       return { ok: false, sent: false, reason: "cancelled" };
     }
   }
+  const includeThread = Boolean(held.botId || observation.fileContents?.length);
   return reportRuntimeEvidence({
     ...transport,
     taskId: held.taskId,
     action: held.action,
     assignmentId: held.assignmentId,
     ...(held.botId ? { botId: held.botId } : {}),
-    ...(typeof threadId === "string" && threadId ? { threadId } : {}),
+    ...(includeThread && typeof threadId === "string" && threadId ? { threadId } : {}),
     observation,
   });
 }
