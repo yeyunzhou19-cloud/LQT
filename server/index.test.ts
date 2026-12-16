@@ -3485,16 +3485,19 @@ describe("harness HTTP API", () => {
       expect(saved.computers).toContainEqual(expect.objectContaining({ id: requestId, section }));
       expect((await api("POST", `/api/team-computers/${requestId}/join`, {})).status).toBe(409);
       expect((await api("POST", `/api/team-computers/${requestId}/control`, { action: "take" })).status).toBe(200);
-      expect((await api("POST", `/api/team-computers/${requestId}/join`, {})).body.joinUrl).toMatch(/^https:\/\/127\.0\.0\.1:\d+\/$/);
+      expect((await api("POST", `/api/team-computers/${requestId}/join`, {})).body.joinUrl).toBe("https://203.0.113.10:6901/");
       expect((await api("POST", `/api/team-computers/${requestId}/control`, { action: "release" })).status).toBe(200);
       expect((await api("POST", `/api/team-computers/${requestId}/sleep`, {})).status).toBe(200);
       expect((await record()).state).toBe("archived");
 
-      const sharedBoatId = managedBoatCreateId;
+      const instanceName = ecs.calls.findLast(c => c.action === "RunInstances")!.params.InstanceName;
+      const sharedInstance = ecs.instances.get(instanceName)!;
+      expect(sharedInstance.Status).toBe("Stopped");
+      const sharedId = sharedInstance.InstanceId;
       expect((await api("DELETE", `/api/bots/${bot.id}`))).toMatchObject({ status: 200, body: { ok: true } });
       botId = "";
-      expect(managedBoatDeleteConfirmations.some(({ boxId }) => boxId === sharedBoatId)).toBe(false);
-      expect(managedBoatRows).toContainEqual(expect.objectContaining({ id: sharedBoatId, state: "archived" }));
+      expect(ecs.calls.some(c => c.action === "DeleteInstance" && c.params.InstanceId === sharedId)).toBe(false);
+      expect(ecs.instances.get(instanceName)).toMatchObject({ InstanceId: sharedId, Status: "Stopped" });
       expect(await record()).toMatchObject({ id: requestId, section, state: "archived" });
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
