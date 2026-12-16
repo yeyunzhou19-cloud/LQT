@@ -10890,7 +10890,7 @@ describe("harness HTTP API", () => {
       });
       expect(unavailableCloud.status).toBe(409);
       expect(await unavailableCloud.json()).toMatchObject({
-        error: expect.stringMatching(/^This account has one cloud computer\. Buy quota before it starts\./),
+        error: expect.stringMatching(/^This account has one cloud desktop\. Buy quota before it starts\./),
       });
       account.turns = 100;
       await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
@@ -11034,7 +11034,10 @@ describe("harness HTTP API", () => {
       expect(crossStateAfterRun.bots.find((candidate: { id: string }) => candidate.id === teammate.id)
         ?.tasks.find((task: { threadId: string }) => task.threadId === teammate.threadId)?.unread).toBe(true);
 
-      expect((await api("PATCH", `/api/bots/${teammate.id}`, { section: "Private routine work" })).status).toBe(200);
+      await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.bots
+        .filter((candidate: { busy: boolean }) => candidate.busy).map((candidate: { name: string }) => candidate.name)).toEqual([]);
+      const move = await api("PATCH", `/api/bots/${teammate.id}`, { section: "Private routine work" });
+      expect(move.status, move.body.error).toBe(200);
       const movedRun = await api("POST", `/api/routines/${crossRoutine.id}/run`);
       expect(movedRun.status).toBe(201);
       await expect.poll(async () => {
@@ -11236,6 +11239,7 @@ describe("harness HTTP API", () => {
       });
       expect(wrongThread.status).toBe(403);
     } finally {
+      account.turns = 100;
       if (legacyRoutineId) await api("DELETE", `/api/routines/${legacyRoutineId}`);
       if (orphanRoutineId) await api("DELETE", `/api/routines/${orphanRoutineId}`);
       if (routineId) await api("DELETE", `/api/routines/${routineId}`);

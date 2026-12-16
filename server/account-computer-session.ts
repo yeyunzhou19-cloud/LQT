@@ -15,6 +15,14 @@ let fetchImpl: typeof fetch = fetch;
 let accountId = "";
 let turns = 0;
 
+/** Probe without changing the shared account mapping or starting a machine. */
+export async function cloudRoutineQuota(): Promise<number | null> {
+  const token = read?.().token;
+  if (!token) return null;
+  const board = await fetchLingqituBoard(payOrigin, token, fetchImpl).catch(() => null);
+  return read?.().token === token ? board?.quota.turns ?? null : null;
+}
+
 function closeQuota(): void {
   accountId = "";
   turns = 0;

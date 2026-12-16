@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { computerOwnerForBot, resetAccountComputers } from "./account-computer.ts";
-import { installAccountComputerSync, refreshAccountComputer } from "./account-computer-session.ts";
+import { cloudRoutineQuota, installAccountComputerSync, refreshAccountComputer } from "./account-computer-session.ts";
 import { provisionBoat, setComputerBootCheck, setComputerQuotaCheck, sleepBoat } from "./aliyun-computer.ts";
 import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 
@@ -47,11 +47,14 @@ describe("signed-in account computer", () => {
     expect(computerOwnerForBot("bot-a")).toBe("acct_1");
     expect(computerOwnerForBot("bot-b")).toBe("acct_1");
     expect(computerOwnerForBot("bot-new")).toBe("acct_1");
+    expect(await cloudRoutineQuota()).toBe(0);
 
     await expect(provisionBoat({} as never, "bot-a", "Ada")).rejects.toMatchObject({ code: "quota" });
     expect(ecs.calls).toEqual([]);
 
     account.turns = 4;
+    expect(await cloudRoutineQuota()).toBe(4);
+    expect(ecs.calls).toEqual([]);
     const started = await provisionBoat({} as never, "bot-b", "Bo");
     const again = await provisionBoat({} as never, "bot-new", "New");
     expect(started.boxId).toBe(again.boxId);
