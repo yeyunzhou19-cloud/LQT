@@ -20,13 +20,14 @@ test("computer control stays off until this desktop has turned it on", () => {
   }
 });
 
-test("a shared or linked record does not turn computer control on", () => {
+test("a POSIX-shared record or a link on any platform does not turn computer control on", () => {
   const dir = mkdtempSync(join(tmpdir(), "lingqitu-local-execution-loose-"));
   try {
     const file = join(dir, "local-execution.json");
     writeFileSync(file, `${JSON.stringify({ schemaVersion: 1, enabled: true })}\n`);
     chmodSync(file, 0o644);
-    assert.equal(readLocalExecutionOptIn(dir), false);
+    assert.equal(localExecutionRecordEnabled(lstatSync(file), { schemaVersion: 1, enabled: true }, "linux"), false);
+    if (process.platform !== "win32") assert.equal(readLocalExecutionOptIn(dir), false);
     const linked = mkdtempSync(join(tmpdir(), "lingqitu-local-execution-link-"));
     try {
       symlinkSync(file, join(linked, "local-execution.json"));
