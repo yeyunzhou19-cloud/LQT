@@ -3616,7 +3616,7 @@ describe("harness HTTP API", () => {
         holder: { name: "Direct shared" },
         outcome: "stopped",
       });
-      expect(siblingEvents.find((event) => event.type === "turn.wait_ended").waitedMs).toBeGreaterThanOrEqual(0);
+      expect(siblingEvents.find((event) => event.type === "turn.wait_ended")?.waitedMs).toBeGreaterThanOrEqual(0);
       expect(claudePrompts().length - promptBaseline, "the sibling ran from the start").toBe(2);
       expect((await api("POST", `/api/bots/${botIds[0]}/tasks/${firstThread}`, {})).status).toBe(200);
       for (const action of ["sleep", "provision"]) {
@@ -3845,15 +3845,23 @@ describe("harness HTTP API", () => {
       expect((await isolatedApi("POST", `/api/bots/${botId}/messages`, { text: "wait past the ceiling", threadId: sibling.threadId })).status).toBe(202);
       await expect.poll(async () => JSON.stringify((await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body),
         { timeout: 5_000 }).toMatch(/Waiting for its turn on this computer/);
-      await expect.poll(async () => JSON.stringify((await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body),
-        { timeout: 8_000 }).toMatch(/Parked — it continues automatically when the computer is free/);
+      // The activity message precedes publication of the runtime event. Observe
+      // both within the same budget instead of treating the message as a barrier.
+      let waitEvents: Array<{ type: string; waitedMs?: number }> = [];
+      await expect.poll(async () => {
+        const messages = (await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body;
+        const events = (await isolatedApi("GET", `/api/threads/${sibling.threadId}/events`)).body.entries;
+        waitEvents = events.filter((entry: any) => entry.kind === "runtime").map((entry: any) => entry.data);
+        return { messages: JSON.stringify(messages), ended: waitEvents.filter((event) => event.type === "turn.wait_ended") };
+      }, { timeout: 8_000 }).toMatchObject({
+        messages: expect.stringMatching(/Parked — it continues automatically when the computer is free/),
+        ended: [{ outcome: "parked" }],
+      });
       const siblingMessages: Array<{ tool?: { name?: string; ok?: boolean } }> =
         (await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body.messages;
       expect(siblingMessages.some((message) => (message.tool?.name ?? "").startsWith("Waiting for its turn on this computer"))).toBe(true);
       const parkedChip = siblingMessages.find((message) => (message.tool?.name ?? "").startsWith("Computer still busy after "));
       expect(parkedChip?.tool?.ok).toBe(true);
-      const waitEvents = ((await isolatedApi("GET", `/api/threads/${sibling.threadId}/events`)).body.entries as Array<{ kind: string; data: any }>)
-        .filter((entry) => entry.kind === "runtime").map((entry) => entry.data);
       expect(waitEvents.find((event) => event.type === "turn.wait_started")).toMatchObject({
         holder: { name: "Park holder" },
         resource: expect.stringMatching(/^computer:/),
@@ -3862,7 +3870,7 @@ describe("harness HTTP API", () => {
         holder: { name: "Park holder" },
         outcome: "parked",
       });
-      expect(waitEvents.find((event) => event.type === "turn.wait_ended").waitedMs).toBeGreaterThanOrEqual(0);
+      expect(waitEvents.find((event) => event.type === "turn.wait_ended")?.waitedMs).toBeGreaterThanOrEqual(0);
       await expect.poll(async () => {
         const task = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots
           .find((entry: any) => entry.id === botId)?.tasks.find((task: any) => task.threadId === sibling.threadId);
