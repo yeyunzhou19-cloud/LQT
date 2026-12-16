@@ -120,9 +120,9 @@ function world(email) {
 }
 
 function transport(desk, mode = "ok") {
-  const issued = [];
   let cloudTasks = 0;
-  let harnessRound = 0;
+  const passTasks = new Map<string, string>();
+  const harnessRounds = new Map<string, number>();
   const seen = [];
   const fetchImpl = async (url, init = {}) => {
     const target = new URL(String(url));
@@ -137,14 +137,14 @@ function transport(desk, mode = "ok") {
     }
     if (target.pathname === "/api/cloud/tasks" && method === "POST") {
       const id = `t${++cloudTasks}`;
-      const pass = `pass-${id}-${issued.length}`;
-      issued.push(pass);
+      const pass = `pass-${id}-${passTasks.size}`;
+      passTasks.set(pass, id);
       return Response.json({ ok: true, task: { id }, pass });
     }
     const passPath = target.pathname.match(/^\/api\/cloud\/tasks\/(t\d+)\/pass$/);
     if (passPath && method === "POST") {
-      const pass = `pass-${passPath[1]}-${issued.length}`;
-      issued.push(pass);
+      const pass = `pass-${passPath[1]}-${passTasks.size}`;
+      passTasks.set(pass, passPath[1]);
       return Response.json({ ok: true, pass });
     }
     if (/^\/api\/cloud\/tasks\/t\d+\/settle$/.test(target.pathname)) return Response.json({ ok: true });
@@ -152,7 +152,8 @@ function transport(desk, mode = "ok") {
     if (target.pathname === "/api/cloud/harness") {
       if (mode === "fail") return Response.json({ error: { message: "upstream" } }, { status: 500 });
       const pass = headers.get("x-lingqitu-pass") ?? "";
-      if (authorization !== `Bearer ${SESSION}` || !issued.includes(pass)) return Response.json({ error: "pass" }, { status: 401 });
+      const taskId = passTasks.get(pass);
+      if (authorization !== `Bearer ${SESSION}` || !taskId) return Response.json({ error: "pass" }, { status: 401 });
       if (mode === "two-bots") {
         if (body.messages.some((message) => message.role === "tool")) return Response.json(said("好了。"));
         const first = body.messages.some((message) => typeof message.content === "string" && message.content.includes("列出事项"));
@@ -160,7 +161,8 @@ function transport(desk, mode = "ok") {
         const bot = first ? "ada" : "bo";
         return Response.json(toolCalls([{ id: `write-${bot}`, name, arguments: { file_path: `notes/${bot}.txt`, content: bot } }]));
       }
-      harnessRound += 1;
+      const harnessRound = (harnessRounds.get(taskId) ?? 0) + 1;
+      harnessRounds.set(taskId, harnessRound);
       if (harnessRound % 2 === 1) {
         const name = toolName(body);
         if (!name) return Response.json(said("没有可调用的工具。"));
@@ -616,3 +618,19 @@ it("runs two Bot assignments through the local driver and writes each tool resul
     expect(completed.acceptance.outcome).toBe("no_criteria");
   }
 }, 30_000);
+
+it("keeps model rounds on their task when desktop turns interleave", async () => {
+  const { fetchImpl } = transport({});
+  const first = await (await fetchImpl(`${ORIGIN}/api/cloud/tasks`, { method: "POST" })).json();
+  const second = await (await fetchImpl(`${ORIGIN}/api/cloud/tasks`, { method: "POST" })).json();
+  const call = async (pass) => (await fetchImpl(`${ORIGIN}/api/cloud/harness`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${SESSION}`, "x-lingqitu-pass": pass },
+    body: JSON.stringify({ tools: [{ function: { name: "notes_write" } }] }),
+  })).json();
+  expect((await call(first.pass)).choices[0].message.tool_calls).toHaveLength(1);
+  expect((await call(second.pass)).choices[0].message.tool_calls).toHaveLength(1);
+  const renewed = await (await fetchImpl(`${ORIGIN}/api/cloud/tasks/${first.task.id}/pass`, { method: "POST" })).json();
+  expect((await call(renewed.pass)).choices[0].message.content).toBe("好的。");
+  expect((await call(second.pass)).choices[0].message.content).toBe("好的。");
+});
