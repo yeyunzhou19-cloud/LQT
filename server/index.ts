@@ -93,7 +93,7 @@ import { runtimeRequestCardFields } from "./request-card.ts";
 import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
 import { chosenPlace, pickComputer } from "./computer-selection.ts";
-import * as boat from "./aliyun-computer.ts"; import { computerOwnerForBot } from "./account-computer.ts"; import { cloudRoutineQuota, installAccountComputerSync, refreshAccountComputer } from "./account-computer-session.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
+import * as boat from "./aliyun-computer.ts"; import { computerOwnerForBot } from "./account-computer.ts"; import { cloudRoutineQuotaRefusal, installAccountComputerSync, refreshAccountComputer } from "./account-computer-session.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts"; import { createCloudDeleteNods } from "./cloud-computer-delete.ts";
 import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "./data/instructions.ts";
@@ -8991,10 +8991,8 @@ async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<
     if (teamComputer && !machine) {
       return { ready: false, reason: "The team's cloud computer is missing; explicitly create or retry it from the Team map." };
     }
-    const turns = await cloudRoutineQuota();
-    if (turns === null) return { ready: false, reason: "Could not verify cloud computer quota." };
-    if (turns <= 0) return { ready: false, reason: boatNotConfigured(bot, "routine").message };
-    return { ready: true };
+    const reason = await cloudRoutineQuotaRefusal(boatNotConfigured(bot, "routine").message);
+    return reason ? { ready: false, reason } : { ready: true };
   } catch (error) {
     const { status, providerCode } = (error ?? {}) as { status?: unknown; providerCode?: unknown };
     const tag = typeof status === "number" ? ` (${status}${typeof providerCode === "string" ? ` ${providerCode}` : ""})` : "";
