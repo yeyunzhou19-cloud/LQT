@@ -6,7 +6,7 @@
  * A turn is written to the task the runtime was bound to. With no binding, it is
  * written only when this desktop is waiting on exactly one task. */
 
-import { lstatSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 
 const DESKTOP = /^[A-Za-z0-9_-]{43}$/;
@@ -16,7 +16,7 @@ const SHELL = /^(?:mcp__[\w-]+?__)?(?:bash|shell|exec|run_command|execute_comman
 const NOD = new Set(["spend", "send", "delete", "pay", "outbound", "publish", "remove"]);
 const SKIP = new Set([...NOD, "converse", "read"]);
 const SECRET = /token|secret|password|authorization|bearer|api[-_]?key/i;
-const SENSITIVE_FILE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|[^/]+\.(?:pem|key|p12|pfx))$/i;
+const SENSITIVE_FILE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.npmrc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|[^/]+\.(?:pem|key|p12|pfx))$/i;
 const AUTHORIZATION = /\bauthorization\s*:\s*[^\r\n]+/gi;
 const SECRET_ASSIGNMENT = /\b(token|secret|password|api[-_]?key|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
 const BEARER_VALUE = /\bbearer\s+[a-z0-9._~+/=-]{8,}/gi;
@@ -91,6 +91,8 @@ function redactSecrets(text) {
     .replace(BEARER_VALUE, "Bearer [redacted]");
 }
 
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+
 function readTrustedFile(workspaceRoot, relativePath) {
   if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) return null;
   const clean = cleanFile(relativePath);
@@ -101,35 +103,44 @@ function readTrustedFile(workspaceRoot, relativePath) {
   } catch {
     return null;
   }
+  const segments = clean.split("/");
+  if (!segments.length || segments.some((part) => !part || part === "." || part === "..")) return null;
+  let current = rootReal;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    current = resolve(current, segments[i]);
+    if (!current.startsWith(rootReal + sep)) return null;
+    let dirStat;
+    try {
+      dirStat = lstatSync(current);
+    } catch {
+      return null;
+    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null;
+  }
   const candidate = resolve(rootReal, clean);
   if (!candidate.startsWith(rootReal + sep)) return null;
-  let realPath;
-  try {
-    lstatSync(candidate);
-    realPath = realpathSync(candidate);
-  } catch {
-    return null;
-  }
-  if (!realPath.startsWith(rootReal + sep)) return null;
-  let stat;
-  try {
-    stat = lstatSync(realPath);
-  } catch {
-    return null;
-  }
-  if (!stat.isFile() || stat.size > FILE_STAT_MAX_BYTES) return null;
-  if (stat.size === 0) return { path: clean, text: "" };
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
   let fd;
   try {
-    fd = openSync(realPath, "r");
-    const size = Math.min(stat.size, FILE_READ_MAX_BYTES);
-    const buf = Buffer.allocUnsafe(size);
-    const bytesRead = readSync(fd, buf, 0, size, 0);
-    const slice = buf.subarray(0, bytesRead);
+    fd = openSync(candidate, flags);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > FILE_STAT_MAX_BYTES || stat.size > FILE_READ_MAX_BYTES) return null;
+    if (stat.size === 0) return { path: clean, text: "" };
+    const limit = FILE_READ_MAX_BYTES + 1;
+    const buf = Buffer.allocUnsafe(limit);
+    let offset = 0;
+    while (offset < limit) {
+      const chunk = readSync(fd, buf, offset, limit - offset, offset);
+      if (chunk === 0) break;
+      offset += chunk;
+    }
+    if (offset > FILE_READ_MAX_BYTES) return null;
+    const slice = buf.subarray(0, offset);
     if (slice.includes(0)) return null;
-    const raw = slice.toString("utf8");
-    const cleanText = redactSecrets(raw).slice(0, FILE_TEXT_MAX);
-    return { path: clean, text: cleanText };
+    const raw = UTF8_DECODER.decode(slice);
+    if (raw.length > FILE_TEXT_MAX) return null;
+    if (redactSecrets(raw) !== raw) return null;
+    return { path: clean, text: raw };
   } catch {
     return null;
   } finally {
@@ -287,14 +298,16 @@ export function evidenceFromObservation(observation) {
   let totalChars = 0;
   for (const entry of Array.isArray(observation.fileContents) ? observation.fileContents : []) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    if (entry.truncated === true || entry.redacted === true) continue;
     const clean = cleanFile(entry.path);
     if (!clean || !seenFiles.has(clean) || seenContents.has(clean) || SENSITIVE_FILE.test(clean)) continue;
     if (typeof entry.text !== "string" || entry.text.includes("\0")) continue;
-    const text = redactSecrets(entry.text).slice(0, FILE_TEXT_MAX);
-    if (totalChars + text.length > TOTAL_FILE_TEXT_MAX) break;
+    if (entry.text.length > FILE_TEXT_MAX) continue;
+    if (redactSecrets(entry.text) !== entry.text) continue;
+    if (totalChars + entry.text.length > TOTAL_FILE_TEXT_MAX) break;
     seenContents.add(clean);
-    totalChars += text.length;
-    fileContents.push({ path: clean, text });
+    totalChars += entry.text.length;
+    fileContents.push({ path: clean, text: entry.text });
     if (fileContents.length >= 20) break;
   }
   const okToolCalls = tools.filter((tool) => tool.ok).length;

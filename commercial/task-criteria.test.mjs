@@ -163,18 +163,16 @@ test("fileContents bind to observed paths, redact secrets, cap size, and keep ta
   const taskId = "33333333-3333-4333-8333-333333333333";
   const large = "a".repeat(9500);
   const cleaned = cleanFileContents([
+    { path: "notes/ok.txt", text: "clean verified content" },
     { path: "notes/out.txt", text: "ok Bearer secret_token_123456 password=hunter2" },
     { path: "notes/bin.dat", text: "binary\0payload" },
     { path: "notes/big.txt", text: large },
+    { path: "notes/trunc.txt", text: "partial", truncated: true },
+    { path: "notes/redact.txt", text: "[redacted]", redacted: true },
     { path: "notes/unbound.txt", text: "ignored" },
     { path: "../escape.txt", text: "ignored" },
-  ], ["notes/out.txt", "notes/bin.dat", "notes/big.txt"]);
-  assert.equal(cleaned.length, 2);
-  assert.equal(cleaned[0].path, "notes/out.txt");
-  assert.equal(cleaned[0].text.includes("secret_token_123456"), false);
-  assert.equal(cleaned[0].text.includes("hunter2"), false);
-  assert.equal(cleaned.some((row) => row.path === "notes/bin.dat"), false);
-  assert.equal(cleaned[1].text.length, 8000);
+  ], ["notes/ok.txt", "notes/out.txt", "notes/bin.dat", "notes/big.txt", "notes/trunc.txt", "notes/redact.txt"]);
+  assert.deepEqual(cleaned, [{ path: "notes/ok.txt", text: "clean verified content" }]);
 
   const observed = desktopObservation({
     tools: [{ itemId: "t1", ok: true, name: "write" }],

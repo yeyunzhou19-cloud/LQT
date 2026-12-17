@@ -429,6 +429,15 @@ describe("灵启途 driver", () => {
       okToolCalls: 7,
       commands: 0,
       filesChanged: ["notes/week.txt", "notes/also.txt", "notes/from-edit.txt"],
+      tools: [
+        { itemId: "w1", name: "notes_write", ok: true },
+        { itemId: "w2", name: "notes_write", ok: true },
+        { itemId: "w3", name: "notes_write", ok: true },
+        { itemId: "w4", name: "notes_write", ok: true },
+        { itemId: "w5", name: "notes_write", ok: true },
+        { itemId: "w6", name: "notes_write", ok: true },
+        { itemId: "e1", name: "notes_edit", ok: true },
+      ],
     });
     expect(seen.some((entry) => entry.path.includes(other) || entry.path.includes(third))).toBe(false);
     const body = JSON.stringify(posted?.body);

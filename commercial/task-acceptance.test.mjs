@@ -562,4 +562,67 @@ test("file_output acceptance distinguishes valid, wrong, empty, missing, stale, 
   });
   assert.equal(crossTask.outcome, "incomplete");
   assert.equal(crossTask.items[0].result, "inconclusive");
+
+  // 7. Truncated or redacted content must not pass structured acceptance
+  const truncated = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}', truncated: true }],
+    }),
+  });
+  assert.equal(truncated.outcome, "incomplete");
+  assert.equal(truncated.items[0].result, "inconclusive");
+  assert.equal(truncated.items[0].reason, "no_content");
+
+  const redacted = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}', redacted: true }],
+    }),
+  });
+  assert.equal(redacted.outcome, "incomplete");
+  assert.equal(redacted.items[0].result, "inconclusive");
+  assert.equal(redacted.items[0].reason, "no_content");
+
+  // 8. Mismatched runtimeAssignmentId
+  const wrongAssignment = evaluateAcceptance({
+    criteria,
+    dispatches: [{
+      id: dispatchId,
+      taskId,
+      runtimeAssignmentId: "88888888-8888-4888-8888-888888888888",
+      criteriaSnapshot: criteria,
+      evidence: {
+        observations: [{
+          source: "desktop",
+          taskId,
+          dispatchId,
+          runtimeAssignmentId,
+          criteriaSchemaVersion: 1,
+          criteriaRevision: 3,
+          tools: [{ itemId: "w1", ok: true, name: "write" }],
+          filesChanged: ["notes/report.json"],
+          fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}' }],
+        }],
+      },
+    }],
+  });
+  assert.equal(wrongAssignment.outcome, "incomplete");
+  assert.equal(wrongAssignment.items[0].result, "inconclusive");
 });

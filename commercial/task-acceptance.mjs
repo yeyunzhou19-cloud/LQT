@@ -219,7 +219,8 @@ function filesFromObservations(observations) {
   const map = new Map();
   for (const item of observations) {
     for (const entry of item.fileContents || []) {
-      if (!entry || typeof entry !== "object" || typeof entry.path !== "string" || typeof entry.text !== "string") continue;
+      if (!entry || typeof entry !== "object" || entry.truncated === true || entry.redacted === true) continue;
+      if (typeof entry.path !== "string" || typeof entry.text !== "string") continue;
       map.set(entry.path, { path: entry.path, text: entry.text });
     }
     for (const path of item.filesChanged || []) {
@@ -250,10 +251,12 @@ function usableObservations(dispatch, criteria) {
   const id = dispatchId(dispatch);
   if (!id) return [];
   const expectedTaskId = typeof dispatch?.taskId === "string" ? dispatch.taskId.toLowerCase() : "";
+  const expectedAssignmentId = typeof dispatch?.runtimeAssignmentId === "string" ? dispatch.runtimeAssignmentId.toLowerCase() : "";
   const used = [];
   for (const item of serverObservations(dispatch.evidence?.observations)) {
     if (item.source !== "desktop" || item.dispatchId !== id) continue;
     if (item.taskId && expectedTaskId && item.taskId !== expectedTaskId) continue;
+    if (expectedAssignmentId && item.runtimeAssignmentId !== expectedAssignmentId) continue;
     if (item.criteriaRevision !== criteria.revision || item.criteriaSchemaVersion !== criteria.schemaVersion) continue;
     used.push(item);
   }

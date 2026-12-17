@@ -245,10 +245,11 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
         const previous = byThread.get(turn.threadId);
         byThread.set(turn.threadId, task);
         if (turn.companyTask) {
+          const workspaceRoot = turn.cwd ?? turn.toolResultFolder;
           bindDesktopRuntimeTask(turn.threadId, {
             ...turn.companyTask,
             ...(turn.botId ? { botId: turn.botId } : {}),
-            workspaceRoot: turn.cwd ?? turn.toolResultFolder ?? process.cwd(),
+            ...(workspaceRoot ? { workspaceRoot } : {}),
           });
         }
         try {

@@ -469,11 +469,15 @@ test("boundDesktopTask keeps assignmentId and botId, and flushDesktopTurn reads 
   const outside = mkdtempSync(join(tmpdir(), "desktop-outside-"));
   try {
     mkdirSync(join(root, "notes"), { recursive: true });
-    writeFileSync(join(root, "notes", "ok.txt"), "hello world token=secret123", "utf8");
+    writeFileSync(join(root, "notes", "ok.txt"), "hello world", "utf8");
+    writeFileSync(join(root, "notes", "secret.txt"), "hello token=secret123", "utf8");
+    writeFileSync(join(root, "notes", "huge.txt"), "x".repeat(8100), "utf8");
     writeFileSync(join(root, "notes", "empty.txt"), "", "utf8");
     writeFileSync(join(root, ".env"), "API_KEY=do-not-send", "utf8");
+    writeFileSync(join(root, ".npmrc"), "//registry.npmjs.org/:_authToken=xyz", "utf8");
     writeFileSync(join(outside, "leak.txt"), "outside-secret", "utf8");
     symlinkSync(join(outside, "leak.txt"), join(root, "notes", "escape.txt"));
+    symlinkSync(outside, join(root, "linked-dir"));
 
     resetDesktopEvidence();
     const taskId = crypto.randomUUID();
@@ -498,10 +502,14 @@ test("boundDesktopTask keeps assignmentId and botId, and flushDesktopTurn reads 
     noteRuntimeEvent(threadId, { type: "item.completed", itemType: "tool", itemId: "w1", ok: true });
     noteRuntimeFiles(threadId, [
       "notes/ok.txt",
+      "notes/secret.txt",
+      "notes/huge.txt",
       "notes/empty.txt",
       "notes/missing.txt",
       "notes/escape.txt",
+      "linked-dir/leak.txt",
       ".env",
+      ".npmrc",
       "../outside/leak.txt",
     ]);
 
@@ -529,13 +537,16 @@ test("boundDesktopTask keeps assignmentId and botId, and flushDesktopTurn reads 
     assert.equal(body.threadId, threadId);
     assert.deepEqual(body.filesChanged, [
       "notes/ok.txt",
+      "notes/huge.txt",
       "notes/empty.txt",
       "notes/missing.txt",
       "notes/escape.txt",
+      "linked-dir/leak.txt",
       ".env",
+      ".npmrc",
     ]);
     assert.deepEqual(body.fileContents, [
-      { path: "notes/ok.txt", text: "hello world token=[redacted]" },
+      { path: "notes/ok.txt", text: "hello world" },
       { path: "notes/empty.txt", text: "" },
     ]);
   } finally {

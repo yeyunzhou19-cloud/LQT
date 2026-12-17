@@ -193,15 +193,17 @@ export function cleanFileContents(list, allowedPaths = null) {
   let total = 0;
   for (const item of list) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    if (item.truncated === true || item.redacted === true) continue;
     const path = cleanRelativePaths([item.path])[0] ?? "";
     if (!path || seen.has(path)) continue;
     if (allowed && !allowed.has(path)) continue;
     if (typeof item.text !== "string" || item.text.includes("\0")) continue;
-    const text = redactText(item.text).slice(0, FILE_TEXT_MAX);
-    if (total + text.length > TOTAL_FILE_TEXT_MAX) break;
+    if (item.text.length > FILE_TEXT_MAX) continue;
+    if (redactText(item.text) !== item.text) continue;
+    if (total + item.text.length > TOTAL_FILE_TEXT_MAX) break;
     seen.add(path);
-    total += text.length;
-    rows.push({ path, text });
+    total += item.text.length;
+    rows.push({ path, text: item.text });
     if (rows.length >= 20) break;
   }
   return rows;
