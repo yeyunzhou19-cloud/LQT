@@ -130,11 +130,29 @@ function desktopPaired(tables, userId) {
   return false;
 }
 
-function registryFor(tables, userId) {
+const BOT_INVENTORY_TTL_MS = 45_000;
+
+function registryFor(tables, userId, now = Date.now()) {
+  const inventory = tables.coreInventories?.get(userId) ?? {};
+  const bots = new Map();
+  const botDesktops = new Map();
+  for (const [id, snapshot] of Object.entries(inventory.desktopBots ?? {})) {
+    if (tables.desktops?.get(id)?.accountId !== userId) continue;
+    const online = now - snapshot.seenAt < BOT_INVENTORY_TTL_MS;
+    for (const bot of snapshot.bots) {
+      if (bots.has(bot.id)) {
+        botDesktops.delete(bot.id);
+      } else {
+        bots.set(bot.id, bot);
+        botDesktops.set(bot.id, { id, online });
+      }
+    }
+  }
   return buildRegistry({
     desktopPaired: desktopPaired(tables, userId),
     localExecution: tables.localExecutions?.get(userId) ?? null,
-    inventory: tables.coreInventories?.get(userId) ?? null,
+    inventory: { ...inventory, bots: [...bots.values()] },
+    botDesktops,
     hostedReady: hostedReadyNow(),
   });
 }
@@ -524,6 +542,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
     taskId: task.id,
     ownerUserId: account.user.id,
     capabilityId: capability.id,
+    ...(capability.desktopId ? { botDesktopId: capability.desktopId } : {}),
     action,
     resourceScope: scope,
     runtimeAssignmentId: "",
@@ -686,7 +705,7 @@ async function followSame(account, tables, task, capability, action, now, option
   if (!goal || !mutableGoal(goal)) return { kind: "done", reason: "这一步已经完成。", taskId: task.id };
   const next = nextReadyTask(tables, task);
   if (!next) return { kind: "done", reason: "这一步已经完成。", taskId: task.id };
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const cap = findCapability(list, capability.id);
   const declared = cap?.actions.find((row) => row.name === action);
   const risk = contractRisk(declared);
@@ -742,14 +761,14 @@ async function continueAfterConfirmation(account, tables, task, now) {
   const scope = ownFile(next);
   const grant = liveRuntimeGrant(tables, account.user.id, scope, now);
   if (!grant) {
-    const desktop = findCapability(registryFor(tables, account.user.id), "desktop-runtime");
+    const desktop = findCapability(registryFor(tables, account.user.id, now), "desktop-runtime");
     const work = desktop?.actions.find((row) => row.name === "work");
     if (desktop?.availability === "available" && work?.availability === "available") {
       return { kind: "authorize", taskId: next.id, capability: "desktop-runtime", action: "work", resourceScope: scope, reason: `${CONFIRMED_NOT_DONE}下一步还没有授权。` };
     }
     return { kind: "blocked", reason: CONFIRMED_NOT_DONE, taskId: next.id };
   }
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const cap = findCapability(list, grant.capability);
   const declared = cap?.actions.find((row) => row.name === grant.action);
   const risk = contractRisk(declared);
@@ -806,7 +825,7 @@ async function dispatchTask(account, tables, taskId, body, now) {
   const goal = goalOf(tables, task);
   if (!goal || !mutableGoal(goal)) return fail(409, NOT_NOW);
   if (["completed", "archived", "cancelled", "failed", "running", "verifying"].includes(task.status)) return fail(409, NOT_NOW);
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const capability = findCapability(list, body.capabilityId);
   if (!capability) return fail(409, taskPhrase(task, "需要的能力现在不可用。"));
   if (capability.environment !== "cloud" && capability.environment !== "local") return fail(409, NOT_NOW);
@@ -919,7 +938,7 @@ async function approveTask(account, tables, taskId, body, now, options = {}) {
       },
     };
   }
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const capability = findCapability(list, hold.capabilityId);
   const declared = capability?.actions.find((row) => row.name === hold.action);
   if (!capability || capability.availability === "offline" || capability.availability === "unavailable") {
@@ -1036,11 +1055,20 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (["completed", "archived", "cancelled", "failed", "waiting_approval", "paused"].includes(task.status)) return fail(409, NOT_NOW);
   const issued = latestDispatch(tables, task);
   if (!issued?.runtimeAssignmentId) return fail(409, NOT_NOW);
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const capability = findCapability(list, issued.capabilityId);
   const declared = capability?.actions.find((row) => row.name === issued.action);
   const risk = contractRisk(declared);
   if (!capability || !declared || declared.executor !== "runtime" || risk.nod) return fail(409, NOT_NOW);
+  const expectedBotId = capability.kind === "bot" && typeof capability.id === "string" && capability.id.startsWith("bot:") ? capability.id.slice(4) : "";
+  const expectedThreadId = expectedBotId ? `bot-${expectedBotId}-task-${task.id}` : `company-task-${task.id}`;
+  if (body.assignmentId !== undefined && body.assignmentId !== issued.runtimeAssignmentId) return fail(409, NOT_NOW);
+  if (capability.kind === "bot" && (
+    !issued.botTurnClaimed || issued.botDesktopId !== account.desktopId
+    || capability.desktopId !== account.desktopId || body.assignmentId !== issued.runtimeAssignmentId
+  )) return fail(409, NOT_NOW);
+  if (body.botId !== undefined && body.botId !== expectedBotId) return fail(409, NOT_NOW);
+  if (body.threadId !== undefined && body.threadId !== expectedThreadId) return fail(409, NOT_NOW);
   const counts = hostEvidence(body);
   const adapter = await runtimePort();
   const home = homeOf(account.user.id);
@@ -1050,8 +1078,11 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (!view) return fail(409, NOT_NOW);
   const observation = desktopObservation(body, {
     surface: account.surface,
+    taskId: task.id,
     dispatchId: issued.id,
     runtimeAssignmentId: issued.runtimeAssignmentId,
+    ...(expectedBotId ? { botId: expectedBotId } : {}),
+    threadId: expectedThreadId,
     criteriaSnapshot: issued.criteriaSnapshot,
     desktopId: account.desktopId,
     turn: dispatchTurn(tables, task, issued),
@@ -1085,7 +1116,7 @@ function nowSafe() {
 function grantBody(account, tables, body, now) {
   const agent = agentFor(tables, account.user.id);
   if (!agent) return fail(404, "还没有主助理。");
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const capability = findCapability(list, body.capability);
   if (!capability) return fail(400, "没有这项能力。");
   const declared = capability.actions.find((row) => row.name === body.action);
@@ -1187,9 +1218,20 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
   if (task.status !== "verifying") return fail(409, NOT_NOW);
   const issued = latestDispatch(tables, task);
   if (!issued?.runtimeAssignmentId) return fail(409, NOT_NOW);
-  const capability = findCapability(registryFor(tables, account.user.id), issued.capabilityId);
+  const capability = findCapability(registryFor(tables, account.user.id, now), issued.capabilityId);
   const declared = capability?.actions.find((row) => row.name === issued.action);
   if (!declared || declared.executor !== "runtime" || !companyTaskTurnAllowed(issued.action)) return fail(409, NOT_NOW);
+  let approvalMode;
+  if (capability.kind === "bot") {
+    if (issued.botDesktopId !== account.desktopId || capability.desktopId !== account.desktopId
+      || body.assignmentId !== issued.runtimeAssignmentId) return fail(409, NOT_NOW);
+    if (event === "turn_opened") {
+      const grant = matchingGrant(tables.coreGrants, account.user.id, issued.capabilityId, issued.action, issued.resourceScope, now);
+      if (issued.botTurnClaimed || capability.availability !== "available" || !grant) return fail(409, NOT_NOW);
+      issued.botTurnClaimed = true;
+      approvalMode = grant.decisionMode;
+    }
+  }
   audit(tables, account, {
     targetRef: `task:${task.id}`,
     capability: issued.capabilityId,
@@ -1200,7 +1242,7 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
   }, now);
   return {
     status: 200,
-    body: { ok: true, performed: false, event, task: taskBody(tables, account, task, now) },
+    body: { ok: true, performed: false, event, ...(approvalMode ? { approvalMode } : {}), task: taskBody(tables, account, task, now) },
   };
 }
 
@@ -1307,7 +1349,7 @@ async function decideGoalNext(account, tables, goalId, body, now) {
     };
   }
   const scope = ownFile(task);
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const { live, revoked } = pickGrantedAction(tables, account.user.id, scope, list, now);
   if (!live) {
     if (revoked) {
@@ -1362,7 +1404,7 @@ async function decideGoalNext(account, tables, goalId, body, now) {
 /** One follow-up stop per task: what needs the person, in their own goal.
  * `decideable` is true when a ready task still has a live, available, non-nod grant. */
 function followUpAttention(tables, account, goal, tasks, now) {
-  const list = registryFor(tables, account.user.id);
+  const list = registryFor(tables, account.user.id, now);
   const attention = [];
   let decideable = false;
   for (const task of tasks) {
@@ -1512,12 +1554,29 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (!account?.user?.id) return fail(401, NETWORK);
   const input = recordOf(body);
   if (method === "GET" && path === "/api/core-agent/capabilities") {
-    return { status: 200, body: { ok: true, capabilities: registryFor(tables, account.user.id) } };
+    return { status: 200, body: { ok: true, capabilities: registryFor(tables, account.user.id, now) } };
   }
   if (method === "POST" && path === "/api/core-agent/inventory") {
     const clean = sanitizeInventory(input);
-    tables.coreInventories.set(account.user.id, clean);
-    return { status: 200, body: { ok: true, capabilities: registryFor(tables, account.user.id) } };
+    const userId = account.user.id;
+    const prior = tables.coreInventories.get(userId) ?? {};
+    if (account.surface === "desktop") {
+      const id = account.desktopId;
+      if (tables.desktops?.get(id)?.accountId !== userId) return fail(403, DESKTOP_ONLY);
+      if (!Array.isArray(input.bots)) return fail(400, NOT_NOW);
+      const desktopBots = Object.fromEntries(Object.entries(prior.desktopBots ?? {})
+        .filter(([key]) => tables.desktops?.get(key)?.accountId === userId));
+      desktopBots[id] = { bots: clean.bots, seenAt: now };
+      tables.coreInventories.set(userId, { ...prior, desktopBots });
+      return { status: 200, body: { ok: true, desktopId: id, capabilities: registryFor(tables, userId, now) } };
+    }
+    if (Object.hasOwn(input, "bots")) return fail(403, DESKTOP_ONLY);
+    tables.coreInventories.set(userId, {
+      ...prior,
+      ...(Array.isArray(input.skills) ? { skills: clean.skills } : {}),
+      ...(Array.isArray(input.mcp) ? { mcp: clean.mcp } : {}),
+    });
+    return { status: 200, body: { ok: true, capabilities: registryFor(tables, userId, now) } };
   }
   if (method === "GET" && path === "/api/core-agent/grants") {
     const grants = [...tables.coreGrants.values()].filter((row) => row?.ownerUserId === account.user.id).map(publicGrant);

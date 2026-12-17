@@ -13,10 +13,12 @@ import {
   LINGQITU_US_ORIGIN,
   lingqituTaskUrl,
 } from "../../shared/lingqitu-service.ts";
-import type { DriverCreateInput, ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
+import type { DriverCreateInput, McpServerSpec, ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { customMcpServers, loadConfig } from "../config.ts";
-import { installDesktopRuntimeTurns, reportDesktopTurn } from "../desktop-runtime-turns.ts";
+import { type BotInventoryEntry, installDesktopRuntimeTurns, reportDesktopTurn } from "../desktop-runtime-turns.ts";
 import { lingqituDesktopSession } from "../lingqitu-desktop.ts";
+import type { BotRecord } from "../store.ts";
+import { approvalModeFor, levelWithin } from "../../shared/approval-mode.ts";
 import { lingqituSession } from "../lingqitu-session.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 
@@ -226,7 +228,7 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
     const transport = { token: deps.desktopToken(), payOrigin: deps.origins.pay, fetchImpl: network };
     if ("ok" in event && event.ok === false) {
       const bound = boundDesktopTask(event.threadId);
-      if (bound) void reportDesktopTurn(transport, bound.taskId, "failed");
+      if (bound) void reportDesktopTurn(transport, bound.taskId, "failed", bound.assignmentId);
       return;
     }
     void flushDesktopTurn(event.threadId, transport);
@@ -242,7 +244,14 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
         const task: TurnTask = {};
         const previous = byThread.get(turn.threadId);
         byThread.set(turn.threadId, task);
-        if (turn.companyTask) bindDesktopRuntimeTask(turn.threadId, turn.companyTask);
+        if (turn.companyTask) {
+          const workspaceRoot = turn.cwd ?? turn.toolResultFolder;
+          bindDesktopRuntimeTask(turn.threadId, {
+            ...turn.companyTask,
+            ...(turn.botId ? { botId: turn.botId } : {}),
+            ...(workspaceRoot ? { workspaceRoot } : {}),
+          });
+        }
         try {
           return await current.run(task, () => sendTurn(turn));
         } catch (error) {
@@ -264,12 +273,46 @@ function configuredDesktopIntegrations(): SendTurnInput["integrations"] | undefi
   }
 }
 
+let desktopBots: () => readonly BotRecord[] = () => [];
+let desktopBotTools: (bot: BotRecord) => Record<string, McpServerSpec> = () => ({});
+
+export function setLingqituDesktopBots(
+  read: () => readonly BotRecord[],
+  tools: (bot: BotRecord) => Record<string, McpServerSpec>,
+): void {
+  desktopBots = read;
+  desktopBotTools = tools;
+}
+
+function botsForInstance(instanceId: string): BotRecord[] {
+  return desktopBots().filter((bot) => !bot.hidden && bot.modelSelection.instanceId === instanceId);
+}
+
+function botTurn(input: SendTurnInput, instanceId: string): SendTurnInput {
+  const bot = botsForInstance(instanceId).find((row) => row.id === input.botId);
+  if (!bot) throw new Error("The assigned Bot is no longer available on this desktop.");
+  const requested = input.approvalMode ?? "ask";
+  const ceiling = approvalModeFor(bot);
+  const approvalMode = levelWithin(requested, ceiling) ? requested : ceiling === "custom" ? "ask" : ceiling;
+  const custom = desktopBotTools(bot);
+  return {
+    ...input,
+    approvalMode,
+    model: bot.modelSelection.model,
+    system: [bot.name, bot.title, bot.description, bot.soul].filter(Boolean).join("\n"),
+    integrations: Object.keys(custom).length ? { custom } : undefined,
+  };
+}
+
 /** The desktop driver: the same runtime as a chat turn, plus a watch for dispatched company tasks. */
 export async function startPairedDesktopRuntime(
   input: DriverCreateInput<unknown>,
   deps: LingqituRuntimeDeps & {
     integrations?: () => SendTurnInput["integrations"] | undefined;
+    cwd?: () => string | undefined;
     observeTurn?: (turn: SendTurnInput) => void;
+    bots?: () => BotInventoryEntry[];
+    prepareBotTurn?: (input: SendTurnInput) => SendTurnInput;
     intervalMs?: number;
   },
 ): Promise<{ instance: ProviderInstance; started: Promise<void>; stop: () => void }> {
@@ -279,9 +322,12 @@ export async function startPairedDesktopRuntime(
     payOrigin: deps.origins.pay,
     fetchImpl: deps.fetch,
     integrations: deps.integrations,
+    cwd: deps.cwd,
+    bots: deps.bots,
     sendTurn: (turn) => {
-      deps.observeTurn?.(turn);
-      return runtime.adapter.sendTurn(turn);
+      const prepared = turn.botId && deps.prepareBotTurn ? deps.prepareBotTurn(turn) : turn;
+      deps.observeTurn?.(prepared);
+      return runtime.adapter.sendTurn(prepared);
     },
   }, deps.intervalMs);
   const dispose = runtime.dispose.bind(runtime);
@@ -310,6 +356,8 @@ export const LingqituDriver: ProviderDriver<LingqituConfig> = {
       session: lingqituSession,
       desktopToken: lingqituDesktopSession,
       integrations: configuredDesktopIntegrations,
+      bots: () => botsForInstance(input.instanceId).map((bot) => ({ id: bot.id, name: bot.name })),
+      prepareBotTurn: (turn) => botTurn(turn, input.instanceId),
     }).then((opened) => opened.instance);
   },
 };

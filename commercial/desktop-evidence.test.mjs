@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,6 +9,7 @@ import { credit, handlePay, handlePayRequest, loadPayState } from "./pay/server.
 import * as coreDispatch from "../server/core-dispatch.ts";
 import {
   bindDesktopRuntimeTask,
+  boundDesktopTask,
   companyTaskTurnAllowed,
   evidenceFromObservation,
   flushDesktopTurn,
@@ -460,5 +461,200 @@ test("a paired desktop writes a real observation back, and nothing else complete
     setRuntimeToolHost(null);
     resetDesktopEvidence();
     coreDispatch.closeDispatchRuntimes();
+  }
+});
+
+test("boundDesktopTask keeps assignmentId and botId, and flushDesktopTurn reads trusted files within workspaceRoot", async () => {
+  const root = mkdtempSync(join(tmpdir(), "desktop-readback-"));
+  const outside = mkdtempSync(join(tmpdir(), "desktop-outside-"));
+  try {
+    mkdirSync(join(root, "notes"), { recursive: true });
+    writeFileSync(join(root, "notes", "ok.txt"), "hello world", "utf8");
+    writeFileSync(join(root, "notes", "secret.txt"), "hello token=secret123", "utf8");
+    writeFileSync(join(root, "notes", "huge.txt"), "x".repeat(8100), "utf8");
+    writeFileSync(join(root, "notes", "empty.txt"), "", "utf8");
+    writeFileSync(join(root, ".env"), "API_KEY=do-not-send", "utf8");
+    writeFileSync(join(root, ".npmrc"), "//registry.npmjs.org/:_authToken=xyz", "utf8");
+    writeFileSync(join(outside, "leak.txt"), "outside-secret", "utf8");
+    symlinkSync(join(outside, "leak.txt"), join(root, "notes", "escape.txt"));
+    symlinkSync(outside, join(root, "linked-dir"));
+
+    resetDesktopEvidence();
+    const taskId = crypto.randomUUID();
+    const assignmentId = crypto.randomUUID();
+    const threadId = `bot-ada-task-${taskId}`;
+    assert.equal(bindDesktopRuntimeTask(threadId, {
+      taskId,
+      action: "work",
+      assignmentId,
+      botId: "ada",
+      workspaceRoot: root,
+    }), true);
+    assert.deepEqual(boundDesktopTask(threadId), {
+      taskId,
+      action: "work",
+      assignmentId,
+      botId: "ada",
+    });
+
+    noteRuntimeEvent(threadId, { type: "turn.started" });
+    noteRuntimeEvent(threadId, { type: "item.started", itemType: "tool", itemId: "w1", title: "notes_write" });
+    noteRuntimeEvent(threadId, { type: "item.completed", itemType: "tool", itemId: "w1", ok: true });
+    noteRuntimeFiles(threadId, [
+      "notes/ok.txt",
+      "notes/secret.txt",
+      "notes/huge.txt",
+      "notes/empty.txt",
+      "notes/missing.txt",
+      "notes/escape.txt",
+      "linked-dir/leak.txt",
+      ".env",
+      ".npmrc",
+      "../outside/leak.txt",
+    ]);
+
+    const posted = [];
+    const result = await flushDesktopTurn(threadId, {
+      token: "a".repeat(43),
+      payOrigin: ORIGIN,
+      fetchImpl: async (url, init = {}) => {
+        const target = new URL(String(url));
+        const body = typeof init.body === "string" && init.body ? JSON.parse(init.body) : {};
+        if (target.pathname === "/api/core-agent") {
+          return new Response(JSON.stringify({
+            coreAgent: { goals: [{ tasks: [{ id: taskId, status: "verifying", execution: { next: { kind: "await_evidence" } } }] }] },
+          }), { status: 200 });
+        }
+        posted.push({ path: target.pathname, body });
+        return new Response(JSON.stringify({ ok: true, performed: true }), { status: 200 });
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(posted.length, 1);
+    const body = posted[0].body;
+    assert.equal(body.assignmentId, assignmentId);
+    assert.equal(body.botId, "ada");
+    assert.equal(body.threadId, threadId);
+    assert.deepEqual(body.filesChanged, [
+      "notes/ok.txt",
+      "notes/huge.txt",
+      "notes/empty.txt",
+      "notes/missing.txt",
+      "notes/escape.txt",
+      "linked-dir/leak.txt",
+      ".env",
+      ".npmrc",
+    ]);
+    assert.deepEqual(body.fileContents, [
+      { path: "notes/ok.txt", text: "hello world" },
+      { path: "notes/empty.txt", text: "" },
+    ]);
+  } finally {
+    resetDesktopEvidence();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("reportEvidence rejects cross-assignment, cross-bot, cross-thread, and duplicate reports", async () => {
+  const root = mkdtempSync(join(tmpdir(), "desktop-cross-"));
+  try {
+    setRuntimeRoot(root);
+    setCoreRuntimePort(coreDispatch);
+    setHostedCall(null);
+    setRuntimeToolHost(null);
+    resetDesktopEvidence();
+    loadPayState(join(root, "missing.json"));
+    const clock = { now: Date.now() };
+    const owner = signUp("cross-check@b.c", clock);
+    const auth = `Bearer ${owner.body.token}`;
+    const paired = handlePay("POST", "/api/cloud/desktops", {}, auth, clock.now);
+    const desktop = `Bearer ${paired.body.token}`;
+    await handlePayRequest("POST", "/api/core-agent/inventory", { bots: [{ id: "ada" }] }, desktop, clock.now);
+
+    const made = handlePay("POST", "/api/core-agent/goals", {
+      title: "交叉校验",
+      description: "测试跨任务与重复回传",
+      successCriteria: "严格绑定",
+      tasks: [{
+        title: "任务一",
+        brief: "写文件",
+        doneWhen: "有内容",
+        criteria: {
+          schemaVersion: 1,
+          criteria: [{ id: "c1", type: "file_output", description: "ok", required: true, config: { path: "notes/a.txt", contains: "ok" } }],
+        },
+      }],
+    }, auth, clock.now);
+    const task = made.body.goal.tasks[0];
+    await handlePayRequest("POST", "/api/core-agent/grants", {
+      capability: "bot:ada", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "full",
+    }, auth, clock.now);
+    const dispatched = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "bot:ada", action: "work",
+    }, auth, clock.now);
+    const assignmentId = dispatched.body.task.runtimeAssignmentId;
+    await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/desktop-turn`, {
+      event: "opened", assignmentId,
+    }, desktop, clock.now);
+
+    const wrongAssignment = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      assignmentId: crypto.randomUUID(),
+      botId: "ada",
+      threadId: `bot-ada-task-${task.id}`,
+      toolCalls: 1, okToolCalls: 1, commands: 0,
+      filesChanged: ["notes/a.txt"],
+      fileContents: [{ path: "notes/a.txt", text: "ok" }],
+    }, desktop, clock.now);
+    assert.equal(wrongAssignment.status, 409);
+
+    const wrongBot = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      assignmentId,
+      botId: "bo",
+      threadId: `bot-ada-task-${task.id}`,
+      toolCalls: 1, okToolCalls: 1, commands: 0,
+      filesChanged: ["notes/a.txt"],
+      fileContents: [{ path: "notes/a.txt", text: "ok" }],
+    }, desktop, clock.now);
+    assert.equal(wrongBot.status, 409);
+
+    const wrongThread = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      assignmentId,
+      botId: "ada",
+      threadId: `bot-ada-task-${crypto.randomUUID()}`,
+      toolCalls: 1, okToolCalls: 1, commands: 0,
+      filesChanged: ["notes/a.txt"],
+      fileContents: [{ path: "notes/a.txt", text: "ok" }],
+    }, desktop, clock.now);
+    assert.equal(wrongThread.status, 409);
+
+    const ok = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      assignmentId,
+      botId: "ada",
+      threadId: `bot-ada-task-${task.id}`,
+      toolCalls: 1, okToolCalls: 1, commands: 0,
+      filesChanged: ["notes/a.txt"],
+      fileContents: [{ path: "notes/a.txt", text: "ok" }],
+    }, desktop, clock.now);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.performed, true);
+    assert.equal(ok.body.task.execution.verified, true);
+    assert.equal(ok.body.task.acceptance.outcome, "completed");
+
+    const duplicate = await handlePayRequest("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      assignmentId,
+      botId: "ada",
+      threadId: `bot-ada-task-${task.id}`,
+      toolCalls: 1, okToolCalls: 1, commands: 0,
+      filesChanged: ["notes/a.txt"],
+      fileContents: [{ path: "notes/a.txt", text: "ok" }],
+    }, desktop, clock.now);
+    assert.equal(duplicate.status, 409);
+  } finally {
+    setHostedCall(null);
+    setRuntimeToolHost(null);
+    resetDesktopEvidence();
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(root, { recursive: true, force: true });
   }
 });

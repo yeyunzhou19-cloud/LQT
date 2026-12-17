@@ -83,6 +83,29 @@ function localComputer(execution) {
   };
 }
 
+/** An existing bot the desktop reports. The id is the bot's own id on the desktop;
+ * the cloud keeps no secret and no engine config. Availability follows the paired
+ * desktop, since the bot's turns and tools run there. */
+function botCapability(bot, paired) {
+  const id = cleanName(bot?.id);
+  if (!id) return null;
+  const enabled = bot?.enabled !== false;
+  let availability = "unavailable";
+  if (enabled && paired) availability = "available";
+  else if (enabled) availability = "offline";
+  const name = typeof bot?.name === "string" ? bot.name.trim().slice(0, 80) : "";
+  return {
+    id: `bot:${id}`,
+    kind: "bot",
+    title: name || id,
+    environment: "local",
+    availability,
+    commercial: true,
+    botId: id,
+    actions: [action("work", "R1", { path: "approval-mode" }, "runtime", availability)],
+  };
+}
+
 function skillCapability(skill, paired) {
   const name = cleanName(skill?.name);
   if (!name) return null;
@@ -145,6 +168,15 @@ export function sanitizeInventory(body) {
   const source = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   const skills = [];
   const mcp = [];
+  const bots = [];
+  for (const row of Array.isArray(source.bots) ? source.bots : []) {
+    const id = cleanName(row?.id);
+    if (!id || bots.some((item) => item.id === id)) continue;
+    const kept = { id };
+    if (typeof row?.name === "string" && row.name.trim()) kept.name = row.name.trim().slice(0, 80);
+    if (row?.enabled === false) kept.enabled = false;
+    bots.push(kept);
+  }
   for (const row of Array.isArray(source.skills) ? source.skills : []) {
     const name = cleanName(row?.name);
     if (!name || skills.some((item) => item.name === name)) continue;
@@ -166,12 +198,17 @@ export function sanitizeInventory(body) {
     }
     mcp.push(kept);
   }
-  return { skills, mcp };
+  return { skills, mcp, bots };
 }
 
-export function buildRegistry({ desktopPaired = false, localExecution = null, inventory = null, hostedReady = false } = {}) {
+export function buildRegistry({ desktopPaired = false, localExecution = null, inventory = null, hostedReady = false, botDesktops = null } = {}) {
   const clean = sanitizeInventory(inventory);
   const capabilities = [companyHostedChat(hostedReady === true), desktopRuntime(desktopPaired), localComputer(localExecution)];
+  for (const bot of clean.bots) {
+    const desktop = botDesktops?.get(bot.id);
+    const row = botCapability(bot, botDesktops ? Boolean(desktop?.online) : desktopPaired);
+    if (row) capabilities.push(desktop ? { ...row, desktopId: desktop.id } : row);
+  }
   for (const skill of clean.skills) {
     const row = skillCapability(skill, desktopPaired);
     if (row) capabilities.push(row);
