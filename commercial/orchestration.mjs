@@ -1052,9 +1052,13 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (modelReply(body)) return fail(400, MODEL_REFUSAL);
   const task = taskOf(tables, account.user.id, taskId);
   if (!task) return fail(404, "没有这个任务。");
-  if (["completed", "archived", "cancelled", "failed", "waiting_approval", "paused"].includes(task.status)) return fail(409, NOT_NOW);
+  const closed = () => ["completed", "archived", "cancelled", "failed", "waiting_approval", "paused"].includes(task.status);
+  if (closed()) return fail(409, NOT_NOW);
   const issued = latestDispatch(tables, task);
   if (!issued?.runtimeAssignmentId) return fail(409, NOT_NOW);
+  const adapter = await runtimePort();
+  // Cancellation or a newer assignment can win while the Runtime loads.
+  if (taskOf(tables, account.user.id, taskId) !== task || closed() || latestDispatch(tables, task) !== issued) return fail(409, NOT_NOW);
   const list = registryFor(tables, account.user.id, now);
   const capability = findCapability(list, issued.capabilityId);
   const declared = capability?.actions.find((row) => row.name === issued.action);
@@ -1070,7 +1074,6 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (body.botId !== undefined && body.botId !== expectedBotId) return fail(409, NOT_NOW);
   if (body.threadId !== undefined && body.threadId !== expectedThreadId) return fail(409, NOT_NOW);
   const counts = hostEvidence(body);
-  const adapter = await runtimePort();
   const home = homeOf(account.user.id);
   if (!adapter?.recordAssignmentEvidence || !home) return fail(503, NETWORK);
   const location = issued.location === "cloud" ? "cloud" : "local";

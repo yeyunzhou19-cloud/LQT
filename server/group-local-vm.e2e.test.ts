@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { instanceNameFor } from "../commercial/aliyun-computer.mjs";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -27,11 +28,13 @@ let dumpFile = "";
 let finishFile = "";
 let cuaDescriptor = "";
 let stderr = "";
-let boatServer: Server;
-let boatRow: { id: string; name: string; state: string } | null = null;
-let allowBoatCreation = false;
-const boatCalls: Array<{ method: string; path: string }> = [];
-const boatPrompts: Array<Record<string, unknown>> = [];
+const ACCOUNT_TOKEN = "4".repeat(64);
+let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
+const seedStoppedEcs = () => {
+  const name = instanceNameFor(account.accountId);
+  ecs.instances.set(name, { InstanceId: "i-stub-existing", InstanceName: name, Status: "Stopped", PublicIpAddress: { IpAddress: ["203.0.113.10"] } });
+};
 const vmState = (state: Record<string, unknown> = {}) => writeFileAtomic(stateFile, JSON.stringify(state));
 const api = async (method: string, path: string, body?: unknown) => {
   const r = await fetch(base + path, { method, headers: { "content-type": "application/json" },
@@ -79,35 +82,8 @@ beforeAll(async () => {
   mkdirSync(data); mkdirSync(join(ui, "assets"), { recursive: true });
   writeFileSync(join(ui, "index.html"), "<title>Isolated VM routing</title>");
   writeFileSync(join(ui, "assets", "test.css"), "body{}");
-  boatServer = createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://box.fixture").pathname;
-    boatCalls.push({ method: req.method ?? "GET", path });
-    res.setHeader("content-type", "application/json");
-    let raw = ""; for await (const chunk of req) raw += chunk;
-    const body = raw ? JSON.parse(raw) : {};
-    if (path === "/sandboxes" && req.method === "POST") {
-      if (!allowBoatCreation) { res.statusCode = 409; return res.end(JSON.stringify({ error: "Unexpected Boat creation in routing fixture" })); }
-      boatRow = { id: "bx_23456789", name: body.name ?? "fixture-new-box", state: "idle" };
-      return res.end(JSON.stringify({ sandbox: boatRow }));
-    }
-    if (path === "/sandboxes") return res.end(JSON.stringify({ sandboxes: boatRow ? [boatRow] : [] }));
-    if (/^\/sandboxes\/bx_[^/]+$/.test(path)) {
-      if (req.method === "DELETE") { boatRow = null; return res.end("{}"); }
-      if (!boatRow) res.statusCode = 404;
-      else if (req.method === "PATCH" && body.name) boatRow.name = body.name;
-      return res.end(JSON.stringify(boatRow ? { sandbox: boatRow } : { error: "missing" }));
-    }
-    if (path.endsWith("/desktop")) return res.end(JSON.stringify({ desktopUrl: "https://desktop.fixture.invalid/" }));
-    if (path.endsWith("/resume") && boatRow) { boatRow.state = "idle"; return res.end("{}"); }
-    // Boat's own agent: no turn may ever be handed to it.
-    if (path.endsWith("/prompt") && req.method === "POST") {
-      boatPrompts.push(body);
-      return res.end(JSON.stringify({ promptRun: { id: "fixture-prompt" } }));
-    }
-    return res.end("{}");
-  });
-  await new Promise<void>(resolve => boatServer.listen(0, "127.0.0.1", resolve));
-  const boatPort = (boatServer.address() as { port: number }).port;
+  ecs = await createAliyunEcsStub();
+  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 4 });
   writeFileSync(join(data, "config.json"), JSON.stringify({ instances: { claude: {
     driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
     // Its first computer call is what creates or wakes the Boat, as with a real model.
@@ -125,7 +101,8 @@ beforeAll(async () => {
         APPDATA: join(fixtureHome, "appdata"), LOCALAPPDATA: join(fixtureHome, "localappdata"),
         TEMP: fixtureHome, TMP: fixtureHome, TMPDIR: fixtureHome,
         LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1), LINGQITU_STATIC_DIR: ui, LINGQITU_TEST_VM_STATE: stateFile,
-        LINGQITU_BOAT_API: `http://127.0.0.1:${boatPort}`,
+        ...ecs.env(),
+        ...account.env(),
         ...(computerWaitMaxMs ? { LINGQITU_COMPUTER_WAIT_MAX_MS: String(computerWaitMaxMs) } : {}),
         LINGQITU_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS),
         LINGQITU_USER_DATA: join(fixtureHome, "user-data"), LINGQITU_TEST_DESKTOP_CUA_CONNECTION: cuaDescriptor,
@@ -145,7 +122,8 @@ afterAll(async () => {
   if (stateFile) vmState();
   if (finishFile) writeFileSync(finishFile, "finish");
   await waitForExit(child, { signal: "SIGTERM" });
-  if (boatServer) await new Promise<void>(resolve => boatServer.close(() => resolve()));
+  await account?.close();
+  await ecs?.close();
   if (fixtureHome) await removeTempDir(fixtureHome);
 });
 const rooms = new Map<string, string[]>();
@@ -461,17 +439,18 @@ describe("Group Local VM ownership on the real isolated server", () => {
     const bots: any[] = [];
     try {
       vmState(); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
-      allowBoatCreation = true;
-      await api("PUT", "/api/config", { box: { token: "box_fixture" } });
+      ecs.reset();
+      account.turns = 4;
+      await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       // A team's shared computer is held for the whole turn, so the gated slow fake is the holder.
       for (const name of ["Computer holder", "Computer waiter"]) {
-        const { bot } = await api("POST", "/api/bots", { name, section });
+        const { bot } = await api("POST", "/api/bots", { name, section, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
         bots.push(bot);
       }
       const requestId = randomUUID();
       await api("POST", "/api/team-computers", { requestId, name: "Wait watchdog fixture", acknowledgeCost: true });
       await api("PATCH", `/api/team-computers/${requestId}`, { section, acknowledgeSharedAccess: true });
-      const count = boatPrompts.length;
+      const count = ecs.callsTo("RunInstances").length;
       await api("POST", `/api/bots/${bots[0].id}/messages`, { text: "Hold the shared computer" });
       await dump();
       await api("POST", `/api/bots/${bots[1].id}/messages`, { text: "Wait for the shared computer" });
@@ -487,21 +466,20 @@ describe("Group Local VM ownership on the real isolated server", () => {
       writeFileSync(finishFile, "finish");
       await idle(bots[0].id);
       await idle(bots[1].id);
-      expect(boatPrompts.length).toBe(count);
+      expect(ecs.callsTo("RunInstances").length).toBe(count);
       const settled = await transcript();
       expect(JSON.stringify(settled)).not.toContain("the turn was stopped");
       expect(JSON.stringify(settled)).toContain("reply to:");
     } finally {
       vmState();
       writeFileSync(finishFile, "finish");
-      allowBoatCreation = false;
       for (const bot of bots) {
         await api("POST", `/api/bots/${bot.id}/interrupt`, {});
         await idle(bot.id);
         await api("DELETE", `/api/bots/${bot.id}`);
       }
-      boatRow = null;
-      await api("PUT", "/api/config", { box: { token: "" } });
+      ecs.reset();
+      await api("DELETE", "/api/lingqitu/session");
     }
   });
 
@@ -509,16 +487,13 @@ describe("Group Local VM ownership on the real isolated server", () => {
     vmState(); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
     const { bot } = await api("POST", "/api/bots", { name: "Chat cloud selection" });
     try {
-      await api("PUT", "/api/config", { box: { token: "box_fixture" } });
+      ecs.reset();
+      account.turns = 4;
+      await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       await api("PATCH", `/api/bots/${bot.id}`, { computer: state === "missing-auto" ? "browser" : "vm", browser: false });
-      const environmentId = readFileSync(join(fixtureHome, "data", "environment-id"), "utf8").trim();
-      const scope = createHash("sha256").update(environmentId).digest("hex").slice(0, 12);
-      const prefix = bot.id.slice(0, 8).replace(/[^a-z0-9]/g, "");
-      const suffix = createHash("sha256").update(bot.id).digest("hex").slice(0, 6);
-      boatRow = { id: "bx_23456789", name: `ogb-${scope}-${prefix}-${suffix}`, state: "archived" };
-      allowBoatCreation = true;
-      if (state === "missing-auto") { boatRow = null; vmState({ failed: true }); }
-      boatCalls.length = 0; boatPrompts.length = 0;
+      seedStoppedEcs();
+      if (state === "missing-auto") { ecs.instances.clear(); vmState({ failed: true }); }
+      ecs.calls.length = 0;
       await api("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on the cloud VM" });
       const before: any = await dump();
       if (computer(before)) expect((await gate(computer(before))).status).toBe(200);
@@ -526,14 +501,14 @@ describe("Group Local VM ownership on the real isolated server", () => {
       const options = await (await fetch(base + "/api/internal/computer/select", { headers: { authorization: `Bearer ${token}` } })).json() as any;
       expect(options.options.find((option: any) => option.surface === "cloud")).toMatchObject({ available: true, ready: false,
         canStart: state !== "missing-auto", canCreate: state === "missing-auto" });
-      expect(boatCalls.every(call => call.method === "GET")).toBe(true);
+      expect(ecs.calls.every(call => call.action === "DescribeInstances")).toBe(true);
       const result = await fetch(base + "/api/internal/computer/select", { method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ surface: state === "missing-auto" ? "auto" : "cloud" }) });
       expect(await result.json()).toMatchObject({ status: "pending", surface: "cloud" });
       if (computer(before)) expect((await gate(computer(before))).status).toBe(401);
       expect((await fetch(base + "/api/internal/computer/select", { headers: { authorization: `Bearer ${token}` } })).status).toBe(200);
-      expect(boatCalls.every(call => call.method === "GET")).toBe(true);
-      if (state === "removed") boatRow = null;
+      expect(ecs.calls.every(call => call.action === "DescribeInstances")).toBe(true);
+      if (state === "removed") ecs.instances.clear();
       const harnessComputer = (sent: any) => computer(sent)?.args?.at(-1) === "computer" && /harness-mcp-proxy/.test(computer(sent).args[0]);
       rmSync(dumpFile, { force: true });
       writeFileSync(finishFile, "finish");
@@ -541,22 +516,19 @@ describe("Group Local VM ownership on the real isolated server", () => {
       expect(harnessComputer(continued)).toBe(true);
       expect(continued.argv[continued.argv.indexOf("--model") + 1]).toBe(before.argv[before.argv.indexOf("--model") + 1]);
       await idle(bot.id);
-      expect(boatPrompts).toHaveLength(0);
-      expect(boatCalls.filter(call => call.method === "POST" && call.path === "/sandboxes")).toHaveLength(state === "wake" ? 0 : 1);
-      expect(boatCalls.some(call => call.path.endsWith("/resume"))).toBe(state === "wake");
+      expect(ecs.callsTo("RunInstances")).toHaveLength(state === "wake" ? 0 : 1);
+      expect(ecs.callsTo("StartInstance").length > 0).toBe(state === "wake");
       rmSync(dumpFile, { force: true });
       await api("POST", `/api/bots/${bot.id}/messages`, { text: "Inspect the current page on the same cloud VM" });
       expect(harnessComputer(await dump())).toBe(true);
       await idle(bot.id);
-      expect(boatPrompts).toHaveLength(0);
-      expect(boatCalls.filter(call => call.method === "POST" && call.path === "/sandboxes")).toHaveLength(state === "wake" ? 0 : 1);
+      expect(ecs.callsTo("RunInstances")).toHaveLength(state === "wake" ? 0 : 1);
     } finally {
       writeFileSync(finishFile, "finish");
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle(bot.id);
-      boatRow = null;
-      allowBoatCreation = false;
+      ecs.reset();
+      await api("DELETE", "/api/lingqitu/session");
       await api("DELETE", `/api/bots/${bot.id}`);
-      await api("PUT", "/api/config", { box: { token: "" } });
     }
   }, 45_000);
 
@@ -564,7 +536,9 @@ describe("Group Local VM ownership on the real isolated server", () => {
     vmState(); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
     const { bot } = await api("POST", "/api/bots", { name: "Chat selects computer" });
     try {
-      await api("PUT", "/api/config", { box: { token: "box_fixture" } });
+      ecs.reset();
+      account.turns = 4;
+      await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       await api("PATCH", `/api/bots/${bot.id}`, { computer: "browser", browser: false });
       await api("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on an available VM and inspect its page title" });
       const before: any = await dump();
@@ -605,7 +579,8 @@ describe("Group Local VM ownership on the real isolated server", () => {
       writeFileSync(finishFile, "finish");
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle(bot.id);
       await api("DELETE", `/api/bots/${bot.id}`);
-      await api("PUT", "/api/config", { box: { token: "" } });
+      ecs.reset();
+      await api("DELETE", "/api/lingqitu/session");
     }
   });
 
@@ -613,13 +588,11 @@ describe("Group Local VM ownership on the real isolated server", () => {
     vmState({ containers: ["shared"], stopped: ["shared"] }); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
     const { bot } = await api("POST", "/api/bots", { name: "Chat prefers its desktop" });
     try {
-      await api("PUT", "/api/config", { box: { token: "box_fixture" } });
+      ecs.reset();
+      account.turns = 4;
+      await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       await api("PATCH", `/api/bots/${bot.id}`, { computer: "browser", browser: false });
-      const environmentId = readFileSync(join(fixtureHome, "data", "environment-id"), "utf8").trim();
-      const scope = createHash("sha256").update(environmentId).digest("hex").slice(0, 12);
-      const prefix = bot.id.slice(0, 8).replace(/[^a-z0-9]/g, "");
-      const suffix = createHash("sha256").update(bot.id).digest("hex").slice(0, 6);
-      boatRow = { id: "bx_23456789", name: `ogb-${scope}-${prefix}-${suffix}`, state: "archived" };
+      seedStoppedEcs();
       await api("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on an available computer" });
       const token = ((await dump()) as any).mcpConfig.mcpServers.agents.env.LINGQITU_COMMS_TOKEN;
       const call = (method: string, body?: unknown) => fetch(base + "/api/internal/computer/select", { method,
@@ -633,9 +606,9 @@ describe("Group Local VM ownership on the real isolated server", () => {
     } finally {
       writeFileSync(finishFile, "finish");
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle(bot.id);
-      boatRow = null;
+      ecs.reset();
+      await api("DELETE", "/api/lingqitu/session");
       await api("DELETE", `/api/bots/${bot.id}`);
-      await api("PUT", "/api/config", { box: { token: "" } });
     }
   });
 
@@ -830,7 +803,7 @@ describe("Group Local VM ownership on the real isolated server", () => {
       await send(group.id);
       const state = await until(() => api("GET", "/api/bots?messages=30"),
         value => JSON.stringify(value).includes(reason));
-      if (process.platform === "darwin") expect(JSON.stringify(state)).toContain("Relaunch lingqitu after granting the missing macOS permission");
+      if (process.platform === "darwin") expect(JSON.stringify(state)).toContain("Relaunch 灵启途 after granting the missing macOS permission");
       await idle(bots[0].id);
       expect(existsSync(dumpFile)).toBe(false);
     } finally {
@@ -842,33 +815,30 @@ describe("Group Local VM ownership on the real isolated server", () => {
   it("runs a channel speaker's own Cloud destination on its own engine with its Boat, waking it first", async () => {
     const { bots, group } = await room();
     try {
-      await api("PUT", "/api/config", { box: { token: "box_fixture" } });
+      ecs.reset();
+      account.turns = 4;
+      await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       await api("PATCH", `/api/bots/${bots[0].id}`, { computer: "cloud" });
-      const environmentId = readFileSync(join(fixtureHome, "data", "environment-id"), "utf8").trim();
-      const scope = createHash("sha256").update(environmentId).digest("hex").slice(0, 12);
-      const prefix = bots[0].id.slice(0, 8).replace(/[^a-z0-9]/g, "");
-      const suffix = createHash("sha256").update(bots[0].id).digest("hex").slice(0, 6);
-      boatRow = { id: "bx_23456789", name: `ogb-${scope}-${prefix}-${suffix}`, state: "archived" };
-      boatCalls.length = 0; boatPrompts.length = 0;
+      seedStoppedEcs();
+      ecs.calls.length = 0;
       const onBoat = (sent: any) => computer(sent)?.args?.at(-1) === "computer" && /harness-mcp-proxy/.test(computer(sent).args[0]);
       writeFileSync(finishFile, "finish");
       await send(group.id);
       expect(onBoat(await dump())).toBe(true);
       await idle(bots[0].id);
-      expect(boatCalls.some(call => call.path.endsWith("/resume"))).toBe(true);
-      expect(boatCalls.filter(call => call.method === "POST" && call.path === "/sandboxes")).toHaveLength(0);
+      expect(ecs.callsTo("StartInstance").length > 0).toBe(true);
+      expect(ecs.callsTo("RunInstances")).toHaveLength(0);
       expect(JSON.stringify(await api("GET", "/api/bots?messages=30"))).not.toContain("not available in channels yet");
       rmSync(dumpFile, { force: true });
       await send(group.id);
       expect(onBoat(await dump())).toBe(true);
       await idle(bots[0].id);
-      expect(boatPrompts).toHaveLength(0);
     } finally {
-      boatRow = null;
+      ecs.reset();
       await stop(group.id);
       await idle(bots[0].id);
       await api("PATCH", `/api/bots/${bots[0].id}`, { computer: "vm" });
-      await api("PUT", "/api/config", { box: { token: "" } });
+      await api("DELETE", "/api/lingqitu/session");
     }
   }, 45_000);
 

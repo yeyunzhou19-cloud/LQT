@@ -210,27 +210,27 @@ export async function listManagedBoats(
   _options?: { adoptLegacy?: boolean },
 ): Promise<ManagedBoatInventory> {
   if (!boatConfigured(cfg)) return { configured: false, available: false, problem: null, instances: [] };
-  const seen = new Map<string, ManagedBoatOwner>();
-  for (const owner of owners) {
-    const accountId = accountOf(owner.botId);
-    const previous = seen.get(accountId);
-    seen.set(accountId, previous
-      ? { ...previous, inUse: previous.inUse || owner.inUse }
-      : owner);
-  }
   try {
+    const byAccount = new Map<string, ManagedBoatOwner[]>();
+    for (const owner of owners) {
+      const accountId = accountOf(owner.botId);
+      const group = byAccount.get(accountId);
+      if (group) group.push(owner);
+      else byAccount.set(accountId, [owner]);
+    }
     const instances = [];
-    for (const [accountId, owner] of seen) {
+    for (const [accountId, group] of byAccount) {
       const machine = await findComputer(accountId, { fetch: transport });
       if (!machine) continue;
+      const primary = group.find((owner) => owner.inUse) ?? group[0]!;
       instances.push({
         boxId: machine.id,
         name: machine.name,
         state: machine.state,
         ownerBotId: accountId,
-        ownerName: owner.name,
+        ownerName: primary.name,
         orphaned: false,
-        inUse: owner.inUse,
+        inUse: group.some((owner) => owner.inUse),
       });
     }
     return { configured: true, available: true, problem: null, instances };

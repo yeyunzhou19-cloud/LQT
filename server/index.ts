@@ -93,7 +93,7 @@ import { runtimeRequestCardFields } from "./request-card.ts";
 import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
 import { chosenPlace, pickComputer } from "./computer-selection.ts";
-import * as boat from "./aliyun-computer.ts"; import { computerOwnerForBot } from "./account-computer.ts"; import { installAccountComputerSync, refreshAccountComputer } from "./account-computer-session.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
+import * as boat from "./aliyun-computer.ts"; import { computerOwnerForBot } from "./account-computer.ts"; import { cloudRoutineQuotaRefusal, installAccountComputerSync, refreshAccountComputer } from "./account-computer-session.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts"; import { createCloudDeleteNods } from "./cloud-computer-delete.ts";
 import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "./data/instructions.ts";
@@ -284,7 +284,7 @@ import { lentCopies, noteSyncBotTurn } from "./routes/cloud-sync.ts"; import { m
 import { type CloudOwnership } from "./cloud-owner.ts"; import { memberLoginRefusal, personalMoveRefusal } from "./cloud-team.ts"; import { createCloudTeamHost, type MemberProfile } from "./host/cloud-team-host.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { createCloudMoveRoutes } from "./cloud-move-http.ts";
 import { RESTART_EXIT_CODE } from "./restart.ts";
-import { applyIncludedXMessage, holdIncludedServices, researchCredential, trialCreditCredential, xCredential, xResearchStatus } from "./included-services.ts"; import { createResearchAvailability } from "./research.ts";
+import { applyIncludedXMessage, boatCredential, holdIncludedServices, researchCredential, trialCreditCredential, xCredential, xResearchStatus } from "./included-services.ts"; import { createResearchAvailability } from "./research.ts";
 import { CloudCreditProvider } from "./cloud-credit-provider.ts";
 import { createCreditMoves } from "./cloud-credit-moves.ts"; import { createRoutineHoldsHost } from "./host/routine-holds-host.ts";
 import { TRIAL_CREDIT_OWN_AI, TRIAL_KEY_HELD } from "./trial-credit.ts"; import { createHeldKeys } from "./cloud-held-keys.ts";
@@ -2520,7 +2520,7 @@ async function refreshUnsetModelSelections(instances?: readonly SelectableInstan
   const selectable = selectableInstances(instances ?? await registry.describe());
   creditMoves?.settle(selectable); routineHolds?.engines(Boolean(creditMoves?.away(selectable)));
   bootSelection = testedAi.settle(await defaultSelection(undefined, selectable.filter(instance => readyToRun(instance, selectionContext))), selectable, read);
-  if (hostedModels || fillEmptyDefaultBots(store.bots, bootSelection, (id, next) => store.applyModelDefault(id, next))) return;
+  if (hostedModels || (!CLOUD_TEAM && fillEmptyDefaultBots(store.bots, bootSelection, (id, next) => store.applyModelDefault(id, next)))) return;
   const selection = withNewBotEffort(bootSelection, cfg.newBots?.effort,
     registry.get(bootSelection.instanceId)?.adapter.capabilities.effortLevels);
   for (const bot of store.bots) {
@@ -5767,7 +5767,7 @@ async function teamComputersPayload(): Promise<TeamComputersPayload> {
     configured: inventory.configured,
     ...(inventory.problem ? { problem: inventory.problem } : {}),
     computers: entries.map(entry => {
-      const machine = inventory.instances.find(instance => instance.ownerBotId === teamComputerOwner(entry.id));
+      const machine = inventory.instances.find(instance => instance.ownerBotId === teamComputerOwner(entry.id) || instance.ownerBotId === computerOwnerForBot(teamComputerOwner(entry.id)));
       return {
         id: entry.id, name: entry.name, section: entry.section,
         held: computerControl.snapshot(teamComputerOwner(entry.id)).held,
@@ -6191,7 +6191,7 @@ function claimManagedBoatMutation(instance: boat.ManagedBoatInventoryInstance): 
 
 /** One synchronous lane: whichever lifecycle operation starts first excludes the other. */
 function claimBotComputerLifecycle(botId: string, allowPreview = false): () => void {
-  if (boatLifecycleBusyBots.has(botId)) {
+  if (boatLifecycleBusyBots.has(botId) || boatLifecycleBusyBots.has(computerOwnerForBot(botId))) {
     throw Object.assign(new Error("this bot's cloud computer is being changed — wait for it to finish"), { status: 409 });
   }
   if (!allowPreview && computerPreviews.has(botId)) {
@@ -6545,7 +6545,7 @@ bus.subscribe((event: RuntimeEvent) => {
           },
         });
       }
-      if (verdict?.approve && asker && event.requestId) {
+      if ((verdict?.approve || verdict?.source === "safety-floor") && asker && event.requestId) {
         const settled = verdict.approve;
         const instanceId = event.providerInstanceId ?? asker.modelSelection.instanceId; const running = runningTurnEngines.get(event.threadId);
         const instance = running?.instanceId === instanceId ? running : registry.get(instanceId);
@@ -6559,7 +6559,7 @@ bus.subscribe((event: RuntimeEvent) => {
         );
         // Security: a never-list command is denied in place of any automatic allow.
         if (denyAtSafetyFloor({ event, requestId, bot: asker, adapter: instance?.adapter, isCurrent, say: pushMessage,
-          release: () => watchdog.setWaitingOnHuman(event.threadId, false) })) break;
+          release: () => watchdog.setWaitingOnHuman(event.threadId, false) }) || !settled) break;
         // The chip is written only AFTER the provider takes the answer.
         void (async () => {
           const outcome = await deliverFullAccessApproval(instance?.adapter, event.threadId, requestId, event.turnId, isCurrent);
@@ -7598,7 +7598,7 @@ async function beginTurn(
     throw Object.assign(new Error("this provider account is being updated — try again shortly"), { status: 409, code: "settling" });
   }
   assertWithinBudget(cfg, DATA_DIR);
-  if (boatLifecycleBusyBots.has(botId)) {
+  if (boatLifecycleBusyBots.has(botId) || boatLifecycleBusyBots.has(computerOwnerForBot(botId))) {
     const changing = "this bot's cloud computer is being changed — wait for it to finish";
     if (!answer.incident) throw Object.assign(new Error(changing), { status: 409, code: "settling" });
     computerSkipped ??= changing;
@@ -7788,7 +7788,7 @@ async function beginTurn(
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the engine was read");
       }
       if (opts?.runOn === "cloud") {
-        const readiness = await cloudRoutineReadiness(botId, threadId);
+        const readiness = await cloudRoutineReadiness(botId, "run", threadId);
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
           throw new DirectTurnSetupCancelled("turn stopped during cloud readiness");
         }
@@ -8966,7 +8966,7 @@ if (recoveryOwners.length > 0) {
   );
 }
 
-async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<{ ready: boolean; reason?: string }> {
+async function cloudRoutineReadiness(botId: string, phase: "schedule" | "run", threadId?: string): Promise<{ ready: boolean; reason?: string }> {
   const projected = threadId ? store.projectBotForTask(botId, threadId) : store.bot(botId);
   const selection = threadId ? turnSelection(botId, threadId) : projected?.modelSelection;
   const bot = projected && selection ? { ...projected, modelSelection: selection } : projected;
@@ -8991,20 +8991,19 @@ async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<
     if (teamComputer && !machine) {
       return { ready: false, reason: "The team's cloud computer is missing; explicitly create or retry it from the Team map." };
     }
-      // This probe checks identity and account only, without starting billing.
-    return { ready: true };
+    const reason = phase === "schedule" && await cloudRoutineQuotaRefusal(boatNotConfigured(bot, "routine").message);
+    return reason ? { ready: false, reason } : { ready: true };
   } catch (error) {
-    return {
-      ready: false,
-      reason: `The target bot's cloud computer could not be checked: ${redactSecretsInText(error instanceof Error ? error.message : String(error))}`,
-    };
+    const { status, providerCode } = (error ?? {}) as { status?: unknown; providerCode?: unknown };
+    const tag = typeof status === "number" ? ` (${status}${typeof providerCode === "string" ? ` ${providerCode}` : ""})` : "";
+    return { ready: false, reason: `The target bot's cloud computer could not be checked${tag}: ${redactSecretsInText(error instanceof Error ? error.message : String(error))}` };
   }
 }
 const routineRequests = new RoutineRequestService({
   store,
   routines, engines: { name: engineName, resetAt: (engine) => limitClock.resetAt(engine), botEngine: (botId) => store.bot(botId)?.modelSelection.instanceId },
   autoApply: routineAppliesDirectly,
-  cloudReady: cloudRoutineReadiness,
+  cloudReady: botId => cloudRoutineReadiness(botId, "schedule"),
   canPersist: proposalPersistence,
   // The card can sit open indefinitely, so the target is re-authorized at confirm, not just at proposal.
   validateTarget: (proposerBotId, target) => {
@@ -9031,7 +9030,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
       if (localVmModeChangeBusy) {
         return deletionResponse(409, { error: "Local VM settings are being updated — wait before deleting this bot" });
       }
-      if (boatLifecycleBusyBots.has(bot.id)) {
+      if (boatLifecycleBusyBots.has(bot.id) || boatLifecycleBusyBots.has(computerOwnerForBot(bot.id))) {
         return deletionResponse( 409, { error: "wait for this bot's cloud computer action to finish before deleting the bot" });
       }
       const activeRoutine = routines!.activeRunForBot(bot.id);
@@ -9918,7 +9917,7 @@ async function runClaimedGroupMemberTurn(
     reportDispatchError(message);
     return true;
   }
-  if (boatLifecycleBusyBots.has(readyBot.id)) {
+  if (boatLifecycleBusyBots.has(readyBot.id) || boatLifecycleBusyBots.has(computerOwnerForBot(readyBot.id))) {
     if (orchestration) {
       orchestration.result.outcome = "busy";
       return true;
@@ -11768,7 +11767,7 @@ function configStatus() {
       ...(composio.connectionMode(cfg) === "self-hosted" ? keyHint(cfg.composio?.apiKey) : {}),
       configured: composio.configured(cfg), mode: composio.connectionMode(cfg),
     },
-    box: { ...boat.describeBoatAccount(cfg), ...(boat.boatAccount(cfg)?.included ? {} : keyHint(cfg.box?.token)) },
+    box: { ...(boatCredential(undefined)?.included ? { configured: false } : boat.describeBoatAccount(cfg)), ...(boat.boatAccount(cfg)?.included ? {} : keyHint(cfg.box?.token)), ...(boatCredential(undefined)?.included || boat.describeBoatAccount(cfg).configured || !cfg.box?.token?.trim() ? {} : { configured: true }) },
     vps: { configured: Boolean(vpsSshAlias(cfg)), sshAlias: vpsSshAlias(cfg) ?? "" },
     opencodeGo: { ...keyStatus(cfg.opencodeGo?.apiKey), providerKeys: Object.keys(openCodeProviderKeys(cfg)) },
     tts: tts.describeVoice(cfg),
@@ -15251,7 +15250,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         const controlLeaseId = leaseResult?.data;
         if (action === "release") cloudComputerPower.renew(controlKey);
-        if (action === "take" && (boatLifecycleBusyBots.has(bot.id) || boatLifecycleBusyBots.has(controlKey))) {
+        if (action === "take" && (boatLifecycleBusyBots.has(bot.id) || boatLifecycleBusyBots.has(controlKey) || boatLifecycleBusyBots.has(computerOwnerForBot(controlKey)))) {
           return json(res, 409, { error: "this bot's cloud computer is being changed — wait before taking control" });
         }
         if (action === "take" && controlLeaseId) {

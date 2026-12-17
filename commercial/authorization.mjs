@@ -58,8 +58,8 @@ function refused(reason, approvalMode) {
 export function evaluatePolicy(input, tighten) {
   const given = input.risk;
   const risk = given && (given.executable === true || given.executable === false) ? given : actionRisk(input.action);
-  const parent = MODES.has(input.parentLevel) ? input.parentLevel : "full";
-  const requested = MODES.has(input.requestedLevel) ? input.requestedLevel : parent;
+  const parent = MODES.has(input.parentLevel) ? input.parentLevel : "ask";
+  const requested = MODES.has(input.requestedLevel) ? input.requestedLevel : "ask";
   const tightened = tighten({ parent, requested, driverKind: input.driverKind });
   const level = MODES.has(tightened?.level) ? tightened.level : "ask";
   if (input.requestedLevel === "custom" || input.parentLevel === "custom" || tightened?.refused === true) {

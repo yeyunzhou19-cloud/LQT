@@ -2951,7 +2951,7 @@ app.whenReady().then(async () => {
   talk.start({ globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer", starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir });
   // Before the window, so the harness has the CUA descriptor on first render.
   // The opt-in file is not a session. Smoke may start the driver; a paid signed-in page resumes it later.
-  const localExecutionOptedIn = process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1";
+  const localExecutionOptedIn = process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1" || process.env.LINGQITU_SMOKE_HARD_DEATH === "1";
   cuaReady =
     !desktopRemoteAccess && (process.platform === "darwin" || process.platform === "linux" || process.platform === "win32")
       ? startCua({ optedIn: localExecutionOptedIn }).catch((e) => {

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-lingqitu.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 
 const BOAT_TOKEN = "box_verification_fixture";
 const JPEG = Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==", "base64");
@@ -41,44 +42,24 @@ function mcpClient(server: { command: string; args: string[]; env: Record<string
 }
 
 it("keeps the bot's own engine on the cloud computer, and a failed place never breaks the bot", async () => {
-  const rows: Array<{ id: string; name: string; state: string }> = [];
   const commands: string[] = [];
-  let prompts = 0;
-  let boxesCreated = 0;
-  let boatCalls = 0;
-  /** A new Boat whose desktop link can't be made and whose rollback delete fails, leaving a deletion fence. */
-  let failNewBoat = false;
+  const ecs = await createAliyunEcsStub({
+    onCommand: (command) => {
+      commands.push(command);
+      return { stdout: `captured${JPEG.toString("utf8")}` };
+    },
+  });
+  const ACCOUNT_TOKEN = "a".repeat(64);
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   const upstream = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://fixture").pathname;
     let raw = ""; for await (const part of req) raw += part;
-    const body = raw ? JSON.parse(raw) : {};
+    void raw;
     res.setHeader("content-type", "application/json");
-    if (path.startsWith("/sandboxes")) boatCalls++;
     if (path === "/v1/models") return res.end(JSON.stringify({ data: [{ id: "tools-off-model" }] }));
     if (path === "/v1/chat/completions") {
       res.setHeader("content-type", "text/event-stream");
       return res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "Fixture reply" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
-    }
-    // Boat's own runner: the one thing a Hosted desktop turn must never reach.
-    if (path.endsWith("/prompt")) {
-      prompts++;
-      res.statusCode = 409;
-      return res.end(JSON.stringify({ ok: false, code: "provider_not_configured", message: "Prompting is locked until Claude Code is configured on the Agents page." }));
-    }
-    if (path === "/sandboxes" && req.method === "POST") {
-      boxesCreated++;
-      const row = { id: ["bx_23456789", "bx_3456789a"][rows.length]!, name: body.name, state: "idle" }; rows.push(row);
-      return res.end(JSON.stringify({ sandbox: row }));
-    }
-    if (path === "/sandboxes") return res.end(JSON.stringify({ sandboxes: rows }));
-    if (path.endsWith("/commands")) { commands.push(String(body.command)); return res.end(JSON.stringify({ exitCode: 0, stdout: "captured", stderr: "" })); }
-    if (path.endsWith("/artifacts")) { res.setHeader("content-type", "image/jpeg"); return res.end(JPEG); }
-    if (path.endsWith("/desktop")) return res.end(JSON.stringify(failNewBoat ? {} : { desktopUrl: "https://desktop.fixture.invalid" }));
-    const row = rows.find(entry => path === "/sandboxes/" + entry.id);
-    if (row) {
-      if (req.method === "DELETE" && failNewBoat) { res.statusCode = 500; return res.end(JSON.stringify({ ok: false, message: "fixture refused delete" })); }
-      if (req.method === "PATCH" && typeof body.name === "string") row.name = body.name;
-      return res.end(JSON.stringify({ sandbox: row }));
     }
     res.end("{}");
   });
@@ -87,9 +68,8 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
   if (!address || typeof address === "string") throw new Error("fixture failed to bind");
   const origin = `http://127.0.0.1:${address.port}`;
   const gate = join(await import("node:os").then(os => os.tmpdir()), `lingqitu-hosted-desktop-gate-${process.pid}-${Date.now()}`);
-  // Each turn uses the cloud computer as a real model would: its first computer call creates or wakes the Boat.
-  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1" },
-    undefined, undefined, undefined, undefined, undefined, [], origin).catch(async error => {
+  const fixture = await launchVerificationServer({ ...ecs.env(), ...account.env(), FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1" }).catch(async error => {
+    await ecs.close(); await account.close();
     upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve())); throw error;
   });
   const api = async (method: string, path: string, body?: unknown) => {
@@ -124,8 +104,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     rmSync(fixture.fixtureDumpPath, { force: true });
     const before = commands.length;
     await control(["send", "--bot", botId, "--task", threadId, "--text", "Take a screenshot of the hosted desktop."]);
-    await expect.poll(() => existsSync(fixture.fixtureDumpPath) || prompts > 0, { timeout: 15_000 }).toBe(true);
-    expect(prompts, "the turn was handed to Boat's own runner").toBe(0);
+    await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
     const sent = await dump();
     expect(sent.argv[sent.argv.indexOf("--model") + 1]).toBe(model);
     expect(sent.systemPrompt).toContain("You control the assigned cloud computer");
@@ -140,7 +119,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     try {
       expect((await client.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "fixture", version: "1" } })).result.serverInfo.name).toBe("lingqitu-computer");
       const listed = (await client.request("tools/list")).result.tools;
-      expect(listed).toHaveLength(13);
+      expect(listed).toHaveLength(14);
       expect(listed.find((tool: { name: string }) => tool.name === "exec").description)
         .toContain("Completion does not automatically resume this turn or notify a delegator");
       const shot = await client.request("tools/call", { name: "screenshot", arguments: {} });
@@ -158,57 +137,58 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
       expect(late.result.isError).toBe(true);
       expect(commands.length).toBe(afterTurn);
     } finally { await client.close(); }
-    expect(prompts).toBe(0);
   };
 
   try {
     const { bot } = await control(["new-bot", "--name", "Hosted fixture"]);
+    await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     const model = (await apiOk("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).modelSelection.model as string;
     expect(model).not.toBe("claude-fable-5");
 
     await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" });
     await hostedTurn(bot.id, bot.activeTaskId, model);
-    expect(boxesCreated).toBe(1);
+    expect(ecs.instances.size).toBe(1);
     const fresh = (await apiOk("POST", `/api/bots/${bot.id}/tasks`, {})).task.threadId as string;
     await hostedTurn(bot.id, fresh, model);
     await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: null });
     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${bot.activeTaskId}`, { surface: "cloud" });
     await hostedTurn(bot.id, bot.activeTaskId, model);
-    expect(boxesCreated).toBe(1);
+    expect(ecs.instances.size).toBe(1);
 
     const autoThread = (await apiOk("POST", `/api/bots/${bot.id}/tasks`, {})).task.threadId as string;
-    const callsBeforeAuto = boatCalls;
+    const callsBeforeAuto = ecs.calls.length;
     rmSync(fixture.fixtureDumpPath, { force: true });
     await control(["send", "--bot", bot.id, "--task", autoThread, "--text", "what is 2+2?"]);
     expect((await dump()).mcpConfig?.mcpServers?.computer?.args?.[1]).not.toBe("computer");
     await finish(bot.id, autoThread);
-    expect(boatCalls - callsBeforeAuto, "an Auto turn read the Boat account").toBe(0);
+    expect(ecs.calls.length - callsBeforeAuto, "an Auto turn read Aliyun ECS").toBe(0);
     expect((await task(bot.id, autoThread)).surface).toBeUndefined();
-    rows.length = 0;
+    ecs.instances.clear();
     await control(["send", "--bot", bot.id, "--task", autoThread, "--text", "and 3+3?"]);
     await finish(bot.id, autoThread);
-    expect(boxesCreated).toBe(1);
-    expect(boatCalls - callsBeforeAuto).toBe(0);
+    expect(ecs.instances.size).toBe(0);
+    expect(ecs.calls.length - callsBeforeAuto).toBe(0);
 
-    failNewBoat = true;
+    ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
     const { bot: fenced } = await control(["new-bot", "--name", "Fenced fixture"]);
+    await control(["set-model", "--bot", fenced.id, "--instance", "claude", "--model", model]);
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: "cloud" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Use the hosted desktop."]);
     expect((await control(["wait", "--bot", fenced.id, "--task", fenced.activeTaskId, "--timeout", "30"])).status).toBe("failed");
-    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Fenced fixture's cloud desktop didn't start. Try again.");
+    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Cloud desktops can't start right now. It isn't anything you did. Try again.");
     const failedRow = (await apiOk("GET", `/api/threads/${fenced.activeTaskId}/messages?limit=30`)).messages
       .filter((message: any) => message.kind !== "digest").at(-1);
-    expect(failedRow.tool.place).toEqual({ state: "cc-no-start", params: { bot: "Fenced fixture" }, source: "works-on" });
+    expect(failedRow.tool.place).toEqual({ state: "cc-unavailable", params: { bot: "Fenced fixture" }, source: "works-on" });
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "Try the hosted desktop again."]);
     expect((await control(["wait", "--bot", fenced.id, "--task", fenced.activeTaskId, "--timeout", "30"])).status).toBe("failed");
-    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Fenced fixture's previous cloud desktop is still being removed. Try again.");
+    expect((await lastRows(fenced.activeTaskId)).at(-1)).toBe("error: Cloud desktops can't start right now. It isn't anything you did. Try again.");
     await apiOk("PATCH", `/api/bots/${fenced.id}`, { computer: null });
-    const callsBeforeFencedAuto = boatCalls;
+    const callsBeforeFencedAuto = ecs.calls.length;
     await control(["send", "--bot", fenced.id, "--task", fenced.activeTaskId, "--text", "what is 2+2?"]);
     await finish(fenced.id, fenced.activeTaskId);
-    expect(boatCalls).toBe(callsBeforeFencedAuto);
-    failNewBoat = false;
-    expect(boxesCreated).toBe(2);
+    expect(ecs.calls.length).toBe(callsBeforeFencedAuto);
+    ecs.failAction("RunInstances", null);
+    expect(ecs.instances.size).toBe(0);
 
     await apiOk("PUT", "/api/config", { openaiCompat: { url: `${origin}/v1`, key: "synthetic-fixture-key", model: "tools-off-model" } });
     await apiOk("PATCH", "/api/instances/openaiCompat", { tools: false });
@@ -218,7 +198,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     await control(["send", "--bot", plain.id, "--task", plain.activeTaskId, "--text", "hello"]);
     expect((await control(["wait", "--bot", plain.id, "--task", plain.activeTaskId, "--timeout", "30"])).status).toBe("failed");
     expect((await lastRows(plain.activeTaskId)).at(-1)).toBe("error: tools-off-model can't use a desktop. Choose a model that can, such as Claude or ChatGPT. Choose another model in Tools-off fixture's settings.");
-    expect(boxesCreated).toBe(2);
+    expect(ecs.instances.size).toBe(0);
     expect((await task(plain.id, plain.activeTaskId)).busy).toBe(false);
     const { routine } = await apiOk("POST", "/api/routines", { name: "Tools-off cloud", botId: plain.id,
       prompt: "Inspect the cloud desktop.", runOn: "cloud", enabled: false,
@@ -231,14 +211,15 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     }, { timeout: 15_000 }).not.toBe("");
     expect((await control(["wait", "--bot", plain.id, "--task", routineThread, "--timeout", "30"])).status).toBe("failed");
     expect((await lastRows(routineThread)).at(-1)).toBe("error: tools-off-model can't use a desktop. Choose a model that can, such as Claude or ChatGPT. Choose another model in Tools-off fixture's settings.");
-    expect(boxesCreated).toBe(2);
+    expect(ecs.instances.size).toBe(0);
     await apiOk("PATCH", `/api/bots/${plain.id}`, { computer: null });
     await control(["send", "--bot", plain.id, "--task", plain.activeTaskId, "--text", "hello again"]);
     expect((await control(["wait", "--bot", plain.id, "--task", plain.activeTaskId, "--timeout", "30"])).status).toBe("settled");
-    expect(prompts).toBe(0);
   } finally {
     rmSync(gate, { force: true });
     await fixture.close();
+    await ecs.close();
+    await account.close();
     upstream.closeAllConnections();
     await new Promise<void>(resolve => upstream.close(() => resolve()));
   }

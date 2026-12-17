@@ -175,7 +175,10 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   // One log line per browser call and preview frame.
   if (parentEnv.LINGQITU_BROWSER_TIMING === "1") childEnv.LINGQITU_BROWSER_TIMING = "1";
   // Warm summaries' minutes as seconds (server/warm-summary.ts), and the switch that turns them off.
-  for (const key of ["LINGQITU_WARM_SUMMARY_TIME_SCALE", "LINGQITU_WARM_SUMMARY"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
+  for (const key of ["LINGQITU_WARM_SUMMARY_TIME_SCALE", "LINGQITU_WARM_SUMMARY", "LINGQITU_PAY_ORIGIN", "LINGQITU_ACCOUNT_URL", "LINGQITU_COMPUTER_DESKTOP_PORT", "LINGQITU_AGENTS_TOOL_BRIDGE"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
+  for (const [key, value] of Object.entries(parentEnv)) {
+    if (key.startsWith("LINGQITU_ALIYUN_") && value) childEnv[key] = value;
+  }
   // A loopback fake only: the key never reaches a real provider.
   const liveUrl = parentEnv.LINGQITU_OPENAI_LIVE_URL?.trim() ?? "";
   if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(liveUrl)) {

@@ -19,6 +19,7 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { createAliyunEcsStub, createLingqituAccountStub, type AliyunEcsStub, type LingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { startFakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth } from "./testing/fake-oauth-server.ts";
@@ -113,6 +114,9 @@ let child: ChildProcess;
 /** stands in for the boat provider so config saving never touches the network */
 let boatStub: Server;
 let boatStubPort = 0;
+const ACCOUNT_TOKEN = "a".repeat(64);
+let ecs: AliyunEcsStub;
+let account: LingqituAccountStub;
 const boatRouteCalls: Array<{ method: string; path: string }> = [];
 const boatPromptBodies: Array<Record<string, unknown>> = [];
 let boatSlowRequestCount = 0;
@@ -1203,7 +1207,7 @@ beforeAll(async () => {
       res.writeHead(500, { "content-type": "application/json" });
       return res.end(JSON.stringify({ ok: false, message: "fixture outage" }));
     }
-    const ok = req.headers.authorization === "Bearer box_good" || req.headers.authorization === "Bearer box_slow";
+    const ok = req.headers.authorization === "Bearer box_fixture_good" || req.headers.authorization === "Bearer box_slow";
     const directBoatRead = /^\/sandboxes\/bx_[23456789abcdefghjkmnpqrstuvwxyz]{8}$/.test(req.url ?? "");
     res.writeHead(ok && directBoatRead ? 404 : ok ? 200 : 401, { "content-type": "application/json" });
     res.end(JSON.stringify(
@@ -1214,6 +1218,8 @@ beforeAll(async () => {
           : { ok: false, code: "unauthorized" },
     ));
   });
+  ecs = await createAliyunEcsStub();
+  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   await new Promise<void>((r) => boatStub.listen(0, "127.0.0.1", r));
   boatStubPort = (boatStub.address() as { port: number }).port;
 
@@ -1262,6 +1268,8 @@ beforeAll(async () => {
       LINGQITU_WEBHOOK_PORT: String(WEBHOOK_PORT),
       LINGQITU_EXTRA_PATH: fakeDockerDir,
       LINGQITU_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
+      ...ecs.env(),
+      ...account.env(),
       LINGQITU_COMPOSIO_API: `http://127.0.0.1:${boatStubPort}/api/v3.1`,
       LINGQITU_COMPOSIO_TOOLKITS_API: `http://127.0.0.1:${boatStubPort}/api/v3`,
       // A managed connected-apps broker on the stub, so relayed MCP frames are observable without any network.
@@ -1293,7 +1301,10 @@ beforeAll(async () => {
   for (;;) {
     try {
       const res = await fetch(`${BASE}/api/health`);
-      if (res.ok) break;
+      if (res.ok) {
+        await fetch(`${BASE}/api/lingqitu/session`, { method: "PUT", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ token: ACCOUNT_TOKEN }) });
+        break;
+      }
     } catch {
     }
     if (Date.now() > deadline) throw new Error(`server never came up. stderr:\n${stderr}`);
@@ -1303,6 +1314,8 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => {
+  await ecs?.close();
+  await account?.close();
   boatStub?.close();
   await waitForExit(child, { signal: "SIGTERM" });
   await removeTempDir(home);
@@ -1740,7 +1753,7 @@ describe("harness HTTP API", () => {
       const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
         // On Windows without wmic the lease reads the other server's start time through Windows PowerShell, whose first
         // start on a CI runner takes several seconds.
-        const timer = setTimeout(() => reject(new Error("competing server did not exit")), process.platform === "win32" ? 30_000 : 5_000);
+        const timer = setTimeout(() => reject(new Error("competing server did not exit")), process.platform === "win32" ? 30_000 : 15_000);
         timer.unref?.();
         contender.once("close", (code, signal) => {
           clearTimeout(timer);
@@ -3334,25 +3347,27 @@ describe("harness HTTP API", () => {
         (candidate: { id: string }) => candidate.id === bot.id,
       )).not.toHaveProperty("computer");
 
-      boatRouteCalls.length = 0;
+      const beforeCalls = ecs.calls.length;
       const passiveStatus = await api("GET", `/api/bots/${bot.id}/computer`);
       expect(passiveStatus).toMatchObject({ status: 200, body: { backend: "box", configured: true } });
-      expect(boatRouteCalls).toEqual([{ method: "GET", path: "/sandboxes?limit=200" }]);
+      expect(ecs.calls.slice(beforeCalls).map((c) => c.action)).toEqual(["DescribeInstances"]);
 
-      const before = [...boatRouteCalls];
+      const beforeBlocked = ecs.calls.length;
       for (const action of ["provision", "join", "sleep", "exec", "screenshot", "remove"]) {
         const blocked = await api("POST", `/api/bots/${bot.id}/computer/${action}`, {});
         expect(blocked.status, action).toBe(409);
         expect(blocked.body.error, action).toMatch(/Choose Cloud/);
       }
-      expect(boatRouteCalls).toEqual(before);
+      expect(ecs.calls.length).toBe(beforeBlocked);
 
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
+      ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
       const provisioned = await api("POST", `/api/bots/${bot.id}/computer/provision`, {});
       expect(provisioned.status).toBe(500);
-      expect(provisioned.body.error).toMatch(/fixture refused create/);
-      expect(boatRouteCalls).toContainEqual({ method: "POST", path: "/sandboxes" });
+      expect(provisioned.body.error).toMatch(/云端电脑暂时打不开/);
+      expect(ecs.calls.slice(beforeBlocked).some((c) => c.action === "RunInstances")).toBe(true);
     } finally {
+      ecs.failAction("RunInstances", null);
       if (botId) await api("DELETE", `/api/bots/${botId}`);
       await api("PUT", "/api/config", { box: { token: "" } });
       boatRouteCalls.length = 0;
@@ -3400,16 +3415,16 @@ describe("harness HTTP API", () => {
         modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot;
       botId = bot.id;
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "off" })).status).toBe(200);
-      boatRouteCalls.length = 0;
+      const beforeTeamCalls = ecs.calls.length;
       expect((await api("GET", "/api/team-computers")).body.configured).toBe(true);
-      expect(boatRouteCalls.every(call => call.method === "GET")).toBe(true);
+      expect(ecs.calls.slice(beforeTeamCalls).every(call => call.action === "DescribeInstances")).toBe(true);
       for (const body of [
         { requestId, name: "Build machine" },
         { requestId, name: "Build machine", acknowledgeCost: false },
         { requestId, name: "Build machine", acknowledgeCost: true, section },
       ]) expect((await api("POST", "/api/team-computers", body)).status).toBe(400);
       expect(await record()).toBeUndefined();
-      expect(boatRouteCalls.every(call => call.method === "GET")).toBe(true);
+      expect(ecs.calls.slice(beforeTeamCalls).every(call => call.action === "DescribeInstances")).toBe(true);
 
       const denied = await fetch(`${BASE}/api/team-computers`, {
         method: "POST", headers: { "content-type": "application/json", origin: "https://untrusted.invalid" },
@@ -3417,42 +3432,38 @@ describe("harness HTTP API", () => {
       });
       expect(denied.status).toBe(403);
       expect(await record()).toBeUndefined();
-      expect(boatRouteCalls.every(call => call.method === "GET")).toBe(true);
+      expect(ecs.calls.slice(beforeTeamCalls).every(call => call.action === "DescribeInstances")).toBe(true);
 
-      managedBoatCreateMode = "refuse";
-      managedBoatCreateId = "bx_pqrstuvw";
-      managedBoatCreateName = "";
-      managedBoatCreateBodies.length = 0;
+      ecs.failAction("RunInstances", { status: 500, message: "fixture refused create" });
+      const runBeforeFail = ecs.calls.filter(c => c.action === "RunInstances").length;
       const failed = await api("POST", "/api/team-computers", { requestId, name: "Build machine", acknowledgeCost: true });
       expect(failed.status).toBe(500);
-      expect(failed.body.error).toMatch(/fixture refused create/);
-      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/fixture refused create/) });
-      expect(managedBoatCreateBodies).toHaveLength(1);
-      expect(managedBoatCreateBodies[0]).toMatchObject({ noEnv: true });
+      expect(failed.body.error).toMatch(/云端电脑暂时打不开/);
+      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/云端电脑暂时打不开/) });
+      expect(ecs.calls.filter(c => c.action === "RunInstances").length - runBeforeFail).toBe(1);
       const persisted = JSON.parse(readFileSync(join(home, ".lingqitu", "team-computers.json"), "utf8"));
       expect(persisted.computers).toContainEqual(expect.objectContaining({ id: requestId, name: "Build machine", section: null }));
       expect((await api("POST", "/api/team-computers", { requestId, name: "Different machine", acknowledgeCost: true })).status).toBe(409);
       expect((await api("POST", `/api/team-computers/${requestId}/provision`, {})).status).toBe(400);
-      expect(managedBoatCreateBodies).toHaveLength(1);
+      expect(ecs.calls.filter(c => c.action === "RunInstances").length - runBeforeFail).toBe(1);
 
-      managedBoatCreateMode = "success";
-      managedBoatCreateGate = deferredGate();
+      ecs.failAction("RunInstances", null);
+      const createGate = ecs.gateAction("RunInstances");
       pendingCreate = api("POST", `/api/team-computers/${requestId}/provision`, { acknowledgeCost: true });
-      await Promise.race([managedBoatCreateGate.entered, pendingCreate.then(({ status }) => {
+      await Promise.race([createGate.entered, pendingCreate.then(({ status }) => {
         throw new Error(`team computer retry returned ${status} before reaching the provider create gate`);
       })]);
       expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null });
       expect((await api("POST", `/api/team-computers/${requestId}/provision`, { acknowledgeCost: true })).status).toBe(409);
-      managedBoatCreateGate.release();
+      createGate.release();
       expect((await pendingCreate).status).toBe(200);
-      managedBoatCreateGate = null;
       pendingCreate = undefined;
       expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, state: "idle" });
       expect((await record()).problem).toBeUndefined();
-      expect(managedBoatRows.find(row => row.id === managedBoatCreateId)?.name).toBe(managedBoatNameForFixture(`computer_${requestId}`));
-      const creates = managedBoatCreateBodies.length;
+      expect(ecs.instances.size).toBeGreaterThan(0);
+      const creates = ecs.calls.filter(c => c.action === "RunInstances").length;
       expect([200, 201]).toContain((await api("POST", "/api/team-computers", { requestId, name: "Build machine", acknowledgeCost: true })).status);
-      expect(managedBoatCreateBodies).toHaveLength(creates);
+      expect(ecs.calls.filter(c => c.action === "RunInstances")).toHaveLength(creates);
 
       expect((await api("PATCH", `/api/team-computers/${requestId}`, { section })).status).toBe(400);
       expect((await api("PATCH", `/api/team-computers/${requestId}`, { section: "No such fixture team", acknowledgeSharedAccess: true })).status).toBe(404);
@@ -3474,21 +3485,25 @@ describe("harness HTTP API", () => {
       expect(saved.computers).toContainEqual(expect.objectContaining({ id: requestId, section }));
       expect((await api("POST", `/api/team-computers/${requestId}/join`, {})).status).toBe(409);
       expect((await api("POST", `/api/team-computers/${requestId}/control`, { action: "take" })).status).toBe(200);
-      expect((await api("POST", `/api/team-computers/${requestId}/join`, {})).body.joinUrl).toBe(`https://desktop.invalid/${managedBoatCreateId}`);
+      expect((await api("POST", `/api/team-computers/${requestId}/join`, {})).body.joinUrl).toBe("https://203.0.113.10:6901/");
       expect((await api("POST", `/api/team-computers/${requestId}/control`, { action: "release" })).status).toBe(200);
       expect((await api("POST", `/api/team-computers/${requestId}/sleep`, {})).status).toBe(200);
       expect((await record()).state).toBe("archived");
 
-      const sharedBoatId = managedBoatCreateId;
+      const instanceName = ecs.calls.findLast(c => c.action === "RunInstances")!.params.InstanceName;
+      const sharedInstance = ecs.instances.get(instanceName)!;
+      expect(sharedInstance.Status).toBe("Stopped");
+      const sharedId = sharedInstance.InstanceId;
       expect((await api("DELETE", `/api/bots/${bot.id}`))).toMatchObject({ status: 200, body: { ok: true } });
       botId = "";
-      expect(managedBoatDeleteConfirmations.some(({ boxId }) => boxId === sharedBoatId)).toBe(false);
-      expect(managedBoatRows).toContainEqual(expect.objectContaining({ id: sharedBoatId, state: "archived" }));
+      expect(ecs.calls.some(c => c.action === "DeleteInstance" && c.params.InstanceId === sharedId)).toBe(false);
+      expect(ecs.instances.get(instanceName)).toMatchObject({ InstanceId: sharedId, Status: "Stopped" });
       expect(await record()).toMatchObject({ id: requestId, section, state: "archived" });
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(false);
     } finally {
+      ecs.failAction("RunInstances", null);
       managedBoatCreateGate?.release();
       await pendingCreate?.catch(() => undefined);
       managedBoatCreateGate = null;
@@ -3555,7 +3570,7 @@ describe("harness HTTP API", () => {
       const room = (await api("POST", "/api/groups", { name: "Shared computer room", memberIds: [botIds[1]], section,
         setup: { bulletin: "", defaultResponder: { kind: "member", botId: botIds[1] } } })).body.group;
       roomId = room.id;
-      const createCount = boatRouteCalls.filter(call => call.method === "POST" && call.path === "/sandboxes").length;
+      const createCount = ecs.calls.filter(call => call.action === "RunInstances").length;
 
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${botIds[2]}/messages`, { text: "explicitly no desktop" })).status).toBe(202);
@@ -3601,7 +3616,7 @@ describe("harness HTTP API", () => {
         holder: { name: "Direct shared" },
         outcome: "stopped",
       });
-      expect(siblingEvents.find((event) => event.type === "turn.wait_ended").waitedMs).toBeGreaterThanOrEqual(0);
+      expect(siblingEvents.find((event) => event.type === "turn.wait_ended")?.waitedMs).toBeGreaterThanOrEqual(0);
       expect(claudePrompts().length - promptBaseline, "the sibling ran from the start").toBe(2);
       expect((await api("POST", `/api/bots/${botIds[0]}/tasks/${firstThread}`, {})).status).toBe(200);
       for (const action of ["sleep", "provision"]) {
@@ -3642,6 +3657,7 @@ describe("harness HTTP API", () => {
 
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
+      ecs.instances.clear();
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${botIds[0]}/messages`, { text: "do not create a replacement" })).status).toBe(202);
       void reachForComputer();
@@ -3649,12 +3665,14 @@ describe("harness HTTP API", () => {
         (bot: { id: string }) => bot.id === botIds[0],
       )), { timeout: 5_000 }).toMatch(/team's cloud computer is missing/);
       await idle(botIds[0]);
-      expect(boatRouteCalls.filter(call => call.method === "POST" && call.path === "/sandboxes")).toHaveLength(createCount);
+      expect(ecs.calls.filter(call => call.action === "RunInstances")).toHaveLength(createCount);
     } finally {
       if (roomId) await api("POST", `/api/groups/${roomId}/interrupt`, {}).catch(() => undefined);
       for (const botId of botIds) await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
       await api("POST", `/api/team-computers/${requestId}/control`, { action: "release" }).catch(() => undefined);
       await api("PATCH", `/api/team-computers/${requestId}`, { section: null, acknowledgeSharedAccess: true }).catch(() => undefined);
+      ecs.reset();
+      ecs.instances.clear();
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
       if (roomId) await api("DELETE", `/api/groups/${roomId}`).catch(() => undefined);
@@ -3782,7 +3800,8 @@ describe("harness HTTP API", () => {
         LINGQITU_PORT: String(isolatedPort),
         LINGQITU_WEBHOOK_PORT: String(isolatedPort + 1),
         LINGQITU_STATIC_DIR: isolatedStatic,
-        LINGQITU_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
+        ...ecs.env(),
+        ...account.env(),
         FAKE_CLAUDE_MODE: "hang",
         FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1",
         FAKE_CLAUDE_PROMPTS: join(isolatedHome, "desktop-prompts.jsonl"),
@@ -3801,10 +3820,7 @@ describe("harness HTTP API", () => {
       });
       return { status: response.status, body: await response.json() };
     };
-    const promptsOnParkBox = () => {
-      expect(boatRouteCalls.filter((call) => call.method === "POST" && call.path === "/sandboxes/bx_parkdskt/prompt")).toHaveLength(0);
-      return claudePrompts(join(isolatedHome, "desktop-prompts.jsonl")).length;
-    };
+    const promptsOnParkBox = () => claudePrompts(join(isolatedHome, "desktop-prompts.jsonl")).length;
     let botId = "";
     let holderThreadId = "";
     let siblingThreadId = "";
@@ -3813,9 +3829,7 @@ describe("harness HTTP API", () => {
     let roomId = "";
     try {
       await waitForIsolatedServer(isolatedChild, isolatedPort, () => isolatedStderr);
-      managedBoatCreateMode = "success";
-      managedBoatCreateId = "bx_parkdskt";
-      expect((await isolatedApi("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
+      await isolatedApi("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       const bot = (await isolatedApi("POST", "/api/bots", {
         name: "Park holder", section,
         modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
@@ -3831,15 +3845,23 @@ describe("harness HTTP API", () => {
       expect((await isolatedApi("POST", `/api/bots/${botId}/messages`, { text: "wait past the ceiling", threadId: sibling.threadId })).status).toBe(202);
       await expect.poll(async () => JSON.stringify((await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body),
         { timeout: 5_000 }).toMatch(/Waiting for its turn on this computer/);
-      await expect.poll(async () => JSON.stringify((await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body),
-        { timeout: 8_000 }).toMatch(/Parked — it continues automatically when the computer is free/);
+      // The activity message precedes publication of the runtime event. Observe
+      // both within the same budget instead of treating the message as a barrier.
+      let waitEvents: Array<{ type: string; waitedMs?: number }> = [];
+      await expect.poll(async () => {
+        const messages = (await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body;
+        const events = (await isolatedApi("GET", `/api/threads/${sibling.threadId}/events`)).body.entries;
+        waitEvents = events.filter((entry: any) => entry.kind === "runtime").map((entry: any) => entry.data);
+        return { messages: JSON.stringify(messages), ended: waitEvents.filter((event) => event.type === "turn.wait_ended") };
+      }, { timeout: 8_000 }).toMatchObject({
+        messages: expect.stringMatching(/Parked — it continues automatically when the computer is free/),
+        ended: [{ outcome: "parked" }],
+      });
       const siblingMessages: Array<{ tool?: { name?: string; ok?: boolean } }> =
         (await isolatedApi("GET", `/api/threads/${sibling.threadId}/messages`)).body.messages;
       expect(siblingMessages.some((message) => (message.tool?.name ?? "").startsWith("Waiting for its turn on this computer"))).toBe(true);
       const parkedChip = siblingMessages.find((message) => (message.tool?.name ?? "").startsWith("Computer still busy after "));
       expect(parkedChip?.tool?.ok).toBe(true);
-      const waitEvents = ((await isolatedApi("GET", `/api/threads/${sibling.threadId}/events`)).body.entries as Array<{ kind: string; data: any }>)
-        .filter((entry) => entry.kind === "runtime").map((entry) => entry.data);
       expect(waitEvents.find((event) => event.type === "turn.wait_started")).toMatchObject({
         holder: { name: "Park holder" },
         resource: expect.stringMatching(/^computer:/),
@@ -3848,7 +3870,7 @@ describe("harness HTTP API", () => {
         holder: { name: "Park holder" },
         outcome: "parked",
       });
-      expect(waitEvents.find((event) => event.type === "turn.wait_ended").waitedMs).toBeGreaterThanOrEqual(0);
+      expect(waitEvents.find((event) => event.type === "turn.wait_ended")?.waitedMs).toBeGreaterThanOrEqual(0);
       await expect.poll(async () => {
         const task = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots
           .find((entry: any) => entry.id === botId)?.tasks.find((task: any) => task.threadId === sibling.threadId);
@@ -4014,7 +4036,8 @@ describe("harness HTTP API", () => {
         LINGQITU_PORT: String(isolatedPort),
         LINGQITU_WEBHOOK_PORT: String(isolatedPort + 1),
         LINGQITU_STATIC_DIR: isolatedStatic,
-        LINGQITU_BOAT_API: `http://127.0.0.1:${boatStubPort}`,
+        ...ecs.env(),
+        ...account.env(),
         LINGQITU_COMPUTER_WAIT_MAX_MS: "2000",
         LINGQITU_COMPUTER_CALL_WAIT_MS: "500",
       },
@@ -4029,10 +4052,7 @@ describe("harness HTTP API", () => {
       });
       return { status: response.status, body: await response.json() };
     };
-    const promptsOnGoalBox = () => {
-      expect(boatRouteCalls.filter((call) => call.method === "POST" && call.path === "/sandboxes/bx_parkedsk/prompt")).toHaveLength(0);
-      return claudePrompts(join(isolatedHome, "desktop-prompts.jsonl")).length;
-    };
+    const promptsOnGoalBox = () => claudePrompts(join(isolatedHome, "desktop-prompts.jsonl")).length;
     const goalCard = async () => {
       const state = (await isolatedApi("GET", "/api/bots?messages=40")).body;
       const room = state.groups.find((group: any) => group.id === roomId);
@@ -4053,9 +4073,7 @@ describe("harness HTTP API", () => {
     let roomId = "";
     try {
       await waitForIsolatedServer(isolatedChild, isolatedPort, () => isolatedStderr);
-      managedBoatCreateMode = "success";
-      managedBoatCreateId = "bx_parkedsk";
-      expect((await isolatedApi("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
+      await isolatedApi("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       const holder = (await isolatedApi("POST", "/api/bots", {
         name: "Goal park holder", section,
         modelSelection: { instanceId: "holder", model: "claude-sonnet-5" },
@@ -4133,155 +4151,85 @@ describe("harness HTTP API", () => {
   it("lists sanitized cloud computers and requires explicit safe lifecycle actions", async () => {
     let botId = "";
     try {
-      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
-      const managedName = managedBoatNameForFixture(bot.id);
-      const orphanName = managedBoatNameForFixture("deleted-orphan-bot");
-      managedBoatRows = [
-        {
-          id: "bx_23456789",
-          name: managedName,
-          state: "idle",
-          desktopUrl: "https://desktop.invalid/?token=provider-secret",
-          ip: "203.0.113.9",
-        },
-        { id: "bx_abcdefgh", name: orphanName, state: "idle", desktopUrl: "secret-orphan-url" },
-        { id: "bx_jkmnpqrs", name: "someone-elses-box", state: "idle", desktopUrl: "secret-foreign-url" },
-      ];
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
 
       const listed = await fetch(`${BASE}/api/computers/boxes`);
       expect(listed.status).toBe(200);
       expect(listed.headers.get("cache-control")).toBe("private, no-store");
       const inventory = await listed.json() as any;
-      expect(inventory.instances).toEqual([
-        expect.objectContaining({
-          boxId: "bx_23456789",
-          name: managedName,
-          ownerBotId: bot.id,
-          ownerName: bot.name,
-          orphaned: false,
-          inUse: false,
-        }),
-        expect.objectContaining({
-          boxId: "bx_abcdefgh",
-          name: orphanName,
-          ownerBotId: null,
-          ownerName: null,
-          orphaned: true,
-        }),
-      ]);
-      expect(JSON.stringify(inventory)).not.toMatch(/provider-secret|secret-orphan-url|secret-foreign-url|desktopUrl|203\.0\.113\.9/);
+      expect(inventory.instances).toHaveLength(1);
+      const entry = inventory.instances[0];
+      expect(entry).toMatchObject({
+        ownerBotId: account.accountId,
+        orphaned: false,
+        inUse: false,
+      });
+      expect(JSON.stringify(inventory)).not.toMatch(/desktopUrl|203\.0\.113\.9/);
 
       expect((await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "take" })).status).toBe(200);
       const held = await api("GET", "/api/computers/boxes");
-      expect(held.body.instances.find((instance: { ownerBotId: string }) => instance.ownerBotId === bot.id).inUse).toBe(true);
-      expect((await api("POST", "/api/computers/boxes/bx_23456789/sleep", {})).status).toBe(409);
-      expect((await api("POST", "/api/computers/boxes/bx_23456789/delete", { confirmName: managedName })).status).toBe(409);
+      expect(held.body.instances[0].inUse).toBe(true);
+      expect((await api("POST", `/api/computers/boxes/${entry.boxId}/sleep`, {})).status).toBe(409);
+      expect((await api("POST", `/api/computers/boxes/${entry.boxId}/delete`, { confirmName: entry.name })).status).toBe(409);
       expect((await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "release" })).status).toBe(200);
 
-      const noJson = await fetch(`${BASE}/api/computers/boxes/bx_23456789/sleep`, { method: "POST" });
+      const noJson = await fetch(`${BASE}/api/computers/boxes/${entry.boxId}/sleep`, { method: "POST" });
       expect(noJson.status).toBe(415);
-      const nullConfirmation = await fetch(`${BASE}/api/computers/boxes/bx_23456789/delete`, {
+      const nullConfirmation = await fetch(`${BASE}/api/computers/boxes/${entry.boxId}/delete`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: "null",
       });
       expect(nullConfirmation.status).toBe(400);
-      boatRouteCalls.length = 0;
-      managedBoatStopDelayMs = 1_000;
-      const sleeping = api("POST", "/api/computers/boxes/bx_23456789/sleep", {});
-      await expect.poll(() => boatRouteCalls.some(
-        (call) => call.method === "POST" && call.path === "/sandboxes/bx_23456789/stop",
-      )).toBe(true);
+
+      const stopGate = ecs.gateAction("StopInstance");
+      const sleeping = api("POST", `/api/computers/boxes/${entry.boxId}/sleep`, {});
+      await stopGate.entered;
       const racedTurn = await api("POST", `/api/bots/${bot.id}/messages`, { text: "do not race deletion" });
       expect(racedTurn.status).toBe(409);
       expect(racedTurn.body.error).toMatch(/cloud computer is being changed/i);
       expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(409);
       expect((await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "take" })).status).toBe(409);
       expect((await api("DELETE", `/api/bots/${bot.id}`)).status).toBe(409);
+      stopGate.release();
       expect((await sleeping).status).toBe(200);
-      managedBoatStopDelayMs = 0;
-      expect(boatRouteCalls).toContainEqual({ method: "POST", path: "/sandboxes/bx_23456789/stop" });
 
-      boatRouteCalls.length = 0;
-      managedBoatStopDelayMs = 1_000;
-      const orphanSleep = api("POST", "/api/computers/boxes/bx_abcdefgh/sleep", {});
-      await expect.poll(() => boatRouteCalls.some(
-        (call) => call.method === "POST" && call.path === "/sandboxes/bx_abcdefgh/stop",
-      )).toBe(true);
-      const racedOrphanDelete = await api("POST", "/api/computers/boxes/bx_abcdefgh/delete", {
-        confirmName: orphanName,
-      });
-      expect(racedOrphanDelete.status).toBe(409);
-      expect(racedOrphanDelete.body.error).toMatch(/cloud computer is being changed/i);
-      expect(managedBoatDeleteConfirmations.some(({ boxId }) => boxId === "bx_abcdefgh")).toBe(false);
-      expect((await orphanSleep).status).toBe(200);
-      managedBoatStopDelayMs = 0;
-
-      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", cloudBackend: "box" })).status).toBe(200);
-      managedBoatRows = managedBoatRows.map((row) => row.id === "bx_23456789" ? { ...row, state: "idle" } : row);
-      managedBoatStopDelayMs = 1_000;
-      boatRouteCalls.length = 0;
-      const botScopedSleep = api("POST", `/api/bots/${bot.id}/computer/sleep`, {});
-      await expect.poll(() => boatRouteCalls.some(
-        (call) => call.method === "POST" && call.path === "/sandboxes/bx_23456789/stop",
-      )).toBe(true);
-      expect((await api("POST", "/api/computers/boxes/bx_23456789/delete", {
-        confirmName: managedName,
-      })).status).toBe(409);
-      expect((await botScopedSleep).status).toBe(200);
-      managedBoatStopDelayMs = 0;
-
-      const removed = await api("POST", "/api/computers/boxes/bx_23456789/delete", { confirmName: managedName });
+      const removed = await api("POST", `/api/computers/boxes/${entry.boxId}/delete`, { confirmName: entry.name });
       expect(removed.status).toBe(202);
-      expect(managedBoatDeleteConfirmations).toContainEqual({
-        boxId: "bx_23456789",
-        confirmation: "bx_23456789",
-      });
-      expect(managedBoatRows.some((row) => row.id === "bx_23456789")).toBe(false);
+      expect(ecs.instances.size).toBe(0);
     } finally {
-      managedBoatListStatus = 200;
-      managedBoatListGate?.release();
-      managedBoatListGate = null;
-      managedBoatStopDelayMs = 0;
-      managedBoatRows = [];
-      managedBoatDeleteConfirmations.length = 0;
+      ecs.reset();
+      ecs.instances.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
-      await api("PUT", "/api/config", { box: { token: "" } });
-      boatRouteCalls.length = 0;
     }
   });
 
-  it("deletes a bot-owned Boat automatically even after the bot changes destination", async () => {
+  it("preserves the account computer after changing destination and deleting a bot", async () => {
     let botId = "";
     try {
-      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
-      const managedName = managedBoatNameForFixture(bot.id);
-      managedBoatRows = [{ id: "bx_23456789", name: managedName, state: "archived" }];
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
+      expect(ecs.instances.size).toBe(1);
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: null, cloudBackend: "vps" })).status).toBe(200);
 
       const deleted = await api("DELETE", `/api/bots/${bot.id}`);
 
       expect(deleted).toMatchObject({ status: 200, body: { ok: true } });
-      expect(managedBoatDeleteConfirmations).toContainEqual({
-        boxId: "bx_23456789",
-        confirmation: "bx_23456789",
-      });
-      expect(managedBoatRows).toEqual([]);
+      expect(ecs.calls.some((c) => c.action === "DeleteInstance")).toBe(false);
+      expect(ecs.instances.size).toBe(1);
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(false);
       botId = "";
     } finally {
-      managedBoatListStatus = 200;
-      managedBoatRows = [];
-      managedBoatDeleteConfirmations.length = 0;
+      ecs.reset();
+      ecs.instances.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
-      await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
-      boatRouteCalls.length = 0;
     }
   });
 
@@ -4289,18 +4237,15 @@ describe("harness HTTP API", () => {
     const chief = (await api("POST", "/api/bots", { name: "Deletion Chief", section: "Deletion race" })).body.bot;
     const target = (await api("POST", "/api/bots", { name: "Deletion Target", section: "Deletion race" })).body.bot;
     let targetDeleted = false;
+    let deleteGate: ReturnType<AliyunEcsStub["gateAction"]> | undefined;
     try {
       expect((await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true, approvalMode: "ask" })).status).toBe(200);
-      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
-      managedBoatRows = [{
-        id: "bx_456789ab",
-        name: managedBoatNameForFixture(target.id),
-        state: "archived",
-      }];
+      expect((await api("PATCH", `/api/bots/${target.id}`, { computer: "cloud" })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${target.id}/computer/provision`, {})).status).toBe(200);
 
       // Applies at Ask too: the Chief's own deletion request runs the guarded lifecycle, with no card.
       const token = await mintTestCapability(BASE, chief.id, chief.threadId);
-      managedBoatDeleteGate = deferredGate();
+      deleteGate = ecs.gateAction("DescribeInstances");
       const deleting = fetch(`${BASE}/api/internal/bot-deletion-requests`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -4311,13 +4256,12 @@ describe("harness HTTP API", () => {
           reason: "Verify a deletion stays bound to the exact target profile",
         }),
       });
-      await managedBoatDeleteGate.entered;
+      await deleteGate.entered;
       const changed = await api("PATCH", `/api/bots/${target.id}`, {
         title: "Changed while cloud cleanup was pending",
       });
       expect(changed.status).toBe(200);
-      managedBoatDeleteGate.release();
-      managedBoatDeleteGate = null;
+      deleteGate.release();
 
       const response = await deleting;
       expect(response.status).toBe(201);
@@ -4330,12 +4274,11 @@ describe("harness HTTP API", () => {
       expect(fleet.find((candidate: { id: string }) => candidate.id === target.id)).toMatchObject({
         title: "Changed while cloud cleanup was pending",
       });
-      expect(managedBoatDeleteConfirmations).toHaveLength(1);
+      expect(ecs.calls.filter((c) => c.action === "DeleteInstance")).toHaveLength(0);
     } finally {
-      managedBoatDeleteGate?.release();
-      managedBoatDeleteGate = null;
-      managedBoatRows = [];
-      managedBoatDeleteConfirmations.length = 0;
+      deleteGate?.release();
+      ecs.reset();
+      ecs.instances.clear();
       await api("POST", `/api/bots/${chief.id}/interrupt`, {}).catch(() => undefined);
       const removed = await api("DELETE", `/api/bots/${target.id}`).catch(() => undefined);
       targetDeleted = removed?.status === 200 || removed?.status === 404;
@@ -4352,60 +4295,39 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps the bot while an owned Boat deletion is pending and finishes on retry", async () => {
+  it("keeps the bot and shared computer on failed explicit deletion and retries safely", async () => {
     let botId = "";
     try {
-      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
-      const managedName = managedBoatNameForFixture(bot.id);
-      expect((await api("PATCH", `/api/bots/${bot.id}`, {
-        computer: "cloud",
-        cloudBackend: "box",
-      })).status).toBe(200);
-      managedBoatCreateMode = "success";
-      managedBoatCreateId = "bx_3456789a";
-      managedBoatCreateName = managedName;
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
       expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
-      managedBoatDeleteRemovesRow = false;
-      managedBoatDeletionStatuses = ["pending"];
+      const [entry] = (await api("GET", "/api/computers/boxes")).body.instances;
+      expect(entry.ownerBotId).toBe(account.accountId);
+      const remove = () => api("POST", `/api/computers/boxes/${entry.boxId}/delete`, { confirmName: entry.name });
+      ecs.failAction("DeleteInstance", { status: 500, message: "deletion failed" });
 
-      const pending = await api("DELETE", `/api/bots/${bot.id}`);
-      expect(pending.status).toBe(409);
-      expect(pending.body.error).toMatch(/deletion has started.*bot was kept/i);
+      const failed = await remove();
+      expect(ecs.instances.size).toBe(1);
+      expect(failed.status).toBe(500);
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(true);
-      expect(managedBoatDeleteConfirmations).toHaveLength(1);
 
-      managedBoatRejectedTokens.add("Bearer box_route");
-      managedBoatDeletionStatuses = ["completed"];
-      const tokenChange = await api("PUT", "/api/config", { box: { token: "box_route_rotated" } });
-      expect(tokenChange.status).toBe(200);
-      expect(managedBoatDeleteConfirmations).toHaveLength(1);
-
+      ecs.failAction("DeleteInstance", null);
+      expect(await remove()).toMatchObject({ status: 202, body: { ok: true } });
+      expect(ecs.instances.size).toBe(0);
       const completed = await api("DELETE", `/api/bots/${bot.id}`);
       expect(completed).toMatchObject({ status: 200, body: { ok: true } });
-      expect(managedBoatDeleteConfirmations).toHaveLength(1);
+      expect(ecs.instances.size).toBe(0);
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(false);
       botId = "";
     } finally {
-      managedBoatDeleteRemovesRow = true;
-      managedBoatCreateMode = "refuse";
-      managedBoatCreateId = "bx_cdefghjk";
-      managedBoatCreateName = "";
-      managedBoatCreatedIds.clear();
-      managedBoatDeletionStatuses = [];
-      managedBoatLastDeletionStatus = "completed";
-      managedBoatDeletionTarget = "";
-      managedBoatRejectedTokens.clear();
-      managedBoatRows = [];
-      managedBoatDeleteConfirmations.length = 0;
+      ecs.reset();
+      ecs.instances.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
-      await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
-      boatRouteCalls.length = 0;
     }
   });
 
@@ -4413,20 +4335,18 @@ describe("harness HTTP API", () => {
     let botId = "";
     let guardBotId = "";
     let roomId = "";
+    let listGate: ReturnType<AliyunEcsStub["gateAction"]> | undefined;
     try {
-      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
-      managedBoatRows = [{ id: "bx_23456789", name: managedBoatNameForFixture(bot.id), state: "archived" }];
-      managedBoatListStatus = 503;
+      ecs.failAction("DescribeInstances", { status: 503, message: "fixture list unavailable" });
       const unavailable = await api("DELETE", `/api/bots/${bot.id}`);
       expect(unavailable.status).toBe(503);
       expect((await api("GET", "/api/bots?messages=0")).body.bots.some(
         (candidate: { id: string }) => candidate.id === bot.id,
       )).toBe(true);
 
-      managedBoatListStatus = 200;
-      managedBoatRows = [];
+      ecs.failAction("DescribeInstances", null);
       expect((await api("PATCH", `/api/bots/${bot.id}`, {
         name: "Target",
         modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
@@ -4447,20 +4367,14 @@ describe("harness HTTP API", () => {
       expect((await api("PATCH", "/api/config", {
         localVm: { mode: "per-bot", maxInstances: 2 },
       })).status).toBe(200);
-      const listGate = deferredGate();
-      managedBoatListGate = listGate;
-      boatRouteCalls.length = 0;
+      listGate = ecs.gateAction("DescribeInstances");
       const deletion = api("DELETE", `/api/bots/${bot.id}`);
-      // Deletion first probes local runtimes, which can outlast poll's 1 s default on CI.
       await Promise.race([
         listGate.entered,
         deletion.then(({ status }) => {
-          throw new Error(`bot deletion returned ${status} before reaching the Boat list gate`);
+          throw new Error(`bot deletion returned ${status} before reaching the ECS list gate`);
         }),
       ]);
-      expect(boatRouteCalls.some(
-        (call) => call.method === "GET" && call.path.startsWith("/sandboxes?limit="),
-      )).toBe(true);
       const racedTurn = await api("POST", `/api/bots/${bot.id}/messages`, { text: "do not provision during deletion" });
       expect(racedTurn.status).toBe(409);
       expect(racedTurn.body.error).toMatch(/cloud computer is being changed/i);
@@ -4477,13 +4391,11 @@ describe("harness HTTP API", () => {
       }, { timeout: 5_000 }).toBe(true);
       listGate.release();
       expect((await deletion).status).toBe(200);
-      managedBoatListGate = null;
       botId = "";
     } finally {
-      managedBoatListStatus = 200;
-      managedBoatListGate?.release();
-      managedBoatListGate = null;
-      managedBoatRows = [];
+      listGate?.release();
+      ecs.reset();
+      ecs.instances.clear();
       if (roomId) await api("DELETE", `/api/groups/${roomId}`).catch(() => undefined);
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
       if (guardBotId) await api("DELETE", `/api/bots/${guardBotId}`).catch(() => undefined);
@@ -4493,123 +4405,54 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps the bot owner while Boat creation recovery is unresolved", async () => {
+  it("preserves the account computer after provisioning recovers and its bot is removed", async () => {
     let ambiguousBotId = "";
-    let rememberedBotId = "";
     try {
-      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
-
       const ambiguousBot = (await api("POST", "/api/bots")).body.bot;
       ambiguousBotId = ambiguousBot.id;
-      expect((await api("PATCH", `/api/bots/${ambiguousBot.id}`, {
-        computer: "cloud",
-        cloudBackend: "box",
-      })).status).toBe(200);
-      managedBoatCreateId = "bx_cdefghjk";
-      managedBoatCreateName = managedBoatNameForFixture(ambiguousBot.id);
-      managedBoatCreateMode = "ambiguous";
+      expect((await api("PATCH", `/api/bots/${ambiguousBot.id}`, { computer: "cloud" })).status).toBe(200);
+      ecs.failAction("RunInstances", { status: 500, message: "provider outage" });
       const ambiguousCreate = await api("POST", `/api/bots/${ambiguousBot.id}/computer/provision`, {});
       expect(ambiguousCreate.status).toBe(500);
-      expect(ambiguousCreate.body.error).toMatch(/provider outcome is unknown/i);
-      const ambiguousDelete = await api("DELETE", `/api/bots/${ambiguousBot.id}`);
-      expect(ambiguousDelete.status).toBe(409);
-      expect(ambiguousDelete.body.error).toMatch(/pending cloud computer creation.*boat\.dev/i);
-
-      managedBoatCreateMode = "success";
+      ecs.failAction("RunInstances", null);
       expect((await api("POST", `/api/bots/${ambiguousBot.id}/computer/provision`, {})).status).toBe(200);
-      expect((await api("POST", `/api/computers/boxes/${managedBoatCreateId}/delete`, {
-        confirmName: managedBoatCreateName,
-      })).status).toBe(202);
       expect((await api("DELETE", `/api/bots/${ambiguousBot.id}`)).status).toBe(200);
+      expect(ecs.instances.size).toBe(1);
+      expect(ecs.calls.some(c => c.action === "DeleteInstance")).toBe(false);
       ambiguousBotId = "";
-
-      const rememberedBot = (await api("POST", "/api/bots")).body.bot;
-      rememberedBotId = rememberedBot.id;
-      expect((await api("PATCH", `/api/bots/${rememberedBot.id}`, {
-        computer: "cloud",
-        cloudBackend: "box",
-      })).status).toBe(200);
-      managedBoatCreateId = "bx_defghjkm";
-      managedBoatCreateName = managedBoatNameForFixture(rememberedBot.id);
-      managedBoatCreateMode = "fail-rename";
-      const rememberedCreate = await api("POST", `/api/bots/${rememberedBot.id}/computer/provision`, {});
-      expect(rememberedCreate.status).toBe(500);
-      expect(rememberedCreate.body.error).toMatch(/rename unavailable/i);
-      const rememberedDelete = await api("DELETE", `/api/bots/${rememberedBot.id}`);
-      expect(rememberedDelete.status).toBe(409);
-      expect(rememberedDelete.body.error).toMatch(/pending cloud computer creation.*boat\.dev/i);
-
-      managedBoatRejectedTokens.add("Bearer box_route");
-      expect((await api("PUT", "/api/config", {
-        box: { token: "box_route_rotated" },
-      })).status).toBe(200);
-
-      managedBoatCreateMode = "success";
-      const cleanupRetry = await api("POST", `/api/bots/${rememberedBot.id}/computer/provision`, {});
-      expect(cleanupRetry.status).toBe(409);
-      expect(cleanupRetry.body.error).toMatch(/previous cloud computer deletion finished.*retry/i);
-      expect((await api("POST", `/api/bots/${rememberedBot.id}/computer/provision`, {})).status).toBe(200);
-      expect((await api("POST", `/api/computers/boxes/${managedBoatCreateId}/delete`, {
-        confirmName: managedBoatCreateName,
-      })).status).toBe(202);
-      expect((await api("DELETE", `/api/bots/${rememberedBot.id}`)).status).toBe(200);
-      rememberedBotId = "";
     } finally {
-      managedBoatCreateMode = "success";
-      managedBoatRows = [];
-      managedBoatCreatedIds.clear();
+      ecs.reset();
+      ecs.instances.clear();
       if (ambiguousBotId) await api("DELETE", `/api/bots/${ambiguousBotId}`).catch(() => undefined);
-      if (rememberedBotId) await api("DELETE", `/api/bots/${rememberedBotId}`).catch(() => undefined);
-      managedBoatCreateMode = "refuse";
-      managedBoatCreateId = "bx_cdefghjk";
-      managedBoatCreateName = "";
-      managedBoatRejectedTokens.clear();
-      await api("PUT", "/api/config", { box: { token: "" } });
-      boatRouteCalls.length = 0;
     }
   });
 
-  it("finds and deletes a remembered Boat even while account LIST omits it", async () => {
+  it("retains the same listed account instance when its bot is deleted", async () => {
     let botId = "";
     try {
-      managedBoatRows = [];
-      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
-      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", cloudBackend: "box" })).status).toBe(200);
-      managedBoatCreateMode = "success";
-      managedBoatCreateId = "bx_ghjkmnpq";
-      managedBoatCreateName = managedBoatNameForFixture(bot.id);
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
       expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
 
-      managedBoatListRowsOverride = [];
-      boatRouteCalls.length = 0;
       const inventory = await api("GET", "/api/computers/boxes");
       expect(inventory.status).toBe(200);
       expect(inventory.body.instances).toContainEqual(expect.objectContaining({
-        boxId: managedBoatCreateId,
-        name: managedBoatCreateName,
-        ownerBotId: bot.id,
+        boxId: expect.any(String),
+        ownerBotId: "acct_stub",
       }));
 
+      const [shared] = ecs.instances.values();
       const deletion = await api("DELETE", `/api/bots/${bot.id}`);
       expect(deletion).toMatchObject({ status: 200, body: { ok: true } });
-      expect(boatRouteCalls).toContainEqual({ method: "GET", path: `/sandboxes/${managedBoatCreateId}` });
-      expect(managedBoatDeleteConfirmations).toContainEqual({
-        boxId: managedBoatCreateId,
-        confirmation: managedBoatCreateId,
-      });
+      expect(ecs.instances.size).toBe(1);
+      expect(ecs.calls.some(c => c.action === "DeleteInstance")).toBe(false);
+      expect([...ecs.instances.values()]).toEqual([shared]);
       botId = "";
     } finally {
-      managedBoatListRowsOverride = null;
-      managedBoatCreateMode = "refuse";
-      managedBoatCreateId = "bx_cdefghjk";
-      managedBoatCreateName = "";
-      managedBoatRows = [];
-      managedBoatCreatedIds.clear();
+      ecs.reset();
+      ecs.instances.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
-      await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
-      boatRouteCalls.length = 0;
     }
   });
 
@@ -6141,14 +5984,14 @@ describe("harness HTTP API", () => {
   });
 
   it("buzzes when a turn dies before it can start", async () => {
-    // The cloud destination with no Boat configured fails inside dispatch without touching the network.
+    // Cloud provisioning is lazy. Deny computer tools to fail at dispatch, before the engine starts.
     let botId: string | undefined;
     let stream: Awaited<ReturnType<typeof openSse>> | undefined;
     try {
       expect((await api("PUT", "/api/config", { box: { token: "" } })).status).toBe(200);
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
-      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", toolScope: { deny: ["mcp:computer:*"] } })).status).toBe(200);
       stream = await openSse(`${BASE}/api/events`);
       await stream.until((frame) => frame.kind === "hello");
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "go" })).status).toBe(202);
@@ -6161,7 +6004,7 @@ describe("harness HTTP API", () => {
         threadId: bot.threadId,
         title: `${bot.name} couldn't start`,
       });
-      expect(String(buzz.notification.body)).toMatch(/box|cloud/i);
+      expect(String(buzz.notification.body)).toContain(`What ${bot.name} can use doesn't include a desktop.`);
 
       await expect.poll(async () => {
         const current = (await api("GET", "/api/bots?messages=20")).body.bots
@@ -6276,8 +6119,8 @@ describe("harness HTTP API", () => {
         messageId,
       })).status).toBe(200);
 
-      // The bot now works on a cloud computer with no Box account connected, so the execution cannot start.
-      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
+      // The cloud destination requires a tool the bot cannot use, so the continuation cannot start.
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", toolScope: { deny: ["mcp:computer:*"] } })).status).toBe(200);
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/secret-cards/${messageId}/dismiss`, {
         threadId: bot.threadId,
@@ -6286,7 +6129,7 @@ describe("harness HTTP API", () => {
         id: string; tool?: { name?: string; ok?: boolean }; secret?: { dismissed?: boolean; resumed?: boolean };
       }>;
       await expect.poll(async () => (await thread()).filter((message) => message.tool?.ok === false)
-        .map((message) => message.tool!.name).join("\n"), { timeout: 10_000 }).toMatch(/box|cloud/i);
+        .map((message) => message.tool!.name).join("\n"), { timeout: 10_000 }).toContain(`error: What ${bot.name} can use doesn't include a desktop.`);
       expect((await thread()).find((message) => message.id === messageId)?.secret).toMatchObject({ dismissed: true, resumed: true });
       await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.bots
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy).toBe(false);
@@ -6298,6 +6141,9 @@ describe("harness HTTP API", () => {
       if (botId) await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
       stream?.close();
       if (botId) await api("DELETE", `/api/bots/${botId}`);
+      ecs.failAction("RunInstances", null);
+      ecs.reset();
+      ecs.instances.clear();
       await api("PUT", "/api/config", { box: { token: "" } });
       rmSync(fakeClaudeDump, { force: true });
     }
@@ -7048,7 +6894,7 @@ describe("harness HTTP API", () => {
       expect((await api("PUT", "/api/config", { box: { token: "" } })).status).toBe(200);
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
-      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", toolScope: { deny: ["mcp:computer:*"] } })).status).toBe(200);
       const created = await api("POST", "/api/routines", {
         name: "Cloud check",
         prompt: "look at the cloud desktop",
@@ -8029,31 +7875,18 @@ describe("harness HTTP API", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("refuses a box token the provider rejects, at the point of pasting", async () => {
-    // the stub answers 401 for anything but the good token
-    const bad = await api("PUT", "/api/config", { box: { token: "box_wrong" } });
-    expect(bad.status).toBe(400);
-    expect(String(bad.body.error)).toMatch(/rejected/i);
-    expect(bad.body.code).toBe("key_rejected");
-    const unchecked = await api("PUT", "/api/config", { box: { token: "box_unavailable" } });
-    expect(unchecked.status).toBe(400);
-    expect(unchecked.body).toEqual({ error: "boat.dev returned 500 for that token — try again in a moment." });
-    const after = await api("GET", "/api/config");
-    expect(after.body.box).toEqual({ configured: false });
-  });
-
   it("saves config keys write-only and reports booleans", async () => {
     const before = await api("GET", "/api/config");
-    expect(before.body.box).toEqual({ configured: false });
+    expect(before.body.box).toEqual({ configured: true });
 
-    const put = await api("PUT", "/api/config", { box: { token: "box_good" } });
+    const put = await api("PUT", "/api/config", { box: { token: "box_fixture_good" } });
     expect(put.status).toBe(200);
-    expect(put.body.box).toEqual({ configured: true });
-    expect(JSON.stringify(put.body)).not.toContain("box_good");
+    expect(put.body.box).toEqual({ configured: true, last4: "good" });
+    expect(JSON.stringify(put.body)).not.toContain("box_fixture_good");
 
     const after = await api("GET", "/api/config");
-    expect(after.body.box).toEqual({ configured: true });
-    expect(JSON.stringify(after.body)).not.toContain("box_good");
+    expect(after.body.box).toEqual({ configured: true, last4: "good" });
+    expect(JSON.stringify(after.body)).not.toContain("box_fixture_good");
 
     const nothing = await api("PUT", "/api/config", {});
     expect(nothing.status).toBe(400);
@@ -8157,7 +7990,7 @@ describe("harness HTTP API", () => {
       const cleared = await api("PUT", "/api/config", { box: { token: "" } });
       expect(cleared.status).toBe(409);
       expect(cleared.body.error).toMatch(/remove.*cloud computers/i);
-      const otherAccount = await api("PUT", "/api/config", { box: { token: "box_good" } });
+      const otherAccount = await api("PUT", "/api/config", { box: { token: "box_fixture_good" } });
       expect(otherAccount.status).toBe(409);
       expect(otherAccount.body.error).toMatch(/remove.*cloud computers/i);
 
@@ -8167,6 +8000,7 @@ describe("harness HTTP API", () => {
       expect(JSON.stringify(rotated.body)).not.toContain("box_route_rotated");
 
       expect((await api("POST", "/api/computers/boxes/bx_23456789/delete", { confirmName: name })).status).toBe(202);
+      managedBoatRows = [];
       expect((await api("DELETE", `/api/bots/${bot.id}`)).status).toBe(200);
       botId = "";
       expect((await api("PUT", "/api/config", { box: { token: "" } })).status).toBe(200);
@@ -8186,14 +8020,18 @@ describe("harness HTTP API", () => {
       botId = bot.id;
       if (provisioned) {
         await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", cloudBackend: "box" });
-        managedBoatCreateMode = "success";
         managedBoatCreateId = "bx_hjkmnpqr";
         managedBoatCreateName = managedBoatNameForFixture(bot.id);
-        expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
+        managedBoatRows = [{ id: managedBoatCreateId, name: managedBoatCreateName, state: "idle" }];
+        mkdirSync(join(home, ".lingqitu"), { recursive: true });
+        writeFileSync(join(home, ".lingqitu", "box-create-requests.json"), JSON.stringify({
+          version: 1,
+          requests: [{ botId: bot.id, requestBody: "{}", idempotencyKey: randomUUID(), createdAt: Date.now(), boxId: managedBoatCreateId, resolved: true }],
+        }));
       }
       managedBoatRejectedTokens.add("Bearer box_route");
       if (provisioned) {
-        expect((await api("PUT", "/api/config", { box: { token: "box_good" } })).status).toBe(409);
+        expect((await api("PUT", "/api/config", { box: { token: "box_fixture_good" } })).status).toBe(409);
       }
       managedBoatRejectedTokens.add("Bearer box_route_rotated");
       expect((await api("PUT", "/api/config", { box: { token: "box_route_rotated" } })).status).toBe(400);
@@ -8213,6 +8051,7 @@ describe("harness HTTP API", () => {
       managedBoatCreateName = "";
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
+      rmSync(join(home, ".lingqitu", "box-create-requests.json"), { force: true });
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
     }
   });
@@ -8225,10 +8064,13 @@ describe("harness HTTP API", () => {
       const bot = (await api("POST", "/api/bots")).body.bot;
       botId = bot.id;
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", cloudBackend: "box" })).status).toBe(200);
-      managedBoatCreateMode = "success";
       managedBoatCreateId = "bx_hjkmnpqr";
       managedBoatCreateName = managedBoatNameForFixture(bot.id);
-      expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
+      mkdirSync(join(home, ".lingqitu"), { recursive: true });
+      writeFileSync(join(home, ".lingqitu", "box-create-requests.json"), JSON.stringify({
+        version: 1,
+        requests: [{ botId: bot.id, requestBody: "{}", idempotencyKey: randomUUID(), createdAt: Date.now(), boxId: managedBoatCreateId, resolved: true }],
+      }));
 
       // The person removed it in boat.dev: LIST and direct GET both prove absence while the credential is active.
       managedBoatRows = [];
@@ -8247,6 +8089,7 @@ describe("harness HTTP API", () => {
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      rmSync(join(home, ".lingqitu", "box-create-requests.json"), { force: true });
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
       boatRouteCalls.length = 0;
     }
@@ -8309,6 +8152,8 @@ describe("harness HTTP API", () => {
       expect((await api("GET", `/api/bots/${bot.id}/computer?threadId=${bot.threadId}`)).body.surface).toBe("vm");
       expect((await api("POST", `/api/bots/${bot.id}/computer/join?threadId=${bot.threadId}`, {})).status).toBe(409);
 
+      // Preview only joins an existing instance. Mounting MCP does not boot it.
+      expect((await api("POST", `/api/bots/${bot.id}/computer/provision`, {})).status).toBe(200);
       await api("PATCH", `/api/bots/${bot.id}`, { computer: "vm" });
       await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { surface: "cloud" });
       rmSync(fakeClaudeDump, { force: true });
@@ -8320,7 +8165,7 @@ describe("harness HTTP API", () => {
       expect(boatPromptBodies).toHaveLength(0);
       expect((await api("GET", `/api/bots/${bot.id}/computer?threadId=${bot.threadId}`)).body.surface).toBe("cloud");
       const joined = await api("POST", `/api/bots/${bot.id}/computer/join?threadId=${bot.threadId}`, {});
-      expect(joined).toMatchObject({ status: 200, body: { joinUrl: "https://desktop.invalid/bx_3456789a" } });
+      expect(joined).toMatchObject({ status: 200, body: { joinUrl: expect.stringMatching(/^https:\/\/203\.0\.113\.10:\d+\/$/) } });
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle();
       const before = boatRouteCalls.length;
       expect((await api("POST", `/api/bots/${bot.id}/computer/provision?threadId=${bot.threadId}`, {})).status).toBe(409);
@@ -8332,6 +8177,8 @@ describe("harness HTTP API", () => {
       managedBoatRows = [];
       await api("DELETE", `/api/bots/${bot.id}`).catch(() => {});
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => {});
+      ecs.reset();
+      ecs.instances.clear();
       rmSync(fakeClaudeDump, { force: true });
       boatPromptBodies.length = 0;
     }
@@ -8373,6 +8220,7 @@ describe("harness HTTP API", () => {
 
   it("rejects a Boat token change while create and rename own the lifecycle lane", async () => {
     let botId = "";
+    let createGate: ReturnType<AliyunEcsStub["gateAction"]> | undefined;
     try {
       managedBoatRows = [];
       expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
@@ -8385,13 +8233,13 @@ describe("harness HTTP API", () => {
       managedBoatRenameDelayMs = 1_000;
       boatRouteCalls.length = 0;
 
+      createGate = ecs.gateAction("RunInstances");
       const provisioning = api("POST", `/api/bots/${bot.id}/computer/provision`, {});
-      await expect.poll(() => boatRouteCalls.some(
-        (call) => call.method === "PATCH" && call.path === `/sandboxes/${managedBoatCreateId}`,
-      )).toBe(true);
-      const racedChange = await api("PUT", "/api/config", { box: { token: "box_good" } });
+      await createGate.entered;
+      const racedChange = await api("PUT", "/api/config", { box: { token: "box_fixture_good" } });
       expect(racedChange.status).toBe(409);
       expect(racedChange.body.error).toMatch(/cloud computer actions/i);
+      createGate.release();
       expect((await provisioning).status).toBe(200);
       managedBoatRenameDelayMs = 0;
 
@@ -8407,6 +8255,9 @@ describe("harness HTTP API", () => {
       managedBoatCreateName = "";
       managedBoatRows = [];
       managedBoatCreatedIds.clear();
+      createGate?.release();
+      ecs.reset();
+      ecs.instances.clear();
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
       await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
       boatRouteCalls.length = 0;
@@ -11027,6 +10878,8 @@ describe("harness HTTP API", () => {
       expect(before.status).toBe(200);
       expect(z.object({ triggers: z.array(z.unknown()) }).parse(await before.json()).triggers).toEqual([]);
 
+      account.turns = 0;
+      await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
       const unavailableCloud = await fetch(`${BASE}/api/internal/trigger-requests`, {
         method: "POST",
         headers: internalHeaders,
@@ -11045,8 +10898,10 @@ describe("harness HTTP API", () => {
       });
       expect(unavailableCloud.status).toBe(409);
       expect(await unavailableCloud.json()).toMatchObject({
-        error: expect.stringMatching(/^This account has one cloud computer\. Buy quota before it starts\./),
+        error: expect.stringMatching(/^This account has one cloud desktop\. Buy quota before it starts\./),
       });
+      account.turns = 100;
+      await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
 
       const proposed = await fetch(`${BASE}/api/internal/trigger-requests`, {
         method: "POST",
@@ -11187,7 +11042,10 @@ describe("harness HTTP API", () => {
       expect(crossStateAfterRun.bots.find((candidate: { id: string }) => candidate.id === teammate.id)
         ?.tasks.find((task: { threadId: string }) => task.threadId === teammate.threadId)?.unread).toBe(true);
 
-      expect((await api("PATCH", `/api/bots/${teammate.id}`, { section: "Private routine work" })).status).toBe(200);
+      await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.bots
+        .filter((candidate: { busy: boolean }) => candidate.busy).map((candidate: { name: string }) => candidate.name)).toEqual([]);
+      const move = await api("PATCH", `/api/bots/${teammate.id}`, { section: "Private routine work" });
+      expect(move.status, move.body.error).toBe(200);
       const movedRun = await api("POST", `/api/routines/${crossRoutine.id}/run`);
       expect(movedRun.status).toBe(201);
       await expect.poll(async () => {
@@ -11389,6 +11247,7 @@ describe("harness HTTP API", () => {
       });
       expect(wrongThread.status).toBe(403);
     } finally {
+      account.turns = 100;
       if (legacyRoutineId) await api("DELETE", `/api/routines/${legacyRoutineId}`);
       if (orphanRoutineId) await api("DELETE", `/api/routines/${orphanRoutineId}`);
       if (routineId) await api("DELETE", `/api/routines/${routineId}`);

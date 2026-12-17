@@ -1,3 +1,4 @@
+import { writeLocalExecutionOptIn } from "./local-execution-opt-in.mjs";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -216,7 +217,9 @@ describe.skipIf(process.platform !== "darwin")("async standalone CUA launch (iso
     fixture.embeddedDelays = [1, 1, 1];
     const listener = vi.fn();
     cua.setCuaStateListener(listener);
-    await expect(cua.startCua()).resolves.toMatchObject({ mode: "embedded" });
+    writeLocalExecutionOptIn(fixture.home);
+    await expect(cua.resumeOptedInLocalExecution()).resolves.toMatchObject({ enabled: true, status: "ready" });
+    expect(JSON.parse(readFileSync(join(fixture.home, "cua-connection.json"), "utf8")).mode).toBe("embedded");
     await expect.poll(() => typeof fixture.hosts[0].exit).toBe("function");
 
     fixture.hosts[0].exit({ generation: "a", code: 1, success: false });

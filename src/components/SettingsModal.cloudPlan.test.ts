@@ -24,28 +24,20 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 const render = () => renderToStaticMarkup(createElement(SettingsModal));
 
-describe.each(["Simple", "Advanced"] as const)("%s Settings → LINGQITU Cloud on a server open in the app's window", (mode) => {
+describe.each(["Simple", "Advanced"] as const)("%s Settings → LINGQITU Cloud kept off the settings rail", (mode) => {
   beforeEach(() => { fixture.advanced = mode === "Advanced"; });
   const reachable = () => fixture.advanced ? 'data-settings-section="cloudAccount"' : 'data-settings-block="cloudAccount"';
-  it("is not offered on a server that is not an LINGQITU Cloud home", () => {
-    vi.stubGlobal("window", { ogb: { cloudPlan: plan } });
-    const html = render();
-    expect(html).not.toContain("CLOUD_PLAN_MARKER"); expect(html).not.toContain(reachable());
-  });
-  it("shows the plan, read only, on the person's own Cloud", () => {
-    vi.stubGlobal("window", { ogb: { cloudPlan: plan } });
-    fixture.config = { cloudHome: true };
-    const html = render();
-    expect(html).toContain("CLOUD_PLAN_MARKER home"); expect(html).toContain(reachable());
-    expect(html).toContain(fixture.advanced ? 'value="cloudAccount"' : 'data-settings-page="billing"');
-  });
-  it("is the full account section in the app on this computer", () => {
-    vi.stubGlobal("window", { ogb: { cloudAccount: {}, cloudPlan: plan } });
-    const html = render();
-    expect(html).toContain("CLOUD_PLAN_MARKER");
-    expect(html).not.toContain("CLOUD_PLAN_MARKER home");
-    expect(html).toContain(reachable());
-    // Simple's plan row above the card already carries the offer, so the card does not repeat it.
-    expect(html.includes("CLOUD_PLAN_MARKER offer")).toBe(fixture.advanced);
+  it("hides upstream cloudAccount section on non-cloudHome, cloudHome, and desktop windows", () => {
+    for (const [win, cfg] of [
+      [{ ogb: { cloudPlan: plan } }, undefined],
+      [{ ogb: { cloudPlan: plan } }, { cloudHome: true }],
+      [{ ogb: { cloudAccount: {}, cloudPlan: plan } }, undefined],
+    ] as const) {
+      vi.stubGlobal("window", win);
+      fixture.config = cfg;
+      const html = render();
+      expect(html).not.toContain("CLOUD_PLAN_MARKER");
+      expect(html).not.toContain(reachable());
+    }
   });
 });

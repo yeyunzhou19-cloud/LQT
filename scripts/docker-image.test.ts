@@ -95,7 +95,7 @@ describe("container images", () => {
   it("ships Caddy once, without its file capability, and the app files once, root's without a rewrite", () => {
     for (const { args } of shipped()) expect(args).not.toMatch(/\bch(own|mod) -R\b/);
     // modes are fixed where the files are built, in a stage that is not shipped
-    const build = all.find(s => s.name === "build")!.steps.find(step => step.op === "RUN" && step.args.startsWith("pnpm build:server"))!;
+    const build = all.find(s => s.name === "build")!.steps.find(step => step.op === "RUN" && step.args.includes("pnpm build:server"))!;
     expect(build.args).toMatch(/ && chmod -R go-w dist dist-server skills$/);
     // a plain copy to a fresh inode drops the privileged-port capability and the 1001 owner
     expect(all.find(s => s.name === "edge")!.steps).toContainEqual({ op: "RUN", args: "cp /usr/bin/caddy /caddy" });

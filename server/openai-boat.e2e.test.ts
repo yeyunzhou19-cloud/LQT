@@ -1,31 +1,24 @@
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-lingqitu.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 
 it("keeps the selected API model for direct, group and scheduled Boat turns and preserves human control", async () => {
-  const rows: Array<{ id: string; name: string; state: string }> = [];
   const requests: any[] = [];
   const commands: string[] = [];
-  let nativePrompts = 0;
-  let boatOffline = false;
-  let boatReadsGate: { entered: boolean; resumed: Promise<void>; release: () => void } | undefined;
-  const pauseBoatReads = () => {
-    let release!: () => void;
-    const resumed = new Promise<void>(resolve => { release = resolve; });
-    const gate = { entered: false, resumed, release };
-    boatReadsGate = gate;
-    return gate;
-  };
+  const ecs = await createAliyunEcsStub({
+    onCommand: (command) => {
+      commands.push(command);
+      return { stdout: `captured${Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==").toString("utf8")}` };
+    },
+  });
+  const ACCOUNT_TOKEN = "a".repeat(64);
+  const account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   const upstream = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://fixture").pathname;
     let raw = ""; for await (const part of req) raw += part;
     const body = raw ? JSON.parse(raw) : {};
     res.setHeader("content-type", "application/json");
-    const gate = boatReadsGate;
-    if (gate && req.method === "GET" && path.startsWith("/sandboxes")) {
-      gate.entered = true;
-      await gate.resumed;
-    }
     if (path === "/v1/models") return res.end(JSON.stringify({ data: [{ id: "chosen-vision-model" }, { id: "other-default" }] }));
     if (path === "/v1/chat/completions") {
       requests.push(body);
@@ -36,28 +29,14 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
         : { role: "assistant", content: null, tool_calls: [{ id: "capture", type: "function", function: { name: tool?.function.name ?? "missing_computer", arguments: "{}" } }] },
       finish_reason: completed ? "stop" : "tool_calls" }] }));
     }
-    if (boatOffline && path.startsWith("/sandboxes")) { res.statusCode = 503; return res.end(JSON.stringify({ error: "Fixture Boat unavailable" })); }
-    if (path === "/sandboxes" && req.method === "POST") {
-      const row = { id: rows.length ? "bx_3456789a" : "bx_23456789", name: body.name, state: "idle" }; rows.push(row);
-      return res.end(JSON.stringify({ sandbox: row }));
-    }
-    if (path === "/sandboxes") return res.end(JSON.stringify({ sandboxes: rows }));
-    if (path.endsWith("/commands")) { commands.push(body.command); return res.end(JSON.stringify({ exitCode: 0, stdout: "captured", stderr: "" })); }
-    if (path.endsWith("/artifacts")) { res.setHeader("content-type", "image/jpeg"); return res.end(Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==", "base64")); }
-    if (path.endsWith("/desktop")) return res.end(JSON.stringify({ desktopUrl: "https://desktop.fixture.invalid" }));
-    if (path.endsWith("/prompt")) { nativePrompts++; return res.end(JSON.stringify({ promptRun: { id: "unexpected-native" } })); }
-    const row = rows.find(row => path === "/sandboxes/" + row.id);
-    if (row) {
-      if (req.method === "PATCH" && typeof body.name === "string") row.name = body.name;
-      return res.end(JSON.stringify({ sandbox: row }));
-    }
     res.end("{}");
   });
   await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();
   if (!address || typeof address === "string") throw new Error("fixture failed to bind");
   const origin = `http://127.0.0.1:${address.port}`;
-  const fixture = await launchVerificationServer({ ...process.env, LINGQITU_AGENTS_TOOL_BRIDGE: "0" }, undefined, undefined, undefined, undefined, undefined, [], origin).catch(async error => {
+  const fixture = await launchVerificationServer({ ...process.env, ...ecs.env(), ...account.env(), LINGQITU_AGENTS_TOOL_BRIDGE: "0" }).catch(async error => {
+    await ecs.close(); await account.close();
     upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve())); throw error;
   });
   const api = async (method: string, path: string, body?: unknown) => {
@@ -68,6 +47,7 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
   };
   const control = (args: string[]) => runControlOmb([...args, "--url", fixture.info.url]) as Promise<any>;
   try {
+    await api("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
     await api("PATCH", "/api/config", { openaiCompat: { key: "synthetic-model-key", url: origin + "/v1", model: "other-default" } });
     const { bot } = await control(["new-bot", "--name", "Boat API fixture"]);
     await control(["set-model", "--bot", bot.id, "--instance", "openaiCompat", "--model", "chosen-vision-model"]);
@@ -104,26 +84,24 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
       } else {
         expect(followup.at(-1).content[1].type).toBe("image_url");
       }
-      expect(nativePrompts).toBe(0);
     }
     const beforeRoutine = requests.length;
     const { routine } = await api("POST", "/api/routines", { name: "Cloud fixture", botId: bot.id,
       prompt: "Inspect the assigned cloud desktop.", runOn: "cloud", enabled: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
-    const readiness = pauseBoatReads();
+    const readiness = ecs.gateAction("DescribeInstances");
     const { run } = await api("POST", `/api/routines/${routine.id}/run`, {});
     let routineThread = "";
     await expect.poll(async () => {
       routineThread = (await api("GET", "/api/routines")).runs.find((entry: any) => entry.id === run.id)?.threadId ?? "";
       return routineThread;
     }, { timeout: 15_000 }).not.toBe("");
-    await expect.poll(() => readiness.entered).toBe(true);
+    await readiness.entered;
     const destination = ["--bot", bot.id, "--task", routineThread];
     const preparing = (await api("GET", "/api/bots")).bots.find((item: any) => item.id === bot.id)
       .tasks.find((task: any) => task.threadId === routineThread);
     expect(preparing).toMatchObject({ busy: true, activity: "working" });
     expect((await control(["wait", ...destination, "--timeout", "1"])).status).toBe("timed-out");
-    boatReadsGate = undefined;
     readiness.release();
     const waiting = await control(["wait", ...destination, "--timeout", "20"]);
     expect(waiting.status, JSON.stringify(waiting)).toBe("needs-user");
@@ -134,9 +112,8 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
     expect((await control(["wait", ...destination, "--timeout", "20"])).status).toBe("settled");
     expect(requests.slice(beforeRoutine)).toHaveLength(2);
     expect(requests.slice(beforeRoutine).every(request => request.model === "chosen-vision-model")).toBe(true);
-    expect(nativePrompts).toBe(0);
     expect(commands.some(command => command.includes(".model.jpg"))).toBe(true);
-    const cancelledReadiness = pauseBoatReads();
+    const cancelledReadiness = ecs.gateAction("DescribeInstances");
     const beforeCancel = requests.length;
     const { run: cancelled } = await api("POST", `/api/routines/${routine.id}/run`, {});
     let cancelledThread = "";
@@ -144,9 +121,8 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
       cancelledThread = (await api("GET", "/api/routines")).runs.find((entry: any) => entry.id === cancelled.id)?.threadId ?? "";
       return cancelledThread;
     }, { timeout: 15_000 }).not.toBe("");
-    await expect.poll(() => cancelledReadiness.entered).toBe(true);
+    await cancelledReadiness.entered;
     expect((await api("POST", `/api/routine-runs/${cancelled.id}/cancel`, {})).run.status).toBe("cancelled");
-    boatReadsGate = undefined;
     cancelledReadiness.release();
     const stopped = await control(["wait", "--bot", bot.id, "--task", cancelledThread, "--timeout", "20"]);
     expect(stopped.status).toBe("settled");
@@ -164,17 +140,16 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
         return run?.status === "failed" ? run.error : "";
       }, { timeout: retried ? 45_000 : 15_000 }).toMatch(retried ? new RegExp(`^Failed after one automatic retry: .*${reason.source}`, reason.flags) : reason);
       expect(requests).toHaveLength(before);
-      expect(nativePrompts).toBe(0);
     };
     await api("PATCH", "/api/config", { openaiCompat: { key: "", url: origin + "/v1", model: "other-default" } });
     await expectBlockedRun(/target bot's model is not ready/i);
     await api("PATCH", "/api/config", { openaiCompat: { key: "synthetic-model-key", url: origin + "/v1", model: "other-default" } });
-    boatOffline = true;
+    ecs.failAction("DescribeInstances", { status: 503, code: "ServiceUnavailable", message: "Fixture ECS unavailable" });
     // A Boat that answers 503 is a temporary outage, not something only the owner can fix.
     await expectBlockedRun(/cloud computer could not be checked/i, "provider");
   } finally {
-    boatReadsGate?.release();
-    await fixture.close(); upstream.closeAllConnections();
+    ecs.reset();
+    await fixture.close(); await ecs.close(); await account.close(); upstream.closeAllConnections();
     await new Promise<void>(resolve => upstream.close(() => resolve()));
   }
 }, 90_000);

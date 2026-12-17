@@ -1,7 +1,6 @@
 // Real server, fake Claude CLI, and a loopback Boat that fails the test on any call to Boat's own agent
 // (/prompt, /prompts/{id}, /events, /interrupt).
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,15 +9,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runControlOmb } from "../scripts/control-lingqitu.ts";
 import { SNAPSHOT_REUSE_MS } from "./harness/registry.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { createAliyunEcsStub, createLingqituAccountStub, type AliyunEcsStub, type LingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLI = join(ROOT, "server/testing/fake-claude-cli.ts");
 const ENGINE_NAME = "Verification Claude";
 const REMOVED = "The Computer choice in the model list was removed.";
-const JPEG = Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==", "base64");
-
-function install(home: string, boatPort: () => number) {
+function install(home: string, aliyunEnv: () => Record<string, string>, accountToken: () => string) {
   const data = join(home, "data");
   const dumpFile = join(home, "dump.json");
   let child: ChildProcess | null = null;
@@ -86,7 +84,7 @@ function install(home: string, boatPort: () => number) {
         APPDATA: join(home, "appdata"), LOCALAPPDATA: join(home, "localappdata"),
         TEMP: home, TMP: home, TMPDIR: home,
         LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1), LINGQITU_STATIC_DIR: join(home, "static"),
-        LINGQITU_BOAT_API: `http://127.0.0.1:${boatPort()}`,
+        ...aliyunEnv(),
         LINGQITU_USER_DATA: join(home, "user-data"),
       }, stdio: ["ignore", "pipe", "pipe"],
     });
@@ -98,13 +96,14 @@ function install(home: string, boatPort: () => number) {
       try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
     }, { timeout: 20_000, interval: 50 }).toBe(true);
   }
+  const signIn = () => api("PUT", "/api/lingqitu/session", { token: accountToken() });
   async function stop() {
     if (!child) return;
     const proc = child;
     child = null;
     await waitForExit(proc, { signal: "SIGTERM" });
   }
-  return { data, dumpFile, api, send, bots, bot, editSavedBot, editConfig, lines, moveLines, turn, start, stop, log: () => output };
+  return { data, dumpFile, api, send, bots, bot, editSavedBot, editConfig, lines, moveLines, turn, start, stop, signIn, log: () => output };
 }
 
 const claudeEntry = (dumpFile: string) => ({
@@ -120,54 +119,25 @@ const savedOnEngine = (saved: any) => {
 describe("removing the Computer engine", () => {
   const homes: string[] = [];
   const running: Array<{ stop: () => Promise<void> }> = [];
-  let boatServer: Server;
-  const rows: Array<{ id: string; name: string; state: string }> = [];
-  let boatCalls = 0;
-  let boxesCreated = 0;
-  /** Calls to Boat's own agent: the place no turn may ever go. */
-  const agentCalls: string[] = [];
-  const boatPort = () => (boatServer.address() as { port: number }).port;
+  const ACCOUNT_TOKEN = "a".repeat(64);
+  let ecs: AliyunEcsStub;
+  let account: LingqituAccountStub;
   const fresh = () => {
     const home = mkdtempSync(join(tmpdir(), "lingqitu-computer-engine-"));
     homes.push(home);
-    const server = install(home, boatPort);
+    const server = install(home, () => ({ ...ecs.env(), ...account.env() }), () => ACCOUNT_TOKEN);
     running.push(server);
     return { home, server };
   };
 
   beforeAll(async () => {
-    boatServer = createServer(async (req, res) => {
-      const path = new URL(req.url ?? "/", "http://box.fixture").pathname;
-      let raw = ""; for await (const part of req) raw += part;
-      const body = raw ? JSON.parse(raw) : {};
-      res.setHeader("content-type", "application/json");
-      boatCalls++;
-      if (/\/(prompt|events|interrupt)$|\/prompts\//.test(path)) {
-        agentCalls.push(`${req.method} ${path}`);
-        res.statusCode = 409;
-        return res.end(JSON.stringify({ ok: false, code: "provider_not_configured", message: "Claude login required" }));
-      }
-      if (path === "/sandboxes" && req.method === "POST") {
-        boxesCreated++;
-        const row = { id: `bx_2345678${"abcdefgh"[rows.length]}`, name: body.name, state: "idle" }; rows.push(row);
-        return res.end(JSON.stringify({ sandbox: row }));
-      }
-      if (path === "/sandboxes") return res.end(JSON.stringify({ sandboxes: rows }));
-      if (path.endsWith("/commands")) return res.end(JSON.stringify({ exitCode: 0, stdout: "captured", stderr: "" }));
-      if (path.endsWith("/artifacts")) { res.setHeader("content-type", "image/jpeg"); return res.end(JPEG); }
-      if (path.endsWith("/desktop")) return res.end(JSON.stringify({ desktopUrl: "https://desktop.fixture.invalid" }));
-      const row = rows.find(entry => path === "/sandboxes/" + entry.id);
-      if (row) {
-        if (req.method === "PATCH" && typeof body.name === "string") row.name = body.name;
-        return res.end(JSON.stringify({ sandbox: row }));
-      }
-      res.end("{}");
-    });
-    await new Promise<void>(resolve => boatServer.listen(0, "127.0.0.1", resolve));
+    ecs = await createAliyunEcsStub();
+    account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   });
   afterAll(async () => {
     for (const server of running) await server.stop();
-    if (boatServer) { boatServer.closeAllConnections(); await new Promise<void>(resolve => boatServer.close(() => resolve())); }
+    await ecs?.close();
+    await account?.close();
     for (const home of homes) await removeTempDir(home);
   });
 
@@ -264,24 +234,22 @@ describe("removing the Computer engine", () => {
     expect(await server.moveLines(auto.threadId)).toHaveLength(1);
     expect(await server.moveLines(mixedConversation.threadId)).toHaveLength(1);
 
+    await server.signIn();
     const cloudTurn = await server.turn(starter.id, main, "Take a screenshot of the cloud computer.");
     expect(cloudTurn.argv[cloudTurn.argv.indexOf("--model") + 1]).toBe(replacement.model);
     expect(cloudTurn.mcpConfig.mcpServers.computer.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js)$/), "computer"]);
-    expect(boxesCreated).toBe(1);
-    expect(agentCalls).toEqual([]);
+    expect(ecs.instances.size).toBe(1);
 
     const { task: atlasNew } = await server.api("POST", `/api/bots/${auto.id}/tasks`, {});
     const autoMovedTurn = await server.turn(auto.id, atlasNew.threadId, "Take a screenshot of the cloud computer.");
     expect(autoMovedTurn.mcpConfig.mcpServers.computer.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js)$/), "computer"]);
-    expect(boxesCreated).toBe(2);
-    expect(agentCalls).toEqual([]);
+    expect(ecs.instances.size).toBe(1);
 
     await server.api("PATCH", `/api/bots/${starter.id}`, { computer: null });
-    const callsBeforeAuto = boatCalls;
+    const callsBeforeAuto = ecs.calls.length;
     const autoTurn = await server.turn(starter.id, other, "what is 2+2?");
     expect(autoTurn.mcpConfig?.mcpServers?.computer?.args?.[1]).not.toBe("computer");
-    expect(boatCalls - callsBeforeAuto, "an Auto turn reached the Boat account").toBe(0);
-    expect(agentCalls).toEqual([]);
+    expect(ecs.calls.length - callsBeforeAuto, "an Auto turn reached Aliyun ECS").toBe(0);
     await server.stop();
   }, 180_000);
 

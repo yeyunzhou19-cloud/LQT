@@ -68,7 +68,7 @@ const installed = inContainer(
     prepare,
     command,
     'dpkg-query -W -f="INSTALLED=\\${Version} \\${db:Status-Abbrev}\\n" lingqitu',
-    'test -x /opt/lingqitu/lingqitu && echo "EXECUTABLE=yes"',
+    'test -x /opt/灵启途/lingqitu && echo "EXECUTABLE=yes"',
   ].join("\n"),
 );
 

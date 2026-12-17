@@ -38,7 +38,7 @@ describe("Settings → General", () => {
     setLocale("pt-br");
     const pt = await renderSettings();
     expect(pt).toContain("Configurações");
-    expect(pt).toContain("Decisão e extração");
+    expect(pt).toContain("Desktops dos bots");
     expect(pt).toContain("Idioma do app");
     expect(pt).toContain("Parar após este tempo sem avançar");
 
@@ -46,31 +46,31 @@ describe("Settings → General", () => {
     setLocale("ja");
     const ja = await renderSettings();
     expect(ja).toContain("設定");
-    expect(ja).toContain("判定と抽出");
+    expect(ja).toContain("ボットのデスクトップ");
     for (const key of [
       "settings.group.you", "settings.group.computers", "settings.group.account",
-      "settings.section.appearance", "settings.section.backups", "settings.section.people",
+      "settings.section.appearance", "settings.section.computer", "settings.section.usage",
       "settings.advancedMode.title",
     ] as const) {
       expect(locales.ja[key], key).toBeTruthy();
       expect(locales.ja[key], key).not.toBe(en[key]);
       expect(ja, key).toContain(locales.ja[key]!);
     }
-    expect(ja).not.toContain("Decisão e extração");
+    expect(ja).not.toContain("Desktops dos bots");
   });
 
   it("stays English when no language is picked", async () => {
     setLocale("en");
     const en = await renderSettings();
     expect(en).toContain("Settings");
-    expect(en).toContain("Decision and extraction");
+    expect(en).toContain("Bot desktops");
     expect(en).toContain("Stop after no progress for");
   });
 
   it("offers a labeled compact section picker without removing desktop navigation", async () => {
     const html = await renderSettings();
     expect(html).toMatch(/<div class="[^"]*sm:hidden[^"]*"><select[^>]*aria-label="Settings"/);
-    expect(html).toContain('<option value="companion">This server</option>');
+    expect(html).toContain('<option value="computer">Bot desktops</option>');
     expect(html).toMatch(/<nav[^>]*hidden[^>]*sm:flex/);
     expect(html).toContain('id="app-settings-title" class="sr-only"');
   });

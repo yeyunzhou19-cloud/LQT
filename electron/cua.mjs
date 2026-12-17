@@ -73,15 +73,24 @@ const localComputerGrant = createLocalComputerGrant({
   log: (line) => console.error(`[cua] ${line}`),
 });
 function launchOpensLocalExecution() {
-  return process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1";
+  return process.env.LINGQITU_SMOKE_CUA === "1" || process.env.LINGQITU_SMOKE_BUNDLED_CUA === "1" || process.env.LINGQITU_SMOKE_HARD_DEATH === "1";
 }
 
 let localExecutionSessionOpen = false;
 let localExecutionChain = Promise.resolve();
 
-function enqueueLocalExecution(work) {
+// Share only adjacent desktop retries. A halt or any other queued operation
+// must separate requests, even while the previous restart is still pending.
+let pendingDesktopRetry = null;
+function enqueueLocalExecution(work, desktopRetry = false) {
+  if (desktopRetry && pendingDesktopRetry) return pendingDesktopRetry;
+  pendingDesktopRetry = null;
   const run = localExecutionChain.then(work, work);
-  localExecutionChain = run.then(() => {}, () => {});
+  if (desktopRetry) pendingDesktopRetry = run;
+  const settled = () => {
+    if (pendingDesktopRetry === run) pendingDesktopRetry = null;
+  };
+  localExecutionChain = run.then(settled, settled);
   return run;
 }
 
@@ -343,7 +352,9 @@ function rememberLocalExecution() {
 
 export async function startCua({ attempt = 0, optedIn = true } = {}) {
   if (process.platform === "linux") {
-    return (await ensureLinuxRuntime()).initialize({ fromPreference: optedIn === true || launchOpensLocalExecution() });
+    const runtime = await ensureLinuxRuntime();
+    if (launchOpensLocalExecution()) return runtime.enable();
+    return runtime.initialize({ fromPreference: optedIn === true });
   }
   if (optedIn !== true) return persistAndNotify({ mode: "unavailable", reason: "opt-in-required" });
   clearTimeout(retryTimer);
@@ -620,7 +631,7 @@ export function registerCuaIpc() {
       console.error("[cua] Linux retry failed:", error);
     }
     return (await ensureLinuxRuntime()).getStatus();
-  })));
+  }, process.platform === "darwin" || process.platform === "win32")));
   ipcMain.handle("cua:resume", localOnly("cua:resume", () => resumeOptedInLocalExecution()));
   ipcMain.handle("cua:halt", localOnly("cua:halt", () => haltLocalExecution()));
 }

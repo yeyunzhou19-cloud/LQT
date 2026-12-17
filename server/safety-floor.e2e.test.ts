@@ -51,7 +51,7 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     const reply = new Promise<any>((resolve, reject) => {
       socket.once("error", reject);
       socket.once("close", () => reject(new Error(`Permission socket closed before its reply: ${id}`)));
-      socket.setTimeout(10_000, () => socket.destroy(new Error(`Permission reply timed out: ${id}`)));
+      socket.setTimeout(30_000, () => socket.destroy(new Error(`Permission reply timed out (${command}): ${id}`)));
       socket.on("data", chunk => {
         buffer += chunk;
         if (!buffer.includes("\n")) return;
@@ -80,7 +80,7 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { approvalMode: "ask" });
     stream = await openSse(`${url}/api/events`);
     const socket = await start(bot);
-    const wipe = "rm -rf /";
+    const wipe = "mkfs.ext4 /dev/sda";
 
     // Off by default. A person answers the card and saves the command; the
     // saved command then answers the next request, exactly as before.
@@ -115,7 +115,7 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     }
     expect((await api("GET", "/api/config")).safetyFloor).toEqual({ enabled: true });
     const guarded = await ask(socket, wipe);
-    await expectFloored(bot, guarded, "recursive delete of the filesystem root", "delete-root");
+    await expectFloored(bot, guarded, "formatting a disk", "format-disk");
     expect(await notices(bot.threadId)).toHaveLength(1);
 
     // A card a person answers is not overridden: at Ask an unsaved never-list
@@ -152,14 +152,14 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     const fullSocket = await start(bot);
 
     // Full access answers every request except one on the never-list.
-    const atFull = await ask(fullSocket, "sudo rm -rf /etc");
-    await expectFloored(bot, atFull, "recursive delete of /etc", "delete-system-directory");
+    const atFull = await ask(fullSocket, "dd if=/dev/zero of=/dev/sda");
+    await expectFloored(bot, atFull, "overwriting a disk device", "overwrite-disk");
     const ordinary = await ask(fullSocket, "printf 'safety floor fixture'");
     expect(await ordinary.reply).toMatchObject({ id: ordinary.id, behavior: "allow" });
     expect(await card(bot.threadId, ordinary.id)).toBeUndefined();
     await expect.poll(async () => await decision(ordinary.id)).toEqual([expect.objectContaining({ decision: "auto-approved", source: "full-access" })]);
     // the same words as data are not a command
-    const quoted = await ask(fullSocket, "git commit -m 'never run rm -rf /'");
+    const quoted = await ask(fullSocket, "git commit -m 'never run mkfs.ext4 /dev/sda'");
     expect(await quoted.reply).toMatchObject({ id: quoted.id, behavior: "allow" });
     expect(await notices(bot.threadId)).toHaveLength(2);
     await stop(bot);

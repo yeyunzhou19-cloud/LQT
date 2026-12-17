@@ -91,12 +91,12 @@ describe("Settings search in Simple mode", () => {
     flushSync(() => host.querySelector<HTMLButtonElement>("[data-settings-more]")!.click());
     expect(heading()).toBe("More settings");
     expect([...host.querySelectorAll("[data-settings-more-section]")].map((row) => row.getAttribute("data-settings-more-section")))
-      .toEqual(["decisionModel", "imageGeneration", "backups", "experimental"]);
+      .toEqual(["experimental"]);
     const limits = host.querySelector('[data-settings-block="limits"]')!;
     expect(limits.querySelector("h3")!.textContent).toBe("Limits");
     for (const title of ["Group turns", "Tool time limit", "Parallel threads", "Automatic recovery", "Event log cleanup"]) expect(limits.textContent, title).toContain(title);
-    flushSync(() => host.querySelector<HTMLButtonElement>('[data-settings-more-section="backups"]')!.click());
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleAppSettings", open: true, section: "backups" });
+    flushSync(() => host.querySelector<HTMLButtonElement>('[data-settings-more-section="experimental"]')!.click());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleAppSettings", open: true, section: "experimental" });
     expect(heading()).toBe("General");
     flushSync(() => host.querySelector<HTMLButtonElement>("[data-settings-more]")!.click());
     flushSync(() => [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Back")!.click());
@@ -120,11 +120,11 @@ describe("Settings search in Simple mode", () => {
   });
 
   it("finds a hidden page and a limit as More settings, and opens each where it lives", () => {
-    type("backups");
-    const page = host.querySelector<HTMLButtonElement>('[data-settings-more-result="backups"]')!;
-    expect(page.textContent).toBe("Backups · More settings");
+    type("experimental");
+    const page = host.querySelector<HTMLButtonElement>('[data-settings-more-result="experimental"]')!;
+    expect(page.textContent).toBe("Experimental · More settings");
     flushSync(() => page.click());
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleAppSettings", open: true, section: "backups" });
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleAppSettings", open: true, section: "experimental" });
     expect(search().value).toBe("");
 
     type("parallel");

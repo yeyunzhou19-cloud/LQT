@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import test from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1133,4 +1133,45 @@ test("restart recovery accepts stored command results but does not revive an unm
   const memories = [...tables.coreMemories.values()];
   assert.equal(memories.some((row) => row.sourceRef === `task:${accepted.id}` && row.sourceType === "verified"), true);
   assert.equal(memories.some((row) => row.sourceRef === `task:${unmet.id}`), false);
+});
+
+test("cancellation committed while evidence awaits the runtime cannot be overwritten", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-evidence-cancel-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setRuntimeToolHost(null);
+  const { user, tables, task } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  let resume;
+  const gate = new Promise(resolve => { resume = resolve; });
+  try {
+    await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "auto",
+    }, account, tables, 2);
+    const issued = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 3);
+    assert.equal(issued.body.task.status, "verifying");
+    setCoreRuntimePort(Object.assign(gate.then(() => coreDispatch), coreDispatch));
+    const pending = routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, {
+      okToolCalls: 1, commands: 1, filesChanged: ["notes/a.txt"],
+    }, desktop, tables, 4);
+    setCoreRuntimePort(coreDispatch);
+    const cancelled = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/cancel`, {}, account, tables, 5);
+    assert.equal(cancelled.body.task.status, "cancelled");
+    resume();
+    const late = await pending;
+    assert.equal(late.status, 409);
+    assert.equal(tables.coreTasks.get(task.id).status, "cancelled");
+    const dispatch = [...tables.coreDispatches.values()].find(row => row.taskId === task.id);
+    assert.equal(dispatch.verified, false);
+    assert.equal(dispatch.evidence, null);
+  } finally {
+    resume();
+    setCoreRuntimePort(coreDispatch);
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -595,8 +595,10 @@ describe("Chat MCP session", () => {
     }, { timeout: 10_000 });
     f.controller.abort();
     await rejected;
-    expect(alive(receipt.pid)).toBe(false);
-    expect(alive(receipt.helper)).toBe(false);
+    await vi.waitFor(() => {
+      expect(alive(receipt.pid)).toBe(false);
+      expect(alive(receipt.helper)).toBe(false);
+    }, { timeout: 2_000 });
   });
 });
 

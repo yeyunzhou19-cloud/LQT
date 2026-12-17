@@ -57,7 +57,7 @@ async function relay(bot: Bot, threadId: string, sendId: string, text: string, o
   const leaf = (await messages(olive, threadId)).body.activeLeafId ?? null;
   const mode = (await botAs(olive, bot.id)).approvalMode ?? "ask";
   return fetch(`${team.base}/api/bots/${bot.id}/messages/guarded`, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", "x-lingqitu-slack-worker": team.slackWorkerToken },
     body: JSON.stringify({ threadId, sendId, text, expectedActiveLeafId: leaf, expectedApprovalMode: mode, onBehalfOf }),
   });
 }

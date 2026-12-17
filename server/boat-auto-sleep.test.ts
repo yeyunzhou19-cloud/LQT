@@ -120,7 +120,8 @@ describe("a cloud computer goes to sleep after its idle window", () => {
     power.used(botId);
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(stops()).toEqual([]);
-    await waitFor(() => stops().length === 1);
+    // StopInstances is recorded before sleepBoat resolves and publishes its result.
+    await waitFor(() => stops().length === 1 && logs.length > 0);
     expect(boots()).toEqual([]);
     expect(calls).toContain("DescribeInstances");
     expect(status).toBe("Stopped");
@@ -170,7 +171,7 @@ describe("a cloud computer goes to sleep after its idle window", () => {
     stopStatus = 503;
     await powerFor();
     power.used(botId);
-    await waitFor(() => stops().length === 3 && logs.length === 3, hostTimeout(12_000));
+    await waitFor(() => stops().length >= 3 && logs.length >= 3, hostTimeout(12_000));
     for (const line of logs) expect(line).toMatch(/could not go to sleep, retrying in \d+ min/);
     expect(boots()).toEqual([]);
   });

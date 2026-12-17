@@ -9,10 +9,10 @@ const LIGHT = "color-scheme:light;--panel:#f7f7f7f5;--border:#0000001a;--ink:#0d
 
 export const TALK_LABELS = Object.freeze({
   listening: "Listening…",
-  sending: "Sending to lingqitu…",
-  thinking: "lingqitu is thinking…",
+  sending: "Sending to 灵启途…",
+  thinking: "灵启途 is thinking…",
   reply: "lingqitu",
-  "needs-you": "lingqitu needs you · Open chat",
+  "needs-you": "灵启途 needs you · Open chat",
   "still-working": "Still working · Open chat",
   error: "",
 });

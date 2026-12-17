@@ -108,7 +108,7 @@ export function createDefaultBot(store: DefaultBotStore, options: { person?: str
     ...(person ? { visibility: { people: [person] } } : {}),
   }, { seedMessages: false });
   options.chief?.(created.id);
-  const hosted = !created.modelSelection.instanceId && !created.modelSelection.model ? hostedLingqituSelection() : null;
+  const hosted = !options.team && !created.modelSelection.instanceId && !created.modelSelection.model ? hostedLingqituSelection() : null;
   const bot = store.patchBot(created.id, { defaultBot: person ? { person } : {}, ...(hosted ? { modelSelection: hosted } : {}) }) ?? created;
   store.appendMessage(bot.threadId, options.intro?.(bot) ?? helperIntroMessage(bot, options.team));
   return bot;
@@ -125,7 +125,7 @@ export function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: str
   for (const extra of marked.slice(1)) store.patchBot(extra.id, { defaultBot: undefined, sidebarHidden: undefined });
   if (marked[0]) {
     remember(options.dataDir, person, marked[0].id);
-    return useHostedModel(store, marked[0]);
+    return options.team ? marked[0] : useHostedModel(store, marked[0]);
   }
   if (Object.hasOwn(ledger(options.dataDir), person)) return null;
   const adoptable = person ? undefined : seededLingqitu(store.bots);
@@ -139,7 +139,7 @@ export function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: str
     bot = createDefaultBot(store, { person, team: options.team, chief });
   }
   remember(options.dataDir, person, bot.id);
-  return useHostedModel(store, bot);
+  return options.team ? bot : useHostedModel(store, bot);
 }
 
 /** A move brought this place's lingqitu from another computer: it becomes the one lingqitu here, and the one this place

@@ -11,6 +11,7 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } 
 import { TEAM_POLICY_ADMIN_PATH, teamPolicyFingerprint } from "./cloud-team-policy.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
@@ -23,6 +24,9 @@ const ORDERS = { name: "lookup_order", server: "orders", input: {} };
 const GMAIL = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { max_results: 1 } }] } };
 
 let adminServer: Server, relay: Server, gateway: FakeHttpMcp, broker: BrokerFake, fx: CloudSendFixture, team: CloudTeamFixture;
+let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
+const ACCOUNT_TOKEN = "4".repeat(64);
 let owner = "", botId = "", teamUser = "";
 let answer: unknown = { policy: null }, version = 0;
 const reports: { loaded: { fingerprint: string } | null }[] = [];
@@ -94,9 +98,12 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
   gateway = await startFakeHttpMcp({ tools: [{ name: "lookup_order", inputSchema: { type: "object", properties: {} } }], callResult: () => ({ content: [{ type: "text", text: "order 7 shipped" }] }) });
   broker = await startBrokerFake();
+  ecs = await createAliyunEcsStub();
+  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-running-turn", broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: {
     LINGQITU_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}`,
     LINGQITU_CLOUD_BOAT_URL: `http://127.0.0.1:${(relay.address() as AddressInfo).port}/relay/api/box/v1`, LINGQITU_CLOUD_BOAT_TOKEN: "box_lingqitu_running",
+    ...ecs.env(), ...account.env(),
   } } });
   team = fx.team!;
   writeFileSync(join(team.home, "reply.txt"), FINISHED);
@@ -115,6 +122,8 @@ afterAll(async () => {
   await broker?.close();
   await new Promise((resolve) => adminServer?.close(resolve));
   await new Promise((resolve) => relay?.close(resolve));
+  await account?.close();
+  await ecs?.close();
 });
 
 it("keeps its engine and the MCP servers it began with, and finishes, though the engine and the server are now blocked", async () => {
@@ -177,6 +186,7 @@ it("a connected-app tool is refused from the moment the rule lands, mid-turn, an
 
 it("a computer it has not claimed yet is refused from the moment the rule lands: the turn stops there, in the rule's words", async () => {
   const refusal = "Acme does not allow bots to use cloud computers. Ask a team admin.";
+  expect((await team.as(owner, "PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN })).status).toBe(200);
   expect((await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: "cloud" })).status).toBe(200);
   try {
     const { launched, words } = await ruleLandsMidTurn({ allowedComputers: ["vps"] }, [WAIT, { name: "screenshot", server: "computer", input: {} }], "uses a computer", { ended: refusal });
@@ -185,5 +195,6 @@ it("a computer it has not claimed yet is refused from the moment the rule lands:
     expect(words).not.toContain(FINISHED);
   } finally {
     expect((await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: null })).status).toBe(200);
+    await team.as(owner, "DELETE", "/api/lingqitu/session");
   }
 }, hostTimeout(120_000));

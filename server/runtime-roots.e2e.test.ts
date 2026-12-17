@@ -392,7 +392,8 @@ it("T6 continues a person's step-capped turn in place on the same root", async (
 const itHost = process.platform === "linux" ? it.skip : it;
 itHost("T7 queues a root on the computer seat at the wait ceiling and continues it when the seat frees", async () => {
   const CEILING_MS = 1_500;
-  const home = mkdtempSync(join(tmpdir(), "lingqitu-runtime-roots-seat-"));
+  // HOME also becomes TMPDIR. Leave room for the permission broker socket on macOS.
+  const home = mkdtempSync(join(tmpdir(), "lqt-s-"));
   const data = join(home, "data");
   const ui = join(home, "static");
   const stateFile = join(home, "vm.json");

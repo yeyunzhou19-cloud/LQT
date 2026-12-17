@@ -32,9 +32,13 @@ fi
 # remove an unrelated file that now happens to use the same command name.
 if [ "$TEST_MODE" -eq 0 ]; then
   if command -v update-alternatives >/dev/null 2>&1; then
-    update-alternatives --remove lingqitu /opt/lingqitu/lingqitu
-  elif [ -L /usr/bin/lingqitu ] && [ "$(readlink /usr/bin/lingqitu)" = /opt/lingqitu/lingqitu ]; then
-    rm -- /usr/bin/lingqitu
+    update-alternatives --remove lingqitu /opt/灵启途/lingqitu || true
+    update-alternatives --remove lingqitu /opt/lingqitu/lingqitu || true
+  elif [ -L /usr/bin/lingqitu ]; then
+    target_link="$(readlink /usr/bin/lingqitu)"
+    if [ "$target_link" = /opt/灵启途/lingqitu ] || [ "$target_link" = /opt/lingqitu/lingqitu ]; then
+      rm -- /usr/bin/lingqitu
+    fi
   fi
 fi
 

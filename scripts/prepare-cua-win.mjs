@@ -1,7 +1,7 @@
 // Stage the Windows CUA executable and native SDK outside ASAR.
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,12 +32,17 @@ if (expectedVersion !== release.version) {
   );
 }
 
+let lastProbeDetail = "";
 async function binaryVersion(candidate) {
-  if (!candidate || !existsSync(candidate)) return null;
+  if (!candidate || !existsSync(candidate)) { lastProbeDetail = `missing: ${candidate}`; return null; }
   try {
-    const { stdout } = await run(candidate, ["--version"], { timeout: 5000, windowsHide: true });
-    return stdout.match(/cua-driver\s+([\d.]+)/)?.[1] ?? null;
-  } catch {
+    const { stdout, stderr } = await run(candidate, ["--version"], { timeout: 15_000, windowsHide: true });
+    const output = `${stdout ?? ""}\n${stderr ?? ""}`.trim();
+    const matched = output.match(/cua[-_]driver(?:-rs)?\s+v?([\d.]+)/i)?.[1] ?? null;
+    if (!matched) lastProbeDetail = `unmatched output=${JSON.stringify(output.slice(0, 300))}`;
+    return matched;
+  } catch (err) {
+    lastProbeDetail = `exec error=${err?.code ?? ""} signal=${err?.signal ?? ""} msg=${String(err?.message ?? err).slice(0, 200)} stdout=${JSON.stringify(String(err?.stdout ?? "").slice(0, 150))} stderr=${JSON.stringify(String(err?.stderr ?? "").slice(0, 150))}`;
     return null;
   }
 }
@@ -63,14 +68,13 @@ async function officialBinary() {
   }
   const archive = join(cache, release.file);
   await writeFile(archive, bytes);
-  await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    "Expand-Archive -LiteralPath $env:LINGQITU_CUA_ARCHIVE -DestinationPath $env:LINGQITU_CUA_EXTRACT"], {
-    env: { ...process.env, LINGQITU_CUA_ARCHIVE: archive, LINGQITU_CUA_EXTRACT: cache },
+  await run("tar.exe", ["-xf", archive, "-C", cache], {
     timeout: 60_000,
     windowsHide: true,
   });
   if ((await binaryVersion(cachedBinary)) !== expectedVersion) {
-    throw new Error(`downloaded CUA Driver does not report version ${expectedVersion}`);
+    const extracted = existsSync(cache) ? readdirSync(cache) : [];
+    throw new Error(`downloaded CUA Driver does not report version ${expectedVersion} (${lastProbeDetail}; cacheFiles=${JSON.stringify(extracted)})`);
   }
   return cachedBinary;
 }

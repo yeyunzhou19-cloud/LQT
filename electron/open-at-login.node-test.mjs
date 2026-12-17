@@ -103,7 +103,7 @@ test("Windows: turning it off removes every entry that starts the app, and lendi
   assert.equal(login.chosen(), false, "lending keeps to the person's choice");
   login.choose(true);
   login.follow(true);
-  assert.deepEqual([...app.items].sort(), [["lingqitu at login", { args: [], enabled: true }], ["electron.app.lingqitu", { args: ["--lingqitu-hidden"], enabled: true }]]);
+  assert.deepEqual([...app.items].sort(), [["lingqitu at login", { args: [], enabled: true }], ["electron.app.lingqitu", { args: ["--lingqitu-hidden"], enabled: true }]].sort());
 });
 
 test("Linux: the person's autostart entry has no hidden flag and no lending mark, and lending never removes it", async t => {

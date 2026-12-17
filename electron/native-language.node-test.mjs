@@ -24,6 +24,7 @@ test("main's Cloud account factory keeps the same client in the current app lang
     createDesktopText: app => createDesktopText(app, prefs), cloudAccountClient,
   });
   const client = createClient({
+    fixture: true, origin: "http://127.0.0.1:8787",
     store: {}, platform: "darwin", deviceName: "Test computer", appVersion: "1.0.0",
     fetch: () => assert.fail("unexpected Cloud request"),
   });
@@ -58,7 +59,7 @@ test("main's activity window follows the shown Chinese language without a saved 
     jsonFile: () => ({ read: () => ({}) }), path,
   });
   activity.show();
-  assert.match(windows[0].html, /<html lang="en-US">/);
+  assert.match(windows[0].html, process.platform === "win32" ? /<html lang="zh">/ : /<html lang="en-US">/);
   assert.equal(nativeText.follow("zh-Hant"), true);
   activity.show();
   assert.match(windows[0].html, /<html lang="zh-TW">/);

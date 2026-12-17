@@ -1,11 +1,12 @@
-// Isolated account and ECS endpoints hold screen commands while the real server handles control and lifecycle requests.
+// Taking control of a cloud computer while the panel's picture of it is still on its way. The Aliyun ECS stub
+// gates RunCommand so each case holds a real screen-capture RPC in flight while take-control and join run.
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { createAliyunEcsStub, createLingqituAccountStub, type EcsGate } from "./testing/aliyun-ecs-stub.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -49,7 +50,10 @@ describe("taking control never waits for the screen preview", () => {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
   }
-  const hold = () => { captureGate = ecs.gateAction("RunCommand"); };
+  const hold = () => {
+    captureGate = ecs.gateAction("RunCommand");
+    return captureGate;
+  };
   const newBot = async (name: string, patch: Record<string, unknown>) => {
     const { bot } = await apiOk("POST", "/api/bots", { name });
     await apiOk("PATCH", `/api/bots/${bot.id}`, { browser: false, modelSelection: { instanceId: "engine", model: "claude-sonnet-5" }, ...patch });
@@ -81,7 +85,7 @@ describe("taking control never waits for the screen preview", () => {
         HOME: home, USERPROFILE: home, LINGQITU_DATA_DIR: data, TEMP: home, TMP: home, TMPDIR: home,
         LINGQITU_PORT: String(port), LINGQITU_WEBHOOK_PORT: String(port + 1),
         ...ecs.env(),
-        LINGQITU_PAY_ORIGIN: account.url,
+        ...account.env(),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -94,13 +98,19 @@ describe("taking control never waits for the screen preview", () => {
     await apiOk("PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN });
   }, 60_000);
 
+  beforeEach(() => {
+    releaseShots();
+    ecs.reset();
+    account.turns = 4;
+  });
+
   afterEach(releaseShots);
 
   afterAll(async () => {
     releaseShots();
     if (child) await waitForExit(child, { signal: "SIGTERM" });
-    await ecs?.close();
     await account?.close();
+    await ecs?.close();
     if (home) await removeTempDir(home);
   });
 
@@ -119,7 +129,7 @@ describe("taking control never waits for the screen preview", () => {
     expect(took.body.held).toBe(true);
     const joined = await api("POST", `/api/bots/${bot.id}/computer/join?threadId=${bot.threadId}`, {}, AbortSignal.timeout(5_000));
     expect(joined.status, `the desktop link waited on the preview: ${JSON.stringify(joined.body)}`).toBe(200);
-    expect(joined.body.joinUrl).toBe("https://203.0.113.10:6901/");
+    expect(joined.body.joinUrl).toMatch(/^https:\/\/203\.0\.113\.10:\d+\/$/);
     const slept = await api("POST", `/api/bots/${bot.id}/computer/sleep`, {});
     expect(slept.status, "putting it to sleep must still wait for the capture").toBe(409);
 
@@ -158,7 +168,7 @@ describe("taking control never waits for the screen preview", () => {
     expect(map.body.owned).toBe(true);
     const mapJoined = await api("POST", `/api/team-computers/${requestId}/join`, {}, AbortSignal.timeout(5_000));
     expect(mapJoined.status, `the Team map's desktop link waited on the preview: ${JSON.stringify(mapJoined.body)}`).toBe(200);
-    expect(mapJoined.body.joinUrl).toBe("https://203.0.113.10:6901/");
+    expect(mapJoined.body.joinUrl).toMatch(/^https:\/\/203\.0\.113\.10:\d+\/$/);
     await apiOk("POST", `/api/team-computers/${requestId}/control`, { action: "release", controlLeaseId: lease });
     const botSleep = await api("POST", `/api/bots/${ada.id}/computer/sleep`, {});
     expect(botSleep.status, "the bot's sleep must wait for the pending capture").toBe(409);

@@ -13,6 +13,7 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } 
 import { TEAM_POLICY_ADMIN_PATH, TEAM_POLICY_FILE, teamPolicyFingerprint } from "./cloud-team-policy.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
+import { createAliyunEcsStub, createLingqituAccountStub } from "./testing/aliyun-ecs-stub.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OWNER = { email: "owner@acme.test", role: "owner" as const };
@@ -27,6 +28,9 @@ const admin = {
   version: 0,
 };
 let adminServer: Server, gateway: FakeHttpMcp, relay: Server, broker: BrokerFake, fx: CloudSendFixture, team: CloudTeamFixture;
+let ecs: Awaited<ReturnType<typeof createAliyunEcsStub>>;
+let account: Awaited<ReturnType<typeof createLingqituAccountStub>>;
+const ACCOUNT_TOKEN = "4".repeat(64);
 let owner = "", ada = "";
 let botId = "", peerId = "";
 
@@ -99,10 +103,13 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
   gateway = await startFakeHttpMcp({ tools: [{ name: "lookup_order", inputSchema: { type: "object", properties: {} } }], callResult: () => ({ content: [{ type: "text", text: "ok" }] }) });
   broker = await startBrokerFake();
+  ecs = await createAliyunEcsStub();
+  account = await createLingqituAccountStub({ token: ACCOUNT_TOKEN, turns: 100 });
   const relayBase = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
   fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-rules", broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: {
     LINGQITU_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}`,
     LINGQITU_CLOUD_BOAT_URL: `${relayBase}/relay/api/box/v1`, LINGQITU_CLOUD_BOAT_TOKEN: "box_lingqitu_rules",
+    ...ecs.env(), ...account.env(),
   } } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
@@ -121,6 +128,8 @@ afterAll(async () => {
   await broker?.close();
   await new Promise((resolve) => adminServer?.close(resolve));
   await new Promise((resolve) => relay?.close(resolve));
+  await account?.close();
+  await ecs?.close();
 });
 
 it("with no rules, everything is as it was and nobody sees a badge; the fetch is signed", async () => {
@@ -226,10 +235,21 @@ it("a connected app the rules don't allow: its tools and its sign-in are refused
   const signIn = await team.as(owner, "POST", "/api/connectors/slack/authorize", {});
   expect([signIn.status, signIn.body.code]).toEqual([403, "managed_policy"]);
   await rules(null);
-  expect(await call("SLACK_SEND_MESSAGE")).not.toContain("Acme does not allow");
+  const lifted = call("SLACK_SEND_MESSAGE");
+  const card = await expect.poll(async () => {
+    const res = await team.as(owner, "GET", `/api/threads/${thread.body.task.threadId}/messages?limit=30`);
+    return (res.body.messages ?? []).find((m: any) => m.card?.outboundRequest?.tool === "SLACK_SEND_MESSAGE" && !m.card?.answered)?.card ?? null;
+  }, { timeout: 15_000 }).toBeTruthy().then(async () => {
+    const res = await team.as(owner, "GET", `/api/threads/${thread.body.task.threadId}/messages?limit=30`);
+    return (res.body.messages ?? []).find((m: any) => m.card?.outboundRequest?.tool === "SLACK_SEND_MESSAGE" && !m.card?.answered).card;
+  });
+  await team.as(owner, "POST", `/api/threads/${thread.body.task.threadId}/respond`, { requestId: card.requestId, behavior: "allow" });
+  expect(await lifted).not.toContain("Acme does not allow");
 }, hostTimeout(60_000));
 
 it("a blocked cloud desktop is refused for a chat turn and a routine; a lent computer is refused too; both lift", async () => {
+  expect((await team.as(owner, "PUT", "/api/lingqitu/session", { token: ACCOUNT_TOKEN })).status).toBe(200);
+  try {
   const setComputer = await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: "cloud" });
   expect(setComputer.status, JSON.stringify(setComputer.body)).toBe(200);
   await rules({ allowedComputers: ["vps"] });
@@ -248,6 +268,7 @@ it("a blocked cloud desktop is refused for a chat turn and a routine; a lent com
   const after = await dumped(owner, "computer allowed again", () => engineRan());
   expect(after.messages).not.toMatch(/Acme does not allow/);
   expect((await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: null })).status).toBe(200);
+  } finally { await team.as(owner, "DELETE", "/api/lingqitu/session"); }
 }, hostTimeout(180_000));
 
 it("remote access off refuses a phone code and signs phones out, while every member's app still pairs; it lifts", async () => {

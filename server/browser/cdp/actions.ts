@@ -293,12 +293,14 @@ function refusePasswordField(type: string, hints: ReadonlyArray<string | null | 
 }
 
 /** Clears the field and inserts the text in one input event, as a paste would. */
-export async function fill(context: ActionContext, target: Exclude<Target, Point>, text: string): Promise<void> {
+export async function fill(context: ActionContext, target: Exclude<Target, Point>, text: string, opts?: { allowPassword?: boolean }): Promise<void> {
   await context.bringToFront();
   refuseErrorPage(context);
   const handle = await element(context, target);
-  const field = await callOnNode<{ type: string; hints: string[] } | null>(context.frames, handle, FIELD_KIND);
-  if (field) refusePasswordField(field.type, field.hints);
+  if (opts?.allowPassword !== true) {
+    const field = await callOnNode<{ type: string; hints: string[] } | null>(context.frames, handle, FIELD_KIND);
+    if (field) refusePasswordField(field.type, field.hints);
+  }
   const kind = await focusEditable(context, handle);
   // Date and time fields take no typed text: set them like a picker would (the events are untrusted).
   if (kind === "value") {

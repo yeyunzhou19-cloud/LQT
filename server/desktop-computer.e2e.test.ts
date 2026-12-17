@@ -102,7 +102,8 @@ describe("this computer belongs to the desktop app's own server", () => {
   const itHost = process.platform === "linux" ? it.skip : it;
 
   beforeAll(() => {
-    home = mkdtempSync(join(tmpdir(), "lingqitu-desktop-computer-"));
+    // HOME also becomes TMPDIR. Leave room for the permission broker socket on macOS.
+    home = mkdtempSync(join(tmpdir(), "lqt-d-"));
     data = join(home, "data");
     ui = join(home, "static");
     stateFile = join(home, "vm.json");

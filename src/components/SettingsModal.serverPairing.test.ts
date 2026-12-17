@@ -4,9 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettingsSection } from "@/state/store";
 import { SettingsModal } from "./SettingsModal";
 
-// These pin the card as always offered; the server decides who may act.
+// Companion / server pairing and People stay off the settings rail in 灵启途 (USER_HIDDEN_SETTINGS).
 const fixture = vi.hoisted(() => ({ section: "companion" as AppSettingsSection, config: undefined as { cloudHome?: boolean } | undefined, phonePairing: 0 }));
-// Pinned to Advanced: these cover the Advanced rail; Simple has its own suite.
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => true, setAdvancedMode: () => {} }));
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }) }));
 
@@ -34,71 +33,20 @@ afterEach(() => {
 
 const render = () => renderToStaticMarkup(createElement(SettingsModal));
 
-describe("Settings → Remote access: server pairing card visibility", () => {
-  it("is offered on a hosted server reached from a browser (no window.ogb)", () => {
-    vi.stubGlobal("window", {});
-    expect(render()).toContain("SERVER_PAIRING_CARD_MARKER");
-  });
-
-  it("is offered inside the desktop app when it owns the server being paired against", () => {
-    vi.stubGlobal("window", { ogb: {} });
-    expect(render()).toContain("SERVER_PAIRING_CARD_MARKER");
-  });
-
-  it("is offered when this desktop is a remote client of a hosted workspace, whose phones pair only here", () => {
-    vi.stubGlobal("window", { ogb: { remoteClient: { active: true } } });
-    expect(render()).toContain("SERVER_PAIRING_CARD_MARKER");
-  });
-
-  it("on an LINGQITU Cloud home, which is personal, tells the card so and offers no People section to invite anyone", () => {
-    vi.stubGlobal("window", {});
-    expect(render()).toContain(">People<");
-    fixture.config = { cloudHome: true };
-    const html = render();
-    expect(html).toContain("SERVER_PAIRING_CARD_MARKER cloud");
-    expect(html).not.toContain(">People<");
-  });
-});
-
-describe("Settings → Phone & devices opened by Connect your phone", () => {
-  it("on this computer, reveals the phone flow, not the server's pairing code", () => {
-    fixture.phonePairing = 3;
-    vi.stubGlobal("window", { ogb: { companion: {} } });
-    const html = render();
-    expect(html).toContain("COMPANION_SECTION focus=3");
-    expect(html).not.toContain("SERVER_PAIRING_CARD_MARKER");
-  });
-
-  it("on the person's own Cloud in this window, reveals the Cloud's own pairing code", () => {
-    fixture.phonePairing = 2;
-    fixture.config = { cloudHome: true };
-    vi.stubGlobal("window", { ogb: { cloudPlan: {} } });
-    const html = render();
-    expect(html).toContain("SERVER_PAIRING_CARD_MARKER cloud focus=2");
-    expect(html).not.toContain("COMPANION_SECTION");
-  });
-
-  it("on another server, in a browser or as a remote client, reveals that server's pairing code", () => {
-    fixture.phonePairing = 1;
-    vi.stubGlobal("window", {});
-    expect(render()).toContain("SERVER_PAIRING_CARD_MARKER focus=1");
-    vi.stubGlobal("window", { ogb: { companion: {}, remoteClient: { active: true } } });
-    const html = render();
-    expect(html).toContain("SERVER_PAIRING_CARD_MARKER focus=1");
-    expect(html).not.toContain("COMPANION_SECTION");
-  });
-
-  it("a plain visit reveals nothing", () => {
-    vi.stubGlobal("window", { ogb: { companion: {} } });
-    const html = render();
-    expect(html).toContain("COMPANION_SECTION focus=0");
-    expect(html).not.toContain("SERVER_PAIRING_CARD_MARKER");
-  });
-
-  it("this computer's page is Phone & devices; a server's own page is This server", () => {
-    vi.stubGlobal("window", { ogb: { companion: {} } });
-    expect(render()).toContain(">Phone &amp; devices<");
-    vi.stubGlobal("window", {});
-    expect(render()).toContain(">This server<");
+describe("Settings → Remote access: kept off the settings rail", () => {
+  it("hides companion, server pairing, and People in browser, desktop, remote client, and cloudHome modes", () => {
+    for (const win of [{}, { ogb: {} }, { ogb: { companion: {} } }, { ogb: { remoteClient: { active: true } } }, { ogb: { cloudPlan: {} } }]) {
+      fixture.config = undefined;
+      vi.stubGlobal("window", win);
+      const html = render();
+      expect(html).not.toContain("SERVER_PAIRING_CARD_MARKER");
+      expect(html).not.toContain("COMPANION_SECTION");
+      expect(html).not.toContain(">People<");
+      fixture.config = { cloudHome: true };
+      const cloudHtml = render();
+      expect(cloudHtml).not.toContain("SERVER_PAIRING_CARD_MARKER");
+      expect(cloudHtml).not.toContain("COMPANION_SECTION");
+      expect(cloudHtml).not.toContain(">People<");
+    }
   });
 });
