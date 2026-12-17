@@ -216,20 +216,23 @@ function itemView(item, judged) {
 }
 
 function filesFromObservations(observations) {
-  const files = [];
-  const seen = new Set();
+  const map = new Map();
   for (const item of observations) {
+    for (const entry of item.fileContents || []) {
+      if (!entry || typeof entry !== "object" || entry.truncated === true || entry.redacted === true) continue;
+      if (typeof entry.path !== "string" || typeof entry.text !== "string") continue;
+      map.set(entry.path, { path: entry.path, text: entry.text });
+    }
     for (const path of item.filesChanged || []) {
-      if (typeof path !== "string" || seen.has(path)) continue;
-      seen.add(path);
-      files.push({ path });
+      if (typeof path !== "string" || map.has(path)) continue;
+      map.set(path, { path });
     }
   }
-  return files;
+  return [...map.values()];
 }
 
 function mergeFiles(observed, supplied) {
-  const map = new Map(observed.map((file) => [file.path, { path: file.path }]));
+  const map = new Map(observed.map((file) => [file.path, typeof file.text === "string" ? { path: file.path, text: file.text } : { path: file.path }]));
   if (!Array.isArray(supplied)) return [...map.values()];
   for (const file of supplied) {
     if (!plainObject(file) || typeof file.path !== "string" || !file.path) continue;
@@ -247,9 +250,13 @@ function dispatchId(dispatch) {
 function usableObservations(dispatch, criteria) {
   const id = dispatchId(dispatch);
   if (!id) return [];
+  const expectedTaskId = typeof dispatch?.taskId === "string" ? dispatch.taskId.toLowerCase() : "";
+  const expectedAssignmentId = typeof dispatch?.runtimeAssignmentId === "string" ? dispatch.runtimeAssignmentId.toLowerCase() : "";
   const used = [];
   for (const item of serverObservations(dispatch.evidence?.observations)) {
     if (item.source !== "desktop" || item.dispatchId !== id) continue;
+    if (item.taskId && expectedTaskId && item.taskId !== expectedTaskId) continue;
+    if (expectedAssignmentId && item.runtimeAssignmentId !== expectedAssignmentId) continue;
     if (item.criteriaRevision !== criteria.revision || item.criteriaSchemaVersion !== criteria.schemaVersion) continue;
     used.push(item);
   }

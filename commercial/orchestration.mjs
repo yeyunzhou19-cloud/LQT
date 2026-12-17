@@ -1060,10 +1060,15 @@ async function reportEvidence(account, tables, taskId, body, now) {
   const declared = capability?.actions.find((row) => row.name === issued.action);
   const risk = contractRisk(declared);
   if (!capability || !declared || declared.executor !== "runtime" || risk.nod) return fail(409, NOT_NOW);
+  const expectedBotId = capability.kind === "bot" && typeof capability.id === "string" && capability.id.startsWith("bot:") ? capability.id.slice(4) : "";
+  const expectedThreadId = expectedBotId ? `bot-${expectedBotId}-task-${task.id}` : `company-task-${task.id}`;
+  if (body.assignmentId !== undefined && body.assignmentId !== issued.runtimeAssignmentId) return fail(409, NOT_NOW);
   if (capability.kind === "bot" && (
     !issued.botTurnClaimed || issued.botDesktopId !== account.desktopId
     || capability.desktopId !== account.desktopId || body.assignmentId !== issued.runtimeAssignmentId
   )) return fail(409, NOT_NOW);
+  if (body.botId !== undefined && body.botId !== expectedBotId) return fail(409, NOT_NOW);
+  if (body.threadId !== undefined && body.threadId !== expectedThreadId) return fail(409, NOT_NOW);
   const counts = hostEvidence(body);
   const adapter = await runtimePort();
   const home = homeOf(account.user.id);
@@ -1073,8 +1078,11 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (!view) return fail(409, NOT_NOW);
   const observation = desktopObservation(body, {
     surface: account.surface,
+    taskId: task.id,
     dispatchId: issued.id,
     runtimeAssignmentId: issued.runtimeAssignmentId,
+    ...(expectedBotId ? { botId: expectedBotId } : {}),
+    threadId: expectedThreadId,
     criteriaSnapshot: issued.criteriaSnapshot,
     desktopId: account.desktopId,
     turn: dispatchTurn(tables, task, issued),

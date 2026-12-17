@@ -21,6 +21,7 @@ export interface DesktopRuntimeHost {
   fetchImpl?: typeof fetch;
   sendTurn: (turn: SendTurnInput) => Promise<unknown>;
   integrations?: () => SendTurnInput["integrations"] | undefined;
+  cwd?: () => string | undefined;
   /** The existing bots on this desktop, reported to the cloud so tasks can be dispatched to them. */
   bots?: () => BotInventoryEntry[];
   running?: boolean;
@@ -226,11 +227,13 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
       opened += 1;
       const integrations = host.integrations?.();
       try {
+        const cwd = host.cwd?.();
         await host.sendTurn({
           threadId: task.botId ? `bot-${task.botId}-task-${task.taskId}` : `company-task-${task.taskId}`,
           text: task.text,
           companyTask: { taskId: task.taskId, action: task.action, ...(task.botId ? { assignmentId: task.assignmentId } : {}) },
           ...(task.botId ? { botId: task.botId } : {}),
+          ...(cwd ? { cwd } : {}),
           approvalMode,
           ...(integrations ? { integrations } : {}),
         });

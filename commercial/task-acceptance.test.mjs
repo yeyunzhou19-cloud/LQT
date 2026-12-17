@@ -431,3 +431,198 @@ test("an empty criteria list is refused on write and is not a pass when loaded",
   assert.notEqual(restored.body.task.acceptance.outcome, "completed");
   assert.equal(restored.body.task.acceptance.items[0].result, "inconclusive");
 });
+
+test("file_output acceptance distinguishes valid, wrong, empty, missing, stale, and cross-task observations", () => {
+  const taskId = "44444444-4444-4444-8444-444444444444";
+  const otherTaskId = "55555555-5555-4555-8555-555555555555";
+  const dispatchId = "66666666-6666-4666-8666-666666666666";
+  const runtimeAssignmentId = "77777777-7777-4777-8777-777777777777";
+  const criteria = {
+    schemaVersion: 1,
+    revision: 3,
+    criteria: [{
+      id: "json-file",
+      type: "file_output",
+      description: "Write valid JSON report",
+      required: true,
+      config: { path: "notes/report.json", format: "json", structure: { status: "ok" } },
+    }],
+  };
+  const makeDispatch = (obs) => [{
+    id: dispatchId,
+    taskId,
+    criteriaSnapshot: criteria,
+    evidence: { observations: [obs] },
+  }];
+
+  // 1. Valid content
+  const valid = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"ok","count":2}' }],
+    }),
+  });
+  assert.equal(valid.outcome, "completed");
+  assert.equal(valid.items[0].result, "passed");
+
+  // 2. Wrong content
+  const wrong = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"bad"}' }],
+    }),
+  });
+  assert.equal(wrong.outcome, "incomplete");
+  assert.equal(wrong.items[0].result, "failed");
+
+  // 3. Empty file
+  const empty = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: "" }],
+    }),
+  });
+  assert.equal(empty.outcome, "incomplete");
+  assert.equal(empty.items[0].result, "failed");
+
+  // 4. Missing file (no fileContents)
+  const missing = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+    }),
+  });
+  assert.equal(missing.outcome, "incomplete");
+  assert.equal(missing.items[0].result, "inconclusive");
+  assert.equal(missing.items[0].reason, "no_content");
+
+  // 5. Stale revision
+  const stale = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 2,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}' }],
+    }),
+  });
+  assert.equal(stale.outcome, "incomplete");
+  assert.equal(stale.items[0].result, "inconclusive");
+
+  // 6. Cross-task observation
+  const crossTask = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId: otherTaskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}' }],
+    }),
+  });
+  assert.equal(crossTask.outcome, "incomplete");
+  assert.equal(crossTask.items[0].result, "inconclusive");
+
+  // 7. Truncated or redacted content must not pass structured acceptance
+  const truncated = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}', truncated: true }],
+    }),
+  });
+  assert.equal(truncated.outcome, "incomplete");
+  assert.equal(truncated.items[0].result, "inconclusive");
+  assert.equal(truncated.items[0].reason, "no_content");
+
+  const redacted = evaluateAcceptance({
+    criteria,
+    dispatches: makeDispatch({
+      source: "desktop",
+      taskId,
+      dispatchId,
+      runtimeAssignmentId,
+      criteriaSchemaVersion: 1,
+      criteriaRevision: 3,
+      tools: [{ itemId: "w1", ok: true, name: "write" }],
+      filesChanged: ["notes/report.json"],
+      fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}', redacted: true }],
+    }),
+  });
+  assert.equal(redacted.outcome, "incomplete");
+  assert.equal(redacted.items[0].result, "inconclusive");
+  assert.equal(redacted.items[0].reason, "no_content");
+
+  // 8. Mismatched runtimeAssignmentId
+  const wrongAssignment = evaluateAcceptance({
+    criteria,
+    dispatches: [{
+      id: dispatchId,
+      taskId,
+      runtimeAssignmentId: "88888888-8888-4888-8888-888888888888",
+      criteriaSnapshot: criteria,
+      evidence: {
+        observations: [{
+          source: "desktop",
+          taskId,
+          dispatchId,
+          runtimeAssignmentId,
+          criteriaSchemaVersion: 1,
+          criteriaRevision: 3,
+          tools: [{ itemId: "w1", ok: true, name: "write" }],
+          filesChanged: ["notes/report.json"],
+          fileContents: [{ path: "notes/report.json", text: '{"status":"ok"}' }],
+        }],
+      },
+    }],
+  });
+  assert.equal(wrongAssignment.outcome, "incomplete");
+  assert.equal(wrongAssignment.items[0].result, "inconclusive");
+});

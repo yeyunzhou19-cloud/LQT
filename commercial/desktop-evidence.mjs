@@ -6,6 +6,9 @@
  * A turn is written to the task the runtime was bound to. With no binding, it is
  * written only when this desktop is waiting on exactly one task. */
 
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { resolve, sep } from "node:path";
+
 const DESKTOP = /^[A-Za-z0-9_-]{43}$/;
 const WEB = /^[a-f0-9]{64}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -13,6 +16,16 @@ const SHELL = /^(?:mcp__[\w-]+?__)?(?:bash|shell|exec|run_command|execute_comman
 const NOD = new Set(["spend", "send", "delete", "pay", "outbound", "publish", "remove"]);
 const SKIP = new Set([...NOD, "converse", "read"]);
 const SECRET = /token|secret|password|authorization|bearer|api[-_]?key/i;
+const SENSITIVE_FILE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.npmrc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|[^/]+\.(?:pem|key|p12|pfx))$/i;
+const AUTHORIZATION = /\bauthorization\s*:\s*[^\r\n]+/gi;
+const SECRET_ASSIGNMENT = /\b(token|secret|password|api[-_]?key|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
+const BEARER_VALUE = /\bbearer\s+[a-z0-9._~+/=-]{8,}/gi;
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gi;
+const BOT_ID = /^[A-Za-z0-9._:-]{1,80}$/;
+const FILE_READ_MAX_BYTES = 64 * 1024;
+const FILE_STAT_MAX_BYTES = 1024 * 1024;
+const FILE_TEXT_MAX = 8000;
+const TOTAL_FILE_TEXT_MAX = 32000;
 const KNOWN = new Set([
   "只有已配对桌面可以回写执行证据。",
   "这一步现在不能做。",
@@ -70,6 +83,73 @@ function cleanFile(value) {
   return text;
 }
 
+function redactSecrets(text) {
+  return text
+    .replace(PRIVATE_KEY, "[redacted]")
+    .replace(AUTHORIZATION, "Authorization: [redacted]")
+    .replace(SECRET_ASSIGNMENT, (_match, key) => `${key}=[redacted]`)
+    .replace(BEARER_VALUE, "Bearer [redacted]");
+}
+
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+
+function readTrustedFile(workspaceRoot, relativePath) {
+  if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) return null;
+  const clean = cleanFile(relativePath);
+  if (!clean || SENSITIVE_FILE.test(clean)) return null;
+  let rootReal;
+  try {
+    rootReal = realpathSync(workspaceRoot);
+  } catch {
+    return null;
+  }
+  const segments = clean.split("/");
+  if (!segments.length || segments.some((part) => !part || part === "." || part === "..")) return null;
+  let current = rootReal;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    current = resolve(current, segments[i]);
+    if (!current.startsWith(rootReal + sep)) return null;
+    let dirStat;
+    try {
+      dirStat = lstatSync(current);
+    } catch {
+      return null;
+    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null;
+  }
+  const candidate = resolve(rootReal, clean);
+  if (!candidate.startsWith(rootReal + sep)) return null;
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  let fd;
+  try {
+    fd = openSync(candidate, flags);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > FILE_STAT_MAX_BYTES || stat.size > FILE_READ_MAX_BYTES) return null;
+    if (stat.size === 0) return { path: clean, text: "" };
+    const limit = FILE_READ_MAX_BYTES + 1;
+    const buf = Buffer.allocUnsafe(limit);
+    let offset = 0;
+    while (offset < limit) {
+      const chunk = readSync(fd, buf, offset, limit - offset, offset);
+      if (chunk === 0) break;
+      offset += chunk;
+    }
+    if (offset > FILE_READ_MAX_BYTES) return null;
+    const slice = buf.subarray(0, offset);
+    if (slice.includes(0)) return null;
+    const raw = UTF8_DECODER.decode(slice);
+    if (raw.length > FILE_TEXT_MAX) return null;
+    if (redactSecrets(raw) !== raw) return null;
+    return { path: clean, text: raw };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+  }
+}
+
 function freshBuffer() {
   return { names: new Map(), tools: new Map(), files: [] };
 }
@@ -91,7 +171,13 @@ export function companyTaskTurnAllowed(action) {
 
 export function boundDesktopTask(threadId) {
   const bound = typeof threadId === "string" ? bindings.get(threadId) : undefined;
-  return bound ? { taskId: bound.taskId, action: bound.action } : null;
+  if (!bound) return null;
+  return {
+    taskId: bound.taskId,
+    action: bound.action,
+    ...(bound.assignmentId ? { assignmentId: bound.assignmentId } : {}),
+    ...(bound.botId ? { botId: bound.botId } : {}),
+  };
 }
 
 /** Remember which company-cloud task this runtime thread is finishing. A nod is not bound. */
@@ -106,7 +192,15 @@ export function bindDesktopRuntimeTask(threadId, task) {
   if (!taskId || !action || action.length > 80) return false;
   quiet.delete(threadId);
   const assignmentId = uuidOf(task.assignmentId);
-  bindings.set(threadId, { taskId, action, ...(assignmentId ? { assignmentId } : {}) });
+  const botId = typeof task?.botId === "string" && BOT_ID.test(task.botId) ? task.botId : "";
+  const workspaceRoot = typeof task?.workspaceRoot === "string" && task.workspaceRoot.trim() ? task.workspaceRoot.trim() : "";
+  bindings.set(threadId, {
+    taskId,
+    action,
+    ...(assignmentId ? { assignmentId } : {}),
+    ...(botId ? { botId } : {}),
+    ...(workspaceRoot ? { workspaceRoot } : {}),
+  });
   return true;
 }
 
@@ -199,12 +293,30 @@ export function evidenceFromObservation(observation) {
     files.push(clean);
     if (files.length >= 20) break;
   }
+  const fileContents = [];
+  const seenContents = new Set();
+  let totalChars = 0;
+  for (const entry of Array.isArray(observation.fileContents) ? observation.fileContents : []) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    if (entry.truncated === true || entry.redacted === true) continue;
+    const clean = cleanFile(entry.path);
+    if (!clean || !seenFiles.has(clean) || seenContents.has(clean) || SENSITIVE_FILE.test(clean)) continue;
+    if (typeof entry.text !== "string" || entry.text.includes("\0")) continue;
+    if (entry.text.length > FILE_TEXT_MAX) continue;
+    if (redactSecrets(entry.text) !== entry.text) continue;
+    if (totalChars + entry.text.length > TOTAL_FILE_TEXT_MAX) break;
+    seenContents.add(clean);
+    totalChars += entry.text.length;
+    fileContents.push({ path: clean, text: entry.text });
+    if (fileContents.length >= 20) break;
+  }
   const okToolCalls = tools.filter((tool) => tool.ok).length;
   const commands = commandIds.size;
   if (!okToolCalls && !commands && !files.length) return null;
   const body = { toolCalls: tools.length, okToolCalls, commands };
   if (tools.length) body.tools = tools.map((tool) => ({ itemId: tool.itemId, ok: tool.ok, name: tool.name }));
   if (files.length) body.filesChanged = files;
+  if (fileContents.length) body.fileContents = fileContents;
   return body;
 }
 
@@ -254,6 +366,10 @@ async function sendEvidence(input, taskId) {
   if (!body) return { ok: false, sent: false, reason: "empty" };
   const assignmentId = uuidOf(input.assignmentId);
   if (assignmentId) body.assignmentId = assignmentId;
+  const botId = typeof input.botId === "string" && BOT_ID.test(input.botId) ? input.botId : "";
+  if (botId) body.botId = botId;
+  const threadId = typeof input.threadId === "string" && input.threadId && input.threadId.length <= 200 ? input.threadId : "";
+  if (threadId) body.threadId = threadId;
   const fingerprint = JSON.stringify(body);
   const prior = remembered(taskId, fingerprint);
   if (prior) return prior;
@@ -380,7 +496,20 @@ export async function flushDesktopTurn(threadId, transport) {
     tools: [...bucket.tools.entries()].map(([itemId, row]) => ({ itemId, ok: row.ok, name: row.name })),
     files: bucket.files,
   };
-  if (!evidenceFromObservation(observation)) return { ok: false, sent: false, reason: "empty" };
+  const checked = evidenceFromObservation(observation);
+  if (!checked) return { ok: false, sent: false, reason: "empty" };
+  if (bound?.taskId && bound.workspaceRoot && checked.filesChanged?.length) {
+    const fileContents = [];
+    let totalChars = 0;
+    for (const relPath of checked.filesChanged) {
+      const read = readTrustedFile(bound.workspaceRoot, relPath);
+      if (!read) continue;
+      if (totalChars + read.text.length > TOTAL_FILE_TEXT_MAX) break;
+      totalChars += read.text.length;
+      fileContents.push(read);
+    }
+    if (fileContents.length) observation.fileContents = fileContents;
+  }
   if (!desktopSessionToken(transport?.token)) return { ok: false, sent: false, reason: "desktop", message: "只有已配对桌面可以回写执行证据。" };
   const held = bound?.taskId ? bound : await onlyAwaitingTask(transport);
   if (!held?.taskId) {
@@ -394,5 +523,14 @@ export async function flushDesktopTurn(threadId, transport) {
       return { ok: false, sent: false, reason: "cancelled" };
     }
   }
-  return reportRuntimeEvidence({ ...transport, taskId: held.taskId, action: held.action, assignmentId: held.assignmentId, observation });
+  const includeThread = Boolean(held.botId || observation.fileContents?.length);
+  return reportRuntimeEvidence({
+    ...transport,
+    taskId: held.taskId,
+    action: held.action,
+    assignmentId: held.assignmentId,
+    ...(held.botId ? { botId: held.botId } : {}),
+    ...(includeThread && typeof threadId === "string" && threadId ? { threadId } : {}),
+    observation,
+  });
 }
