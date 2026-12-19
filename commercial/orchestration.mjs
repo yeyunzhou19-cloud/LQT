@@ -20,6 +20,7 @@ import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
+import { claimOnce, currentStateVersion, recordSideEffect, registerObservation } from "./task-ledger.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
 
@@ -295,6 +296,7 @@ function legacyExecutionComplete(tables, task, view) {
 }
 
 function applyOutcome(tables, task, view) {
+  const prevStatus = task.status;
   const verified = acceptedEvidence(tables, task, view);
   const legacyComplete = legacyExecutionComplete(tables, task, view);
   if (view.status === "cancelled") task.status = "cancelled";
@@ -303,6 +305,7 @@ function applyOutcome(tables, task, view) {
   else if (view.status === "completed") task.status = "verifying";
   else if (view.status === "needs_input") task.status = "waiting_approval";
   else task.status = "running";
+  if (task.status !== prevStatus) task.stateVersion = currentStateVersion(task) + 1;
   return verified;
 }
 
@@ -1074,6 +1077,38 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (body.botId !== undefined && body.botId !== expectedBotId) return fail(409, NOT_NOW);
   if (body.threadId !== undefined && body.threadId !== expectedThreadId) return fail(409, NOT_NOW);
   const counts = hostEvidence(body);
+  const observationId = typeof body.observationId === "string" ? body.observationId.trim() : "";
+  if (observationId) {
+    const obsReg = registerObservation(tables, {
+      observationId,
+      ownerUserId: account.user.id,
+      taskId: task.id,
+      dispatchId: issued.id,
+      runtimeAssignmentId: issued.runtimeAssignmentId,
+      botId: expectedBotId,
+      threadId: expectedThreadId,
+      criteriaSchemaVersion: issued.criteriaSnapshot?.schemaVersion ?? null,
+      criteriaRevision: issued.criteriaSnapshot?.revision ?? null,
+      content: {
+        counts,
+        filesChanged: body.filesChanged ?? null,
+        fileContents: body.fileContents ?? null,
+        commandResults: body.commandResults ?? null,
+      },
+    }, now);
+    if (!obsReg.ok) {
+      return {
+        status: obsReg.status,
+        body: { ok: false, error: NOT_NOW, reason: obsReg.reason, conflictKind: obsReg.conflictKind },
+      };
+    }
+    if (obsReg.idempotent) {
+      return {
+        status: 200,
+        body: { ok: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
+      };
+    }
+  }
   const home = homeOf(account.user.id);
   if (!adapter?.recordAssignmentEvidence || !home) return fail(503, NETWORK);
   const location = issued.location === "cloud" ? "cloud" : "local";
@@ -1098,14 +1133,27 @@ async function reportEvidence(account, tables, taskId, body, now) {
   issued.verified = verified;
   const correlationId = issued.correlationId || crypto.randomUUID();
   if (verified || legacyComplete) {
+    const prevStatus = task.status;
     task.status = "completed";
+    if (task.status !== prevStatus) task.stateVersion = currentStateVersion(task) + 1;
     task.updatedAt = stamp(now);
     issued.sideEffect = "done";
-    if (verified) rememberVerifiedResult(tables, task, clean, now);
+    recordSideEffect(tables, { ownerUserId: account.user.id, taskId: task.id, dispatchId: issued.id, operationId: "evidence_settlement", status: "done" }, now);
+    if (verified) {
+      const memClaim = claimOnce(tables, {
+        ownerUserId: account.user.id,
+        taskId: task.id,
+        kind: "memory_write",
+        payload: { dispatchId: issued.id, criteriaRevision: issued.criteriaSnapshot?.revision ?? null },
+      }, now);
+      if (memClaim.claimed) rememberVerifiedResult(tables, task, clean, now);
+    }
     issued.next = await followSame(account, tables, task, capability, issued.action, now, {});
     return resultBody(account, tables, task, { ...view, evidence: clean }, true, now, correlationId, capability, issued.action, issued.resourceScope, issued.next);
   }
+  const prevBlockedStatus = task.status;
   task.status = "blocked";
+  if (task.status !== prevBlockedStatus) task.stateVersion = currentStateVersion(task) + 1;
   task.updatedAt = stamp(now);
   issued.sideEffect = "done";
   issued.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
@@ -1193,13 +1241,25 @@ export function recoverInterrupted(tables, now = Date.now()) {
       task.updatedAt = stamp(now);
       continue;
     }
-    if (task.status === "verifying" && issued?.sideEffect === "done") continue;
-    if (live?.status === "failed" || live?.status === "cancelled") {
-      task.status = live.status;
+    if (issued?.sideEffectStatus === "unknown") {
+      const prevUnknownStatus = task.status;
+      task.status = "blocked";
+      if (task.status !== prevUnknownStatus) task.stateVersion = currentStateVersion(task) + 1;
+      task.blockingReason = "side_effect_unknown";
       task.updatedAt = stamp(now);
       continue;
     }
+    if (task.status === "verifying" && issued?.sideEffect === "done") continue;
+    if (live?.status === "failed" || live?.status === "cancelled") {
+      const prevLiveStatus = task.status;
+      task.status = live.status;
+      if (task.status !== prevLiveStatus) task.stateVersion = currentStateVersion(task) + 1;
+      task.updatedAt = stamp(now);
+      continue;
+    }
+    const prevRecStatus = task.status;
     task.status = "blocked";
+    if (task.status !== prevRecStatus) task.stateVersion = currentStateVersion(task) + 1;
     task.updatedAt = stamp(now);
     audit(tables, { user: { id: task.ownerUserId }, surface: "web" }, {
       targetRef: `task:${task.id}`,
