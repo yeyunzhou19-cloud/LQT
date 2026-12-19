@@ -20,7 +20,7 @@ import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
-import { claimOnce, currentStateVersion, recordSideEffect, registerObservation } from "./task-ledger.mjs";
+import { aggregateSideEffectStatus, claimOnce, confirmObservation, currentStateVersion, recordSideEffect, releaseObservation, reserveObservation } from "./task-ledger.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
 
@@ -513,9 +513,44 @@ function effectFailed(account, tables, task, capability, action, scope, reason, 
   };
 }
 
+function hasUnknownSideEffect(tables, task) {
+  if (!task) return false;
+  if (task.blockingReason === "side_effect_unknown") return true;
+  if (!tables?.coreDispatches || typeof tables.coreDispatches.values !== "function") return false;
+  for (const row of tables.coreDispatches.values()) {
+    if (!row || row.retainUntil || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId) continue;
+    if (row.sideEffectStatus === "unknown") return true;
+    if (aggregateSideEffectStatus(tables, { ownerUserId: task.ownerUserId, taskId: task.id, dispatchId: row.id }) === "unknown") return true;
+  }
+  return false;
+}
+
+function unknownSideEffectRefusal(account, tables, task, now) {
+  const prevStatus = task.status;
+  task.status = "blocked";
+  task.blockingReason = "side_effect_unknown";
+  if (task.status !== prevStatus) task.stateVersion = currentStateVersion(task) + 1;
+  task.updatedAt = stamp(now);
+  return {
+    status: 409,
+    body: {
+      ok: false,
+      performed: false,
+      reason: "side_effect_unknown",
+      conflictKind: "terminal_rejected",
+      blockingReason: "side_effect_unknown",
+      message: NOT_NOW,
+      task: taskBody(tables, account, task, now),
+    },
+  };
+}
+
 async function runDispatch(account, tables, task, capability, action, scope, level, now, correlationId, options = {}) {
   const executor = options.executor;
   if (executor === "hosted" && !hostedReadyNow()) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
+  if (hasUnknownSideEffect(tables, task)) {
+    return unknownSideEffectRefusal(account, tables, task, now);
+  }
   const prior = priorEffect(tables, task, action, scope);
   if (storedDone(prior)) {
     task.status = storedVerified(tables, task, prior) ? "completed" : "blocked";
@@ -828,6 +863,7 @@ async function dispatchTask(account, tables, taskId, body, now) {
   const goal = goalOf(tables, task);
   if (!goal || !mutableGoal(goal)) return fail(409, NOT_NOW);
   if (["completed", "archived", "cancelled", "failed", "running", "verifying"].includes(task.status)) return fail(409, NOT_NOW);
+  if (hasUnknownSideEffect(tables, task)) return unknownSideEffectRefusal(account, tables, task, now);
   const list = registryFor(tables, account.user.id, now);
   const capability = findCapability(list, body.capabilityId);
   if (!capability) return fail(409, taskPhrase(task, "需要的能力现在不可用。"));
@@ -1078,8 +1114,9 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (body.threadId !== undefined && body.threadId !== expectedThreadId) return fail(409, NOT_NOW);
   const counts = hostEvidence(body);
   const observationId = typeof body.observationId === "string" ? body.observationId.trim() : "";
+  let reservedObs = false;
   if (observationId) {
-    const obsReg = registerObservation(tables, {
+    const obsReg = reserveObservation(tables, {
       observationId,
       ownerUserId: account.user.id,
       taskId: task.id,
@@ -1105,15 +1142,25 @@ async function reportEvidence(account, tables, taskId, body, now) {
     if (obsReg.idempotent) {
       return {
         status: 200,
-        body: { ok: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
+        body: { ok: true, persisted: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
       };
     }
+    reservedObs = true;
   }
   const home = homeOf(account.user.id);
-  if (!adapter?.recordAssignmentEvidence || !home) return fail(503, NETWORK);
+  if (!adapter?.recordAssignmentEvidence || !home) {
+    if (reservedObs) releaseObservation(tables, observationId);
+    return fail(503, NETWORK);
+  }
   const location = issued.location === "cloud" ? "cloud" : "local";
   const view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location);
-  if (!view) return fail(409, NOT_NOW);
+  if (!view) {
+    if (reservedObs) releaseObservation(tables, observationId);
+    return fail(409, NOT_NOW);
+  }
+  if (reservedObs) {
+    confirmObservation(tables, observationId, { dispatchId: issued.id, runtimeAssignmentId: issued.runtimeAssignmentId }, now);
+  }
   const observation = desktopObservation(body, {
     surface: account.surface,
     taskId: task.id,

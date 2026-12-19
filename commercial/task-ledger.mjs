@@ -76,7 +76,12 @@ export function currentStateVersion(task) {
 /** Classify conflict outcomes so S2-C Outbox never treats every HTTP 409 as "safe to delete". */
 export function classifyConflict(reason) {
   if (reason === "duplicate_persisted" || reason === "already_completed") return "duplicate_persisted";
-  if (reason === "stale_version" || reason === "prior_dispatch_active" || reason === "not_accepting_evidence") {
+  if (
+    reason === "stale_version"
+    || reason === "prior_dispatch_active"
+    || reason === "not_accepting_evidence"
+    || reason === "observation_in_progress"
+  ) {
     return "transient_conflict";
   }
   if (reason === "criteria_changed" || reason === "stale_revision") return "stale_revision";
@@ -220,15 +225,8 @@ export function aggregateSideEffectStatus(tables, { ownerUserId, taskId, dispatc
   return "not_started";
 }
 
-/** Register one observation with a stable observationId.
- * Rejects same observationId with different content or mismatched task/bot/thread identity. */
-export function registerObservation(tables, obs, now = Date.now()) {
-  ensureLedgerTables(tables);
-  const observationId = typeof obs?.observationId === "string" ? obs.observationId.trim() : "";
-  if (!observationId) {
-    return { ok: false, status: 400, reason: "missing_observation_id", conflictKind: "terminal_rejected" };
-  }
-  const identity = {
+function observationIdentityOf(obs) {
+  return {
     ownerUserId: String(obs.ownerUserId || "").toLowerCase(),
     taskId: String(obs.taskId || "").toLowerCase(),
     dispatchId: String(obs.dispatchId || "").toLowerCase(),
@@ -238,6 +236,20 @@ export function registerObservation(tables, obs, now = Date.now()) {
     criteriaSchemaVersion: obs.criteriaSchemaVersion ?? null,
     criteriaRevision: obs.criteriaRevision ?? null,
   };
+}
+
+/** Two-phase observation reservation (adapted from AWS Powertools IdempotencyHandler lifecycle):
+ *   1. reserveObservation -> marks in_progress BEFORE persisting to Runtime.
+ *   2. confirmObservation -> marks persisted AFTER Runtime confirms durable write.
+ *   3. releaseObservation -> removes in_progress reservation on explicit failure (e.g. 503) so retry succeeds.
+ * Only persisted records return `duplicate_persisted`; in_progress duplicates return 409 transient_conflict. */
+export function reserveObservation(tables, obs, now = Date.now()) {
+  ensureLedgerTables(tables);
+  const observationId = typeof obs?.observationId === "string" ? obs.observationId.trim() : "";
+  if (!observationId) {
+    return { ok: false, status: 400, reason: "missing_observation_id", conflictKind: "terminal_rejected" };
+  }
+  const identity = observationIdentityOf(obs);
   const contentDigest = computeContentDigest(obs.content ?? null);
   const existing = tables.coreObservations.get(observationId);
   if (existing) {
@@ -258,6 +270,15 @@ export function registerObservation(tables, obs, now = Date.now()) {
         conflictKind: classifyConflict("observation_content_conflict"),
       };
     }
+    // Legacy rows without status are treated as persisted for backward compatibility.
+    if (existing.status === "in_progress") {
+      return {
+        ok: false,
+        status: 409,
+        reason: "observation_in_progress",
+        conflictKind: classifyConflict("observation_in_progress"),
+      };
+    }
     return {
       ok: true,
       idempotent: true,
@@ -265,9 +286,45 @@ export function registerObservation(tables, obs, now = Date.now()) {
       record: existing,
     };
   }
-  const record = { observationId, identity, contentDigest, storedAt: new Date(now).toISOString() };
+  const record = {
+    observationId,
+    identity,
+    contentDigest,
+    status: "in_progress",
+    reservedAt: new Date(now).toISOString(),
+  };
   tables.coreObservations.set(observationId, record);
-  return { ok: true, idempotent: false, record };
+  return { ok: true, idempotent: false, reserved: true, record };
+}
+
+export function confirmObservation(tables, observationId, receipt = null, now = Date.now()) {
+  ensureLedgerTables(tables);
+  const existing = tables.coreObservations.get(observationId);
+  if (!existing) return { ok: false, reason: "not_found" };
+  const updated = {
+    ...existing,
+    status: "persisted",
+    persistedAt: new Date(now).toISOString(),
+    ...(receipt ? { receipt } : {}),
+  };
+  tables.coreObservations.set(observationId, updated);
+  return { ok: true, record: updated };
+}
+
+export function releaseObservation(tables, observationId) {
+  ensureLedgerTables(tables);
+  const existing = tables.coreObservations.get(observationId);
+  if (!existing || existing.status !== "in_progress") return false;
+  tables.coreObservations.delete(observationId);
+  return true;
+}
+
+/** Convenience single-step registration for already-persisted observations. */
+export function registerObservation(tables, obs, now = Date.now()) {
+  const reserved = reserveObservation(tables, obs, now);
+  if (!reserved.ok || reserved.idempotent) return reserved;
+  const confirmed = confirmObservation(tables, reserved.record.observationId, null, now);
+  return { ok: true, idempotent: false, record: confirmed.record };
 }
 
 /** Generic idempotent claim for one-shot actions: task_close, memory_write, downstream_trigger, dispatch. */

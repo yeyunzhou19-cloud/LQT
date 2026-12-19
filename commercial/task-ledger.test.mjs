@@ -146,3 +146,78 @@ test("atomicWriteJson writes durable snapshot atomically", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { spawnSync } from "node:child_process";
+import { confirmObservation, releaseObservation, reserveObservation } from "./task-ledger.mjs";
+
+test("two-phase observation receipt allows retry after 503 release and blocks concurrent in_progress", () => {
+  const tables = {};
+  const obs = {
+    observationId: "obs-503-retry",
+    ownerUserId: "u-1",
+    taskId: "t-1",
+    dispatchId: "d-1",
+    runtimeAssignmentId: "a-1",
+    botId: "bot-a",
+    threadId: "bot-a-task-t-1",
+    criteriaSchemaVersion: 1,
+    criteriaRevision: 1,
+    content: { counts: { toolCalls: 1 }, fileContents: [{ path: "a.txt", text: "hello" }] },
+  };
+
+  // Attempt 1: reserve succeeds (in_progress)
+  const r1 = reserveObservation(tables, obs, 1000);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.reserved, true);
+  assert.equal(r1.record.status, "in_progress");
+
+  // Concurrent duplicate while in_progress -> 409 transient_conflict
+  const concurrent = reserveObservation(tables, obs, 1005);
+  assert.equal(concurrent.ok, false);
+  assert.equal(concurrent.status, 409);
+  assert.equal(concurrent.reason, "observation_in_progress");
+  assert.equal(concurrent.conflictKind, "transient_conflict");
+
+  // Runtime returned 503 -> release reservation so retry can succeed
+  assert.equal(releaseObservation(tables, "obs-503-retry"), true);
+
+  // Attempt 2: reserve again, then confirm persisted receipt
+  const r2 = reserveObservation(tables, obs, 1020);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.reserved, true);
+  assert.equal(confirmObservation(tables, "obs-503-retry", { dispatchId: "d-1" }, 1030).ok, true);
+
+  // Attempt 3: duplicate after persisted -> 200 duplicate_persisted
+  const dup = reserveObservation(tables, obs, 1040);
+  assert.equal(dup.ok, true);
+  assert.equal(dup.idempotent, true);
+  assert.equal(dup.conflictKind, "duplicate_persisted");
+
+  // Persisted record cannot be released
+  assert.equal(releaseObservation(tables, "obs-503-retry"), false);
+});
+
+test("subprocess crash recovery: atomic snapshot survives abrupt child termination", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lqt-subproc-"));
+  try {
+    const snapshot = join(dir, "ledger.json");
+    const script = `
+      import { atomicWriteJson } from ${JSON.stringify(join(process.cwd(), "commercial/task-ledger.mjs"))};
+      atomicWriteJson(${JSON.stringify(snapshot)}, {
+        stateVersion: 7,
+        observationId: "obs-crash-1",
+        status: "persisted",
+        sideEffectStatus: "unknown"
+      });
+      process.exit(137);
+    `;
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+    assert.equal(child.status, 137);
+    const recovered = JSON.parse(readFileSync(snapshot, "utf8"));
+    assert.equal(recovered.stateVersion, 7);
+    assert.equal(recovered.observationId, "obs-crash-1");
+    assert.equal(recovered.sideEffectStatus, "unknown");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
