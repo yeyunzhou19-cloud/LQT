@@ -20,6 +20,7 @@ import { isRetained, retainOwned } from "./retention.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
 import { applyCriteria, criteriaWatermark, readCriteriaInput, storedCriteria } from "./task-criteria.mjs";
 import { taskStateSemantics } from "./task-state.mjs";
+import { projectTaskView } from "./task-recovery.mjs";
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_ACTIONS = new Set(["edit", "pause", "resume", "complete", "archive"]);
@@ -331,6 +332,8 @@ function taskView(tables, row) {
   const criteria = storedCriteria(row.criteria);
   const watermark = criteria ? criteriaWatermark(row.criteriaWatermark, row.criteria) : 0;
   const acceptance = taskAcceptance(tables, row);
+  const stateSemantics = taskStateSemantics({ ...row, status }, issued, acceptance);
+  const projection = projectTaskView({ ...row, status }, issued, acceptance);
   const view = {
     id: row.id,
     goalId: row.goalId,
@@ -341,8 +344,10 @@ function taskView(tables, row) {
     ...(criteria ? { criteria } : {}),
     ...(watermark ? { criteriaWatermark: watermark } : {}),
     status,
+    stateVersion: projection.stateVersion,
     acceptance,
-    stateSemantics: taskStateSemantics({ ...row, status }, issued, acceptance),
+    stateSemantics,
+    projection,
     assigneeRef: issued ? String(issued.capabilityId || "") : "",
     runtimeAssignmentId: issued ? issued.runtimeAssignmentId : "",
     createdAt: row.createdAt,
