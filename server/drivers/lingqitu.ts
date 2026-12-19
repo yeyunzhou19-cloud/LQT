@@ -122,6 +122,8 @@ export interface LingqituRuntimeDeps {
   fetch?: typeof fetch;
   /** Paired desktop token. Empty, or omitted, does not write execution evidence. */
   desktopToken?: () => string;
+  outboxPath?: string;
+  ownerUserId?: () => string | undefined;
 }
 
 function headerValue(headers: NonNullable<Parameters<typeof fetch>[1]>["headers"], name: string): string {
@@ -225,7 +227,14 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
       void passes.settle(task);
     }
     if (!deps.desktopToken) return;
-    const transport = { token: deps.desktopToken(), payOrigin: deps.origins.pay, fetchImpl: network };
+    const outboxOwner = deps.ownerUserId?.()?.trim();
+    const transport = {
+      token: deps.desktopToken(),
+      payOrigin: deps.origins.pay,
+      fetchImpl: network,
+      ...(deps.outboxPath ? { outboxPath: deps.outboxPath } : {}),
+      ...(outboxOwner ? { ownerUserId: outboxOwner } : {}),
+    };
     if ("ok" in event && event.ok === false) {
       const bound = boundDesktopTask(event.threadId);
       if (bound) void reportDesktopTurn(transport, bound.taskId, "failed", bound.assignmentId);
@@ -324,6 +333,8 @@ export async function startPairedDesktopRuntime(
     integrations: deps.integrations,
     cwd: deps.cwd,
     bots: deps.bots,
+    outboxPath: deps.outboxPath,
+    ownerUserId: deps.ownerUserId,
     sendTurn: (turn) => {
       const prepared = turn.botId && deps.prepareBotTurn ? deps.prepareBotTurn(turn) : turn;
       deps.observeTurn?.(prepared);

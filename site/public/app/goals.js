@@ -369,7 +369,29 @@ function presentTask(row, depth) {
     pending: locationLabel(issued),
     step: stepReason(row),
     parentTaskId: typeof row.parentTaskId === "string" ? row.parentTaskId : "",
+    stateVersion: Number.isInteger(row.stateVersion) && row.stateVersion >= 0 ? row.stateVersion : 0,
   };
+}
+
+/** Merge incoming task rows without letting an older stateVersion overwrite newer client state. */
+export function mergeMonotonicTasks(current, incoming) {
+  const byId = new Map();
+  for (const row of Array.isArray(current) ? current : []) {
+    if (row && typeof row.id === "string" && row.id) byId.set(row.id, row);
+  }
+  const merged = [];
+  for (const next of Array.isArray(incoming) ? incoming : []) {
+    if (!next || typeof next.id !== "string" || !next.id) continue;
+    const prev = byId.get(next.id);
+    const prevVer = Number.isInteger(prev?.stateVersion) ? prev.stateVersion : -1;
+    const nextVer = Number.isInteger(next.stateVersion) ? next.stateVersion : -1;
+    if (prev && nextVer >= 0 && prevVer >= 0 && nextVer < prevVer) {
+      merged.push(prev);
+      continue;
+    }
+    merged.push(next);
+  }
+  return merged;
 }
 
 function arrangeTasks(tasks) {

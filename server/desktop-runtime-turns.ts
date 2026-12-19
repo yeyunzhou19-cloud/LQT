@@ -1,7 +1,7 @@
 /** A paired desktop opens one 灵启途 turn for each runtime task that is waiting on evidence.
  * The pay process does not run those tools. This module only calls the desktop's sendTurn. */
 
-import { companyPayOrigin, companyTaskTurnAllowed, desktopSessionToken } from "../commercial/desktop-evidence.mjs";
+import { companyPayOrigin, companyTaskTurnAllowed, desktopSessionToken, replayDesktopOutbox } from "../commercial/desktop-evidence.mjs";
 import type { ApprovalMode } from "../shared/approval-mode.ts";
 import type { SendTurnInput } from "./contracts.ts";
 import { onLingqituDesktopSessionChange } from "./lingqitu-desktop.ts";
@@ -31,6 +31,8 @@ export interface DesktopRuntimeHost {
   reportedBots?: string;
   inventoryAt?: number;
   desktopId?: string;
+  outboxPath?: string;
+  ownerUserId?: () => string | undefined;
 }
 
 interface AwaitingTask {
@@ -201,6 +203,10 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
     }
     const transport = { token, payOrigin: origin, fetchImpl };
     await syncBotInventory(host, transport);
+    const outboxOwner = host.ownerUserId?.()?.trim() ?? "";
+    if (host.outboxPath && outboxOwner) {
+      await replayDesktopOutbox(host.outboxPath, { ...transport, ownerUserId: outboxOwner }).catch(() => undefined);
+    }
     const tasks = awaitingFrom(await readJson(fetchImpl, origin, token, "/api/core-agent"));
     if (host.stopped) return 0;
     const waiting = new Set(tasks.map((task) => task.taskId));
