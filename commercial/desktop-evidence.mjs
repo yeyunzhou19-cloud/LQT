@@ -6,7 +6,9 @@
  * A turn is written to the task the runtime was bound to. With no binding, it is
  * written only when this desktop is waiting on exactly one task. */
 
+import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { enqueueOutbox, pendingOutbox, settleOutboxEntry } from "./task-outbox.mjs";
 import { resolve, sep } from "node:path";
 
 const DESKTOP = /^[A-Za-z0-9_-]{43}$/;
@@ -371,37 +373,74 @@ async function sendEvidence(input, taskId) {
   const threadId = typeof input.threadId === "string" && input.threadId && input.threadId.length <= 200 ? input.threadId : "";
   if (threadId) body.threadId = threadId;
   const fingerprint = JSON.stringify(body);
+  const observationId = typeof input.observationId === "string" && input.observationId.trim()
+    ? input.observationId.trim()
+    : `obs-${createHash("sha256").update(`${taskId}:${fingerprint}`).digest("hex").slice(0, 32)}`;
+  body.observationId = observationId;
+  const outboxPath = typeof input.outboxPath === "string" && input.outboxPath.trim() ? input.outboxPath.trim() : "";
+  if (outboxPath) {
+    enqueueOutbox(outboxPath, {
+      observationId,
+      ownerUserId: typeof input.ownerUserId === "string" ? input.ownerUserId : "",
+      taskId,
+      dispatchId: typeof input.dispatchId === "string" ? input.dispatchId : "",
+      runtimeAssignmentId: assignmentId,
+      payload: body,
+    });
+  }
   const prior = remembered(taskId, fingerprint);
   if (prior) return prior;
-  let last = { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" };
+  let last = { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试", observationId };
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     let result;
     try {
       result = await postEvidence(origin, token, taskId, body, input.fetchImpl);
     } catch {
-      last = { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" };
+      last = { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试", observationId };
       continue;
     }
     const message = knownMessage(result.payload?.message, result.status === 200 ? "" : "网络错误，稍后重试");
     if (result.status === 503) {
-      last = { ok: false, sent: true, status: 503, reason: "network", message: "网络错误，稍后重试" };
+      last = { ok: false, sent: true, status: 503, reason: "network", message: "网络错误，稍后重试", observationId };
       continue;
     }
     if (result.status === 401 || result.status === 403 || result.status === 400 || result.status === 404 || result.status === 409) {
-      const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message };
+      if (outboxPath) {
+        if (result.status === 401 || result.status === 403) {
+          settleOutboxEntry(outboxPath, observationId, { conflictKind: "transient_conflict", reason: "auth_required" });
+        } else if (result.status === 409) {
+          settleOutboxEntry(outboxPath, observationId, {
+            conflictKind: result.payload?.conflictKind,
+            reason: result.payload?.reason || "terminal_rejected",
+          });
+        } else {
+          settleOutboxEntry(outboxPath, observationId, { conflictKind: "terminal_rejected", reason: `http_${result.status}` });
+        }
+      }
+      const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message, observationId };
       ledger.set(taskId, { fingerprint, stop: "refuse", status: result.status, message });
       return saved;
     }
     if (result.status === 200) {
+      if (outboxPath) {
+        settleOutboxEntry(outboxPath, observationId, {
+          ok: true,
+          persisted: result.payload?.persisted === true || result.payload?.ok === true,
+          conflictKind: result.payload?.conflictKind,
+        });
+      }
       const performed = result.payload?.performed === true;
       const stop = performed ? "done" : "thin";
-      const saved = { ok: performed, sent: true, status: 200, reason: stop, message: message || (performed ? "这一步已经完成。" : "执行证据不足，这一步不能完成。") };
+      const saved = { ok: performed, sent: true, status: 200, reason: stop, message: message || (performed ? "这一步已经完成。" : "执行证据不足，这一步不能完成。"), observationId };
       ledger.set(taskId, { fingerprint, stop, status: 200, message: saved.message });
       return saved;
     }
-    const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message };
+    const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message, observationId };
     ledger.set(taskId, { fingerprint, stop: "refuse", status: result.status, message });
     return saved;
+  }
+  if (outboxPath) {
+    settleOutboxEntry(outboxPath, observationId, { conflictKind: "transient_conflict", reason: "retry_budget_exhausted" });
   }
   ledger.set(taskId, { fingerprint, stop: "budget", status: last.status || 0, message: "网络错误，稍后重试" });
   return last;
@@ -533,4 +572,46 @@ export async function flushDesktopTurn(threadId, transport) {
     ...(includeThread && typeof threadId === "string" && threadId ? { threadId } : {}),
     observation,
   });
+}
+
+/** Replay persisted desktop Outbox records without re-reading changed workspace files. */
+export async function replayDesktopOutbox(outboxPath, transport) {
+  const token = desktopSessionToken(transport?.token);
+  const origin = companyPayOrigin(transport?.payOrigin);
+  if (!outboxPath || !token || !origin || typeof transport?.fetchImpl !== "function") {
+    return { ok: false, replayed: 0, remaining: 0, reason: "unavailable" };
+  }
+  const active = pendingOutbox(outboxPath);
+  const ownerFilter = typeof transport.ownerUserId === "string" ? transport.ownerUserId.toLowerCase() : "";
+  let replayed = 0;
+  for (const entry of active) {
+    if (ownerFilter && entry.ownerUserId && entry.ownerUserId !== ownerFilter) continue;
+    const body = entry.payload && typeof entry.payload === "object" ? entry.payload : null;
+    if (!body || !entry.taskId) continue;
+    let result;
+    try {
+      result = await postEvidence(origin, token, entry.taskId, { ...body, observationId: entry.observationId }, transport.fetchImpl);
+    } catch {
+      settleOutboxEntry(outboxPath, entry.observationId, { conflictKind: "transient_conflict", reason: "network" });
+      continue;
+    }
+    if (result.status === 200) {
+      settleOutboxEntry(outboxPath, entry.observationId, {
+        ok: true,
+        persisted: result.payload?.persisted === true || result.payload?.ok === true,
+        conflictKind: result.payload?.conflictKind,
+      });
+      replayed += 1;
+    } else if (result.status === 503 || result.status === 401 || result.status === 403) {
+      settleOutboxEntry(outboxPath, entry.observationId, { conflictKind: "transient_conflict", reason: `http_${result.status}` });
+    } else if (result.status === 409) {
+      settleOutboxEntry(outboxPath, entry.observationId, {
+        conflictKind: result.payload?.conflictKind,
+        reason: result.payload?.reason || "terminal_rejected",
+      });
+    } else {
+      settleOutboxEntry(outboxPath, entry.observationId, { conflictKind: "terminal_rejected", reason: `http_${result.status}` });
+    }
+  }
+  return { ok: true, replayed, remaining: pendingOutbox(outboxPath).length };
 }

@@ -80,3 +80,52 @@ test("settleOutboxEntry handles classified 409 outcomes instead of deleting blin
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { replayDesktopOutbox, reportRuntimeEvidence, resetDesktopEvidence } from "./desktop-evidence.mjs";
+
+test("S2-F2: reportRuntimeEvidence persists to outbox on 503 and replayDesktopOutbox enforces account isolation", async () => {
+  resetDesktopEvidence();
+  const dir = mkdtempSync(join(tmpdir(), "lqt-f2-replay-"));
+  try {
+    const outboxFile = join(dir, "desktop-outbox.json");
+    const token = "a".repeat(43);
+    const taskId = "11111111-1111-4111-8111-111111111111";
+
+    // First send fails with 503 -> entry stays pending in outbox
+    const failed = await reportRuntimeEvidence({
+      taskId,
+      ownerUserId: "u-owner-1",
+      action: "work",
+      token,
+      payOrigin: "http://127.0.0.1:4321",
+      outboxPath: outboxFile,
+      observation: { tools: [{ itemId: "tool-1", ok: true, name: "write_file" }], files: ["out.txt"] },
+      fetchImpl: async () => ({ status: 503, json: async () => ({}) }),
+    });
+    assert.equal(failed.ok, false);
+    assert.equal(pendingOutbox(outboxFile).length, 1);
+
+    // Different account must NOT replay previous account's entry
+    const wrongAccount = await replayDesktopOutbox(outboxFile, {
+      ownerUserId: "u-other-2",
+      token,
+      payOrigin: "http://127.0.0.1:4321",
+      fetchImpl: async () => { throw new Error("must not send for wrong account"); },
+    });
+    assert.equal(wrongAccount.replayed, 0);
+    assert.equal(wrongAccount.remaining, 1);
+
+    // Same account replays after recovery and removes on persisted 200 ACK
+    const replayed = await replayDesktopOutbox(outboxFile, {
+      ownerUserId: "u-owner-1",
+      token,
+      payOrigin: "http://127.0.0.1:4321",
+      fetchImpl: async () => ({ status: 200, json: async () => ({ ok: true, persisted: true, performed: false }) }),
+    });
+    assert.equal(replayed.ok, true);
+    assert.equal(replayed.replayed, 1);
+    assert.equal(replayed.remaining, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
