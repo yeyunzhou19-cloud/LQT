@@ -734,6 +734,8 @@ test("criteria stay on the dispatch that saw them, and desktop observations drop
     assert.deepEqual(observation, {
       tools: [{ itemId: "t1", ok: true, name: "write" }],
       filesChanged: ["notes/a.txt"],
+      taskId: linked.body.task.id,
+      threadId: `company-task-${linked.body.task.id}`,
       dispatchId: issued.id,
       runtimeAssignmentId: issued.runtimeAssignmentId,
       source: "desktop",
@@ -1170,6 +1172,70 @@ test("cancellation committed while evidence awaits the runtime cannot be overwri
     assert.equal(dispatch.evidence, null);
   } finally {
     resume();
+    setCoreRuntimePort(coreDispatch);
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("S2-F supplement: thrown runtime write releases reservation and completed task returns idempotent ACK", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-s2f-supplement-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setRuntimeToolHost(null);
+  const { user, tables, task } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  try {
+    await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "auto",
+    }, account, tables, 2);
+    const issued = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 3);
+    assert.equal(issued.body.task.status, "verifying");
+
+    const obsId = "obs-s2f-supplement-1";
+    const payload = { observationId: obsId, okToolCalls: 1, commands: 1, filesChanged: ["notes/a.txt"] };
+
+    // P0-2: Runtime throws during recordAssignmentEvidence -> 503 and reservation released
+    setCoreRuntimePort({
+      ...coreDispatch,
+      recordAssignmentEvidence() {
+        throw new Error("simulated sqlite write failure");
+      },
+    });
+    const failed = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 4);
+    assert.equal(failed.status, 503);
+
+    // Recovery: retry with identical observationId succeeds and completes task with persisted ACK
+    setCoreRuntimePort(coreDispatch);
+    const recovered = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 5);
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.body.persisted, true);
+    assert.equal(recovered.body.task.status, "completed");
+
+    // P0-1: Duplicate persisted observationId on completed task returns 200 duplicate_persisted
+    const dup = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 6);
+    assert.equal(dup.status, 200);
+    assert.equal(dup.body.ok, true);
+    assert.equal(dup.body.persisted, true);
+    assert.equal(dup.body.idempotent, true);
+    assert.equal(dup.body.conflictKind, "duplicate_persisted");
+
+    // Altered content with same observationId on completed task is rejected as identity_mismatch
+    const altered = await routeOrchestration(
+      "POST",
+      `/api/core-agent/tasks/${task.id}/evidence`,
+      { ...payload, filesChanged: ["notes/tampered.txt"] },
+      desktop,
+      tables,
+      7,
+    );
+    assert.equal(altered.status, 409);
+    assert.equal(altered.body.conflictKind, "identity_mismatch");
+  } finally {
     setCoreRuntimePort(coreDispatch);
     coreDispatch.closeDispatchRuntimes();
     rmSync(root, { recursive: true, force: true });

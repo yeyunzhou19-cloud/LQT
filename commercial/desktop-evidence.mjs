@@ -373,11 +373,13 @@ async function sendEvidence(input, taskId) {
   const threadId = typeof input.threadId === "string" && input.threadId && input.threadId.length <= 200 ? input.threadId : "";
   if (threadId) body.threadId = threadId;
   const fingerprint = JSON.stringify(body);
+  const outboxPath = typeof input.outboxPath === "string" && input.outboxPath.trim() ? input.outboxPath.trim() : "";
   const observationId = typeof input.observationId === "string" && input.observationId.trim()
     ? input.observationId.trim()
-    : `obs-${createHash("sha256").update(`${taskId}:${fingerprint}`).digest("hex").slice(0, 32)}`;
-  body.observationId = observationId;
-  const outboxPath = typeof input.outboxPath === "string" && input.outboxPath.trim() ? input.outboxPath.trim() : "";
+    : outboxPath
+      ? `obs-${createHash("sha256").update(`${taskId}:${fingerprint}`).digest("hex").slice(0, 32)}`
+      : "";
+  if (observationId) body.observationId = observationId;
   if (outboxPath) {
     enqueueOutbox(outboxPath, {
       observationId,
@@ -423,11 +425,10 @@ async function sendEvidence(input, taskId) {
     }
     if (result.status === 200) {
       if (outboxPath) {
-        settleOutboxEntry(outboxPath, observationId, {
-          ok: true,
-          persisted: result.payload?.persisted === true || result.payload?.ok === true,
-          conflictKind: result.payload?.conflictKind,
-        });
+        const acked = result.payload?.persisted === true || result.payload?.conflictKind === "duplicate_persisted";
+        settleOutboxEntry(outboxPath, observationId, acked
+          ? { ok: true, persisted: true, conflictKind: result.payload?.conflictKind }
+          : { conflictKind: "transient_conflict", reason: "missing_persisted_ack" });
       }
       const performed = result.payload?.performed === true;
       const stop = performed ? "done" : "thin";
@@ -582,10 +583,13 @@ export async function replayDesktopOutbox(outboxPath, transport) {
     return { ok: false, replayed: 0, remaining: 0, reason: "unavailable" };
   }
   const active = pendingOutbox(outboxPath);
-  const ownerFilter = typeof transport.ownerUserId === "string" ? transport.ownerUserId.toLowerCase() : "";
+  const ownerFilter = typeof transport.ownerUserId === "string" ? transport.ownerUserId.trim().toLowerCase() : "";
+  if (!ownerFilter) {
+    return { ok: false, replayed: 0, remaining: active.length, reason: "owner_required" };
+  }
   let replayed = 0;
   for (const entry of active) {
-    if (ownerFilter && entry.ownerUserId && entry.ownerUserId !== ownerFilter) continue;
+    if (!entry.ownerUserId || entry.ownerUserId !== ownerFilter) continue;
     const body = entry.payload && typeof entry.payload === "object" ? entry.payload : null;
     if (!body || !entry.taskId) continue;
     let result;
@@ -596,12 +600,11 @@ export async function replayDesktopOutbox(outboxPath, transport) {
       continue;
     }
     if (result.status === 200) {
-      settleOutboxEntry(outboxPath, entry.observationId, {
-        ok: true,
-        persisted: result.payload?.persisted === true || result.payload?.ok === true,
-        conflictKind: result.payload?.conflictKind,
-      });
-      replayed += 1;
+      const acked = result.payload?.persisted === true || result.payload?.conflictKind === "duplicate_persisted";
+      settleOutboxEntry(outboxPath, entry.observationId, acked
+        ? { ok: true, persisted: true, conflictKind: result.payload?.conflictKind }
+        : { conflictKind: "transient_conflict", reason: "missing_persisted_ack" });
+      if (acked) replayed += 1;
     } else if (result.status === 503 || result.status === 401 || result.status === 403) {
       settleOutboxEntry(outboxPath, entry.observationId, { conflictKind: "transient_conflict", reason: `http_${result.status}` });
     } else if (result.status === 409) {

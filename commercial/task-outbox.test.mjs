@@ -129,3 +129,59 @@ test("S2-F2: reportRuntimeEvidence persists to outbox on 503 and replayDesktopOu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("S2-F supplement: plain ok:true does not settle outbox and replay requires ownerUserId", async () => {
+  resetDesktopEvidence();
+  const dir = mkdtempSync(join(tmpdir(), "lqt-f2-strict-ack-"));
+  try {
+    const outboxFile = join(dir, "desktop-outbox.json");
+    const token = "b".repeat(43);
+    const taskId = "22222222-2222-4222-8222-222222222222";
+
+    // Plain ok:true without persisted:true or duplicate_persisted must NOT settle the outbox entry
+    await reportRuntimeEvidence({
+      taskId,
+      ownerUserId: "u-owner-1",
+      action: "work",
+      token,
+      payOrigin: "http://127.0.0.1:4321",
+      outboxPath: outboxFile,
+      observation: { tools: [{ itemId: "tool-2", ok: true, name: "write_file" }], files: ["b.txt"] },
+      fetchImpl: async () => ({ status: 200, json: async () => ({ ok: true, performed: false }) }),
+    });
+    assert.equal(pendingOutbox(outboxFile).length, 1);
+
+    // Missing ownerUserId must refuse replay
+    const missingOwner = await replayDesktopOutbox(outboxFile, {
+      token,
+      payOrigin: "http://127.0.0.1:4321",
+      fetchImpl: async () => { throw new Error("must not send without ownerUserId"); },
+    });
+    assert.equal(missingOwner.ok, false);
+    assert.equal(missingOwner.reason, "owner_required");
+    assert.equal(missingOwner.remaining, 1);
+
+    // Replay receiving plain ok:true without persisted:true keeps entry pending and replayed === 0
+    const unackedReplay = await replayDesktopOutbox(outboxFile, {
+      ownerUserId: "u-owner-1",
+      token,
+      payOrigin: "http://127.0.0.1:4321",
+      fetchImpl: async () => ({ status: 200, json: async () => ({ ok: true, performed: false }) }),
+    });
+    assert.equal(unackedReplay.replayed, 0);
+    assert.equal(unackedReplay.remaining, 1);
+
+    // Replay receiving duplicate_persisted settles cleanly
+    const dupReplay = await replayDesktopOutbox(outboxFile, {
+      ownerUserId: "u-owner-1",
+      token,
+      payOrigin: "http://127.0.0.1:4321",
+      fetchImpl: async () => ({ status: 200, json: async () => ({ ok: true, persisted: true, conflictKind: "duplicate_persisted" }) }),
+    });
+    assert.equal(dupReplay.ok, true);
+    assert.equal(dupReplay.replayed, 1);
+    assert.equal(dupReplay.remaining, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

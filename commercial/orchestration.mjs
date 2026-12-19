@@ -718,6 +718,7 @@ function resultBody(account, tables, task, view, performed, now, correlationId, 
     status: 200,
     body: {
       ok: true,
+      persisted: true,
       performed,
       task: taskBody(tables, account, task, now),
       goal: routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now).body?.goal ?? null,
@@ -1092,8 +1093,43 @@ async function reportEvidence(account, tables, taskId, body, now) {
   const task = taskOf(tables, account.user.id, taskId);
   if (!task) return fail(404, "没有这个任务。");
   const closed = () => ["completed", "archived", "cancelled", "failed", "waiting_approval", "paused"].includes(task.status);
+  const observationId = typeof body.observationId === "string" ? body.observationId.trim() : "";
+  const preIssued = latestDispatch(tables, task);
+  // P0-1: Allow ACK recovery for already-persisted identical observationId even after task completes.
+  if (closed() && observationId && preIssued?.runtimeAssignmentId && tables.coreObservations?.has?.(observationId)) {
+    const preList = registryFor(tables, account.user.id, now);
+    const preCap = findCapability(preList, preIssued.capabilityId);
+    const preBotId = preCap?.kind === "bot" && typeof preCap.id === "string" && preCap.id.startsWith("bot:") ? preCap.id.slice(4) : "";
+    const preThreadId = preBotId ? `bot-${preBotId}-task-${task.id}` : `company-task-${task.id}`;
+    const preCheck = reserveObservation(tables, {
+      observationId,
+      ownerUserId: account.user.id,
+      taskId: task.id,
+      dispatchId: preIssued.id,
+      runtimeAssignmentId: preIssued.runtimeAssignmentId,
+      botId: preBotId,
+      threadId: preThreadId,
+      criteriaSchemaVersion: preIssued.criteriaSnapshot?.schemaVersion ?? null,
+      criteriaRevision: preIssued.criteriaSnapshot?.revision ?? null,
+      content: {
+        counts: hostEvidence(body),
+        filesChanged: body.filesChanged ?? null,
+        fileContents: body.fileContents ?? null,
+        commandResults: body.commandResults ?? null,
+      },
+    }, now);
+    if (!preCheck.ok) {
+      return { status: preCheck.status, body: { ok: false, error: NOT_NOW, reason: preCheck.reason, conflictKind: preCheck.conflictKind } };
+    }
+    if (preCheck.idempotent) {
+      return {
+        status: 200,
+        body: { ok: true, persisted: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
+      };
+    }
+  }
   if (closed()) return fail(409, NOT_NOW);
-  const issued = latestDispatch(tables, task);
+  const issued = preIssued;
   if (!issued?.runtimeAssignmentId) return fail(409, NOT_NOW);
   const adapter = await runtimePort();
   // Cancellation or a newer assignment can win while the Runtime loads.
@@ -1113,7 +1149,6 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (body.botId !== undefined && body.botId !== expectedBotId) return fail(409, NOT_NOW);
   if (body.threadId !== undefined && body.threadId !== expectedThreadId) return fail(409, NOT_NOW);
   const counts = hostEvidence(body);
-  const observationId = typeof body.observationId === "string" ? body.observationId.trim() : "";
   let reservedObs = false;
   if (observationId) {
     const obsReg = reserveObservation(tables, {
@@ -1153,7 +1188,13 @@ async function reportEvidence(account, tables, taskId, body, now) {
     return fail(503, NETWORK);
   }
   const location = issued.location === "cloud" ? "cloud" : "local";
-  const view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location);
+  let view;
+  try {
+    view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location);
+  } catch {
+    if (reservedObs) releaseObservation(tables, observationId);
+    return fail(503, NETWORK);
+  }
   if (!view) {
     if (reservedObs) releaseObservation(tables, observationId);
     return fail(409, NOT_NOW);
