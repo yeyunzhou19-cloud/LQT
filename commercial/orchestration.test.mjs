@@ -1278,6 +1278,7 @@ test("S2-F round 3: post-commit throw reconciles via SQLite receipt without doub
       recordAssignmentEvidence(db, uid, aid, ev, loc, rcpt) {
         writeCalls += 1;
         const view = coreDispatch.recordAssignmentEvidence(db, uid, aid, ev, loc, rcpt);
+        assert.ok(view);
         throw new Error("simulated post-commit response error");
       },
     });
@@ -1303,6 +1304,114 @@ test("S2-F round 3: post-commit throw reconciles via SQLite receipt without doub
     const badTool = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, { ...payload, tools: [{ itemId: "t1", ok: true, name: "different_tool" }] }, desktop, tables, 8);
     assert.equal(badTool.status, 409);
     assert.equal(writeCalls, 1);
+  } finally {
+    setCoreRuntimePort(coreDispatch);
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("S2-F round 3b: commit_unknown recovers cleanly on retry without double write", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-s2f-unknown-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setRuntimeToolHost(null);
+  const { user, tables, task } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  try {
+    await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "auto",
+    }, account, tables, 2);
+    const issued = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 3);
+    const assignmentId = issued.body.execution.runtimeAssignmentId;
+    const payload = {
+      observationId: "obs-s2f-unknown-1",
+      assignmentId,
+      threadId: `company-task-${task.id}`,
+      okToolCalls: 1,
+      commands: 1,
+      filesChanged: ["notes/a.txt"],
+    };
+
+    let writeCalls = 0;
+    let receiptDown = true;
+    setCoreRuntimePort({
+      ...coreDispatch,
+      recordAssignmentEvidence(db, uid, aid, ev, loc, rcpt) {
+        writeCalls += 1;
+        assert.ok(coreDispatch.recordAssignmentEvidence(db, uid, aid, ev, loc, rcpt));
+        throw new Error("post-commit transport failure");
+      },
+      readEvidenceReceipt(db, uid, obsId) {
+        if (receiptDown) throw new Error("read receipt temporarily unavailable");
+        return coreDispatch.readEvidenceReceipt(db, uid, obsId);
+      },
+    });
+
+    // First attempt: SQLite commits, response throws, initial readEvidenceReceipt throws -> 503 commit_unknown
+    const first = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 4);
+    assert.equal(first.status, 503);
+    assert.equal(first.body.reason, "commit_unknown");
+    assert.equal(writeCalls, 1);
+
+    // Second attempt while receipt DB still down -> still 503 commit_unknown (no blind retry)
+    const stillDown = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 5);
+    assert.equal(stillDown.status, 503);
+    assert.equal(stillDown.body.reason, "commit_unknown");
+    assert.equal(writeCalls, 1);
+
+    // Receipt DB recovers -> retry reconciles from authoritative SQLite receipt without a second write!
+    receiptDown = false;
+    const recovered = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 6);
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.body.persisted, true);
+    assert.equal(recovered.body.task.status, "completed");
+    assert.equal(writeCalls, 1);
+  } finally {
+    setCoreRuntimePort(coreDispatch);
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("S2-F round 3b: non-terminal duplicate observationId rejects different desktopId on same account", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-s2f-desktop-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setRuntimeToolHost(null);
+  const { user, tables, task } = world();
+  tables.desktops.set("desk-a", { id: "desk-a", accountId: user.id, tokenHash: "aaa" });
+  tables.desktops.set("desk-b", { id: "desk-b", accountId: user.id, tokenHash: "bbb" });
+  const account = { user, surface: "web" };
+  const deskA = { user, surface: "desktop", desktopId: "desk-a" };
+  const deskB = { user, surface: "desktop", desktopId: "desk-b" };
+  try {
+    await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "auto",
+    }, account, tables, 2);
+    const issued = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 3);
+    const payload = {
+      observationId: "obs-s2f-desktop-1",
+      assignmentId: issued.body.execution.runtimeAssignmentId,
+      threadId: `company-task-${task.id}`,
+      okToolCalls: 0,
+      commands: 0,
+    };
+
+    const fromA = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, deskA, tables, 4);
+    assert.equal(fromA.status, 200);
+    assert.notEqual(fromA.body.task.status, "completed");
+
+    // Different paired desktop on same account must NOT receive duplicate_persisted
+    const fromB = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, deskB, tables, 5);
+    assert.equal(fromB.status, 409);
+    assert.equal(fromB.body.conflictKind, "identity_mismatch");
   } finally {
     setCoreRuntimePort(coreDispatch);
     coreDispatch.closeDispatchRuntimes();

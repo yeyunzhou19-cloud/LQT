@@ -148,7 +148,7 @@ test("atomicWriteJson writes durable snapshot atomically", () => {
 });
 
 import { spawnSync } from "node:child_process";
-import { confirmObservation, releaseObservation, reserveObservation } from "./task-ledger.mjs";
+import { confirmObservation, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
 
 test("two-phase observation receipt allows retry after 503 release and blocks concurrent in_progress", () => {
   const tables = {};
@@ -220,4 +220,33 @@ test("subprocess crash recovery: atomic snapshot survives abrupt child terminati
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("commit_unknown enters reconcile state and desktopId mismatch is rejected", () => {
+  const tables = {};
+  const base = {
+    observationId: "obs-desktop-bind",
+    ownerUserId: "u-1",
+    desktopId: "desk-a",
+    taskId: "t-1",
+    dispatchId: "d-1",
+    runtimeAssignmentId: "a-1",
+    botId: "",
+    threadId: "company-task-t-1",
+    content: { okToolCalls: 1 },
+  };
+  assert.equal(reserveObservation(tables, base, 1000).reserved, true);
+  assert.equal(markObservationUnknown(tables, "obs-desktop-bind", 1001).record.status, "commit_unknown");
+
+  const retrySame = reserveObservation(tables, base, 1002);
+  assert.equal(retrySame.ok, false);
+  assert.equal(retrySame.needsReconcile, true);
+  assert.equal(retrySame.conflictKind, "commit_unknown");
+
+  const wrongDesktop = reserveObservation(tables, { ...base, desktopId: "desk-b" }, 1003);
+  assert.equal(wrongDesktop.ok, false);
+  assert.equal(wrongDesktop.conflictKind, "identity_mismatch");
+
+  assert.equal(releaseObservation(tables, "obs-desktop-bind"), true);
+  assert.equal(reserveObservation(tables, base, 1004).reserved, true);
 });

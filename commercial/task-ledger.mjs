@@ -228,6 +228,7 @@ export function aggregateSideEffectStatus(tables, { ownerUserId, taskId, dispatc
 function observationIdentityOf(obs) {
   return {
     ownerUserId: String(obs.ownerUserId || "").toLowerCase(),
+    desktopId: String(obs.desktopId || ""),
     taskId: String(obs.taskId || "").toLowerCase(),
     dispatchId: String(obs.dispatchId || "").toLowerCase(),
     runtimeAssignmentId: String(obs.runtimeAssignmentId || "").toLowerCase(),
@@ -271,6 +272,16 @@ export function reserveObservation(tables, obs, now = Date.now()) {
       };
     }
     // Legacy rows without status are treated as persisted for backward compatibility.
+    if (existing.status === "commit_unknown") {
+      return {
+        ok: false,
+        status: 409,
+        reason: "commit_unknown",
+        conflictKind: "commit_unknown",
+        needsReconcile: true,
+        record: existing,
+      };
+    }
     if (existing.status === "in_progress") {
       return {
         ok: false,
@@ -311,10 +322,23 @@ export function confirmObservation(tables, observationId, receipt = null, now = 
   return { ok: true, record: updated };
 }
 
+export function markObservationUnknown(tables, observationId, now = Date.now()) {
+  ensureLedgerTables(tables);
+  const existing = tables.coreObservations.get(observationId);
+  if (!existing || existing.status === "persisted") return { ok: false, reason: "not_reconcilable" };
+  const updated = {
+    ...existing,
+    status: "commit_unknown",
+    unknownAt: new Date(now).toISOString(),
+  };
+  tables.coreObservations.set(observationId, updated);
+  return { ok: true, record: updated };
+}
+
 export function releaseObservation(tables, observationId) {
   ensureLedgerTables(tables);
   const existing = tables.coreObservations.get(observationId);
-  if (!existing || existing.status !== "in_progress") return false;
+  if (!existing || (existing.status !== "in_progress" && existing.status !== "commit_unknown")) return false;
   tables.coreObservations.delete(observationId);
   return true;
 }

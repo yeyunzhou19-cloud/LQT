@@ -20,7 +20,7 @@ import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
-import { aggregateSideEffectStatus, claimOnce, confirmObservation, currentStateVersion, recordSideEffect, releaseObservation, reserveObservation } from "./task-ledger.mjs";
+import { aggregateSideEffectStatus, claimOnce, confirmObservation, currentStateVersion, recordSideEffect, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
 
@@ -1208,6 +1208,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
       const preCheck = reserveObservation(tables, {
         observationId,
         ownerUserId: account.user.id,
+        desktopId: account.desktopId || "",
         taskId: task.id,
         dispatchId: issued.id,
         runtimeAssignmentId: issued.runtimeAssignmentId,
@@ -1231,10 +1232,12 @@ async function reportEvidence(account, tables, taskId, body, now) {
   }
 
   let reservedObs = false;
+  let reconciledView = null;
   if (observationId) {
-    const obsReg = reserveObservation(tables, {
+    const obsPayload = {
       observationId,
       ownerUserId: account.user.id,
+      desktopId: account.desktopId || "",
       taskId: task.id,
       dispatchId: issued.id,
       runtimeAssignmentId: issued.runtimeAssignmentId,
@@ -1243,35 +1246,13 @@ async function reportEvidence(account, tables, taskId, body, now) {
       criteriaSchemaVersion: issued.criteriaSnapshot?.schemaVersion ?? null,
       criteriaRevision: issued.criteriaSnapshot?.revision ?? null,
       content,
-    }, now);
-    if (!obsReg.ok) {
-      return {
-        status: obsReg.status,
-        body: { ok: false, error: NOT_NOW, reason: obsReg.reason, conflictKind: obsReg.conflictKind },
-      };
-    }
-    if (obsReg.idempotent) {
-      return {
-        status: 200,
-        body: { ok: true, persisted: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
-      };
-    }
-    reservedObs = true;
-  }
-  if (!adapter?.recordAssignmentEvidence || !home) {
-    if (reservedObs) releaseObservation(tables, observationId);
-    return fail(503, NETWORK);
-  }
-  const location = issued.location === "cloud" ? "cloud" : "local";
-  let view;
-  try {
-    view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location, fullReceipt);
-  } catch (error) {
-    if (error?.code === "EVIDENCE_IDENTITY_MISMATCH" || error?.conflictKind === "identity_mismatch") {
-      return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
-    }
-    // Read-only reconciliation against authoritative SQLite receipt: never blindly release if commit outcome is unknown.
-    if (reservedObs && adapter?.readEvidenceReceipt) {
+    };
+    let obsReg = reserveObservation(tables, obsPayload, now);
+    // Re-enter read-only reconciliation when a prior attempt left status = commit_unknown.
+    if (!obsReg.ok && obsReg.needsReconcile) {
+      if (!adapter?.readEvidenceReceipt || !home) {
+        return { status: 503, body: { ok: false, error: NETWORK, reason: "commit_unknown" } };
+      }
       let committed;
       try {
         committed = adapter.readEvidenceReceipt(home.runtimeDb, account.user.id, observationId);
@@ -1282,16 +1263,66 @@ async function reportEvidence(account, tables, taskId, body, now) {
         if (!receiptMatchesInput(committed, receiptInput)) {
           return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
         }
-        view = { ...JSON.parse(committed.resultJson), receiptDuplicate: true };
+        reconciledView = { ...JSON.parse(committed.resultJson), receiptDuplicate: true };
+        reservedObs = true;
       } else {
         releaseObservation(tables, observationId);
+        obsReg = reserveObservation(tables, obsPayload, now);
+      }
+    }
+    if (!reconciledView) {
+      if (!obsReg.ok) {
+        return {
+          status: obsReg.status,
+          body: { ok: false, error: NOT_NOW, reason: obsReg.reason, conflictKind: obsReg.conflictKind },
+        };
+      }
+      if (obsReg.idempotent) {
+        return {
+          status: 200,
+          body: { ok: true, persisted: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
+        };
+      }
+      reservedObs = true;
+    }
+  }
+  if (!reconciledView && (!adapter?.recordAssignmentEvidence || !home)) {
+    if (reservedObs) releaseObservation(tables, observationId);
+    return fail(503, NETWORK);
+  }
+  const location = issued.location === "cloud" ? "cloud" : "local";
+  let view = reconciledView;
+  if (!view) {
+    try {
+      view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location, fullReceipt);
+    } catch (error) {
+      if (error?.code === "EVIDENCE_IDENTITY_MISMATCH" || error?.conflictKind === "identity_mismatch") {
+        return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
+      }
+      // Read-only reconciliation against authoritative SQLite receipt: never blindly release if commit outcome is unknown.
+      if (reservedObs && adapter?.readEvidenceReceipt) {
+        let committed;
+        try {
+          committed = adapter.readEvidenceReceipt(home.runtimeDb, account.user.id, observationId);
+        } catch {
+          markObservationUnknown(tables, observationId, now);
+          return { status: 503, body: { ok: false, error: NETWORK, reason: "commit_unknown" } };
+        }
+        if (committed) {
+          if (!receiptMatchesInput(committed, receiptInput)) {
+            return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
+          }
+          view = { ...JSON.parse(committed.resultJson), receiptDuplicate: true };
+        } else {
+          releaseObservation(tables, observationId);
+          return fail(503, NETWORK);
+        }
+      } else if (reservedObs) {
+        markObservationUnknown(tables, observationId, now);
+        return { status: 503, body: { ok: false, error: NETWORK, reason: "commit_unknown" } };
+      } else {
         return fail(503, NETWORK);
       }
-    } else if (reservedObs) {
-      // Without a read-only receipt oracle we cannot prove rollback; keep reservation in_progress.
-      return { status: 503, body: { ok: false, error: NETWORK, reason: "commit_unknown" } };
-    } else {
-      return fail(503, NETWORK);
     }
   }
   if (!view) {
