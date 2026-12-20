@@ -403,6 +403,24 @@ export function mergeMonotonicTasks(current, incoming) {
   return merged;
 }
 
+/** Merge an incoming coreAgent tree with the current tree using monotonic task stateVersion rules. */
+export function mergeMonotonicTree(currentTree, incomingTree) {
+  if (!incomingTree || typeof incomingTree !== "object") return currentTree ?? null;
+  if (!currentTree || typeof currentTree !== "object") return incomingTree;
+  const prevGoals = new Map(
+    (Array.isArray(currentTree.goals) ? currentTree.goals : [])
+      .filter((g) => g && typeof g.id === "string" && g.id)
+      .map((g) => [g.id, g]),
+  );
+  const nextGoals = (Array.isArray(incomingTree.goals) ? incomingTree.goals : []).map((goal) => {
+    if (!goal || typeof goal !== "object") return goal;
+    const prevGoal = prevGoals.get(goal.id);
+    if (!prevGoal || !Array.isArray(goal.tasks)) return goal;
+    return { ...goal, tasks: mergeMonotonicTasks(prevGoal.tasks, goal.tasks) };
+  });
+  return { ...incomingTree, goals: nextGoals };
+}
+
 function arrangeTasks(tasks) {
   const list = Array.isArray(tasks) ? tasks.filter((task) => task && typeof task === "object") : [];
   const children = new Map();

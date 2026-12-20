@@ -327,7 +327,9 @@ export async function startPairedDesktopRuntime(
     intervalMs?: number;
   },
 ): Promise<{ instance: ProviderInstance; started: Promise<void>; stop: () => void }> {
-  const runtime = await createLingqituRuntime(input, deps);
+  let sharedOwnerUserId: string | undefined;
+  const resolveOwnerUserId = () => deps.ownerUserId?.()?.trim() || sharedOwnerUserId;
+  const runtime = await createLingqituRuntime(input, { ...deps, ownerUserId: resolveOwnerUserId });
   const installed = installDesktopRuntimeTurns({
     token: () => deps.desktopToken?.() ?? "",
     payOrigin: deps.origins.pay,
@@ -336,7 +338,8 @@ export async function startPairedDesktopRuntime(
     cwd: deps.cwd,
     bots: deps.bots,
     outboxPath: deps.outboxPath,
-    ownerUserId: deps.ownerUserId,
+    ownerUserId: resolveOwnerUserId,
+    onResolvedOwnerUserId: (uid) => { sharedOwnerUserId = uid; },
     sendTurn: (turn) => {
       const prepared = turn.botId && deps.prepareBotTurn ? deps.prepareBotTurn(turn) : turn;
       deps.observeTurn?.(prepared);

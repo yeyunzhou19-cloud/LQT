@@ -205,7 +205,7 @@ export function evaluateTaskTransition(fromStatus, event, guards = {}) {
     case "evidence_reported":
       if (from === "cancelled") return deny("cancelled_wins");
       if (from === "completed") return deny("already_completed");
-      if (from !== "running" && from !== "verifying") return deny("not_accepting_evidence");
+      if (from !== "running" && from !== "verifying" && from !== "blocked") return deny("not_accepting_evidence");
       if (guards.identityMatched === false) return deny("identity_mismatch");
       if (guards.criteriaRevisionMatched === false) return allow("blocked", { blockingReason: "criteria_changed" });
       if (guards.verified === true || guards.legacyComplete === true) return allow("completed");

@@ -345,7 +345,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, goalCreateBody, loadCoreAgent, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
+      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, goalCreateBody, loadCoreAgent, mergeMonotonicTree, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
@@ -1330,8 +1330,8 @@
           sayGoal(result.message, true)
           return false
         }
-        goalTree = result.coreAgent
-        const view = paintGoals(document, document.querySelector("#goal-list"), result.coreAgent)
+        goalTree = mergeMonotonicTree(goalTree, result.coreAgent)
+        const view = paintGoals(document, document.querySelector("#goal-list"), goalTree)
         document.querySelector("#goals-progress").textContent = view.progress
         fillMemoryGoals(document, document.querySelector("#memory-form").elements.scopeRef, goalChoices())
         syncMemoryGoal()

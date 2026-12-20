@@ -34,6 +34,7 @@ export interface DesktopRuntimeHost {
   outboxPath?: string;
   ownerUserId?: () => string | undefined;
   resolvedOwnerUserId?: string;
+  onResolvedOwnerUserId?: (userId: string | undefined) => void;
 }
 
 interface AwaitingTask {
@@ -202,13 +203,17 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
       host.reportedBots = undefined;
       host.desktopId = undefined;
       host.resolvedOwnerUserId = undefined;
+      host.onResolvedOwnerUserId?.(undefined);
     }
     const transport = { token, payOrigin: origin, fetchImpl };
     await syncBotInventory(host, transport);
     const corePayload = await readJson(fetchImpl, origin, token, "/api/core-agent");
     const coreObj = record(record(corePayload)?.coreAgent);
     const serverOwner = typeof coreObj?.userId === "string" ? coreObj.userId.trim() : (typeof coreObj?.ownerUserId === "string" ? coreObj.ownerUserId.trim() : "");
-    if (serverOwner) host.resolvedOwnerUserId = serverOwner;
+    if (serverOwner) {
+      host.resolvedOwnerUserId = serverOwner;
+      host.onResolvedOwnerUserId?.(serverOwner);
+    }
     const outboxOwner = host.ownerUserId?.()?.trim() || host.resolvedOwnerUserId || "";
     if (host.outboxPath && outboxOwner) {
       await replayDesktopOutbox(host.outboxPath, { ...transport, ownerUserId: outboxOwner }).catch(() => undefined);

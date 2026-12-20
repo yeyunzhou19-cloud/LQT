@@ -1353,12 +1353,9 @@ async function reportEvidence(account, tables, taskId, body, now) {
   issued.verified = verified;
   const correlationId = issued.correlationId || crypto.randomUUID();
   if (verified || legacyComplete) {
-    const guarded = applyTaskTransition(tables, task, "evidence_reported", { verified: true }, { expectedStateVersion: currentStateVersion(task), now });
+    const guarded = applyTaskTransition(tables, task, "evidence_reported", { verified, legacyComplete }, { expectedStateVersion: currentStateVersion(task), now });
     if (!guarded.ok) {
-      const prevStatus = task.status;
-      task.status = "completed";
-      if (task.status !== prevStatus) task.stateVersion = currentStateVersion(task) + 1;
-      task.updatedAt = stamp(now);
+      return { status: 409, body: { ok: false, error: NOT_NOW, reason: guarded.reason, conflictKind: "terminal_rejected" } };
     }
     issued.sideEffect = "done";
     recordSideEffect(tables, { ownerUserId: account.user.id, taskId: task.id, dispatchId: issued.id, operationId: "evidence_settlement", status: "done" }, now);
