@@ -385,7 +385,16 @@ export function mergeMonotonicTasks(current, incoming) {
     const prev = byId.get(next.id);
     const prevVer = Number.isInteger(prev?.stateVersion) ? prev.stateVersion : -1;
     const nextVer = Number.isInteger(next.stateVersion) ? next.stateVersion : -1;
+    const TERMINAL = new Set(["completed", "cancelled", "archived", "failed"]);
+    if (prev && prevVer >= 0 && nextVer < 0) {
+      merged.push(prev);
+      continue;
+    }
     if (prev && nextVer >= 0 && prevVer >= 0 && nextVer < prevVer) {
+      merged.push(prev);
+      continue;
+    }
+    if (prev && nextVer >= 0 && prevVer >= 0 && nextVer === prevVer && TERMINAL.has(prev.status) && !TERMINAL.has(next.status)) {
       merged.push(prev);
       continue;
     }

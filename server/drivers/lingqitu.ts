@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 
 import { COMPANY_CATALOG, companyCatalogId } from "../../commercial/company-catalog.mjs";
@@ -362,10 +364,13 @@ export const LingqituDriver: ProviderDriver<LingqituConfig> = {
   defaultConfig: () => configSchema.parse({}),
   create: (input) => {
     const endpoints = configSchema.parse(input.config ?? {}).endpoints;
+    const outboxPath = process.env.LQT_DESKTOP_OUTBOX_PATH?.trim() || join(homedir(), ".lqt", "desktop-outbox.json");
     return startPairedDesktopRuntime(input, {
       origins: ORIGINS[endpoints],
       session: lingqituSession,
       desktopToken: lingqituDesktopSession,
+      outboxPath,
+      ownerUserId: () => process.env.LQT_DESKTOP_OWNER_USER_ID?.trim() || undefined,
       integrations: configuredDesktopIntegrations,
       bots: () => botsForInstance(input.instanceId).map((bot) => ({ id: bot.id, name: bot.name })),
       prepareBotTurn: (turn) => botTurn(turn, input.instanceId),

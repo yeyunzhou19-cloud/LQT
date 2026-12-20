@@ -20,7 +20,7 @@ import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
-import { aggregateSideEffectStatus, claimOnce, confirmObservation, currentStateVersion, recordSideEffect, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
+import { aggregateSideEffectStatus, claimOnce, applyTaskTransition, confirmObservation, currentStateVersion, recordSideEffect, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
 
@@ -1297,6 +1297,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
       view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location, fullReceipt);
     } catch (error) {
       if (error?.code === "EVIDENCE_IDENTITY_MISMATCH" || error?.conflictKind === "identity_mismatch") {
+        if (reservedObs) releaseObservation(tables, observationId);
         return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
       }
       // Read-only reconciliation against authoritative SQLite receipt: never blindly release if commit outcome is unknown.
@@ -1310,6 +1311,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
         }
         if (committed) {
           if (!receiptMatchesInput(committed, receiptInput)) {
+            if (reservedObs) releaseObservation(tables, observationId);
             return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
           }
           view = { ...JSON.parse(committed.resultJson), receiptDuplicate: true };
@@ -1351,10 +1353,13 @@ async function reportEvidence(account, tables, taskId, body, now) {
   issued.verified = verified;
   const correlationId = issued.correlationId || crypto.randomUUID();
   if (verified || legacyComplete) {
-    const prevStatus = task.status;
-    task.status = "completed";
-    if (task.status !== prevStatus) task.stateVersion = currentStateVersion(task) + 1;
-    task.updatedAt = stamp(now);
+    const guarded = applyTaskTransition(tables, task, "evidence_reported", { verified: true }, { expectedStateVersion: currentStateVersion(task), now });
+    if (!guarded.ok) {
+      const prevStatus = task.status;
+      task.status = "completed";
+      if (task.status !== prevStatus) task.stateVersion = currentStateVersion(task) + 1;
+      task.updatedAt = stamp(now);
+    }
     issued.sideEffect = "done";
     recordSideEffect(tables, { ownerUserId: account.user.id, taskId: task.id, dispatchId: issued.id, operationId: "evidence_settlement", status: "done" }, now);
     if (verified) {

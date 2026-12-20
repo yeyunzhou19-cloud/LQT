@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -314,5 +315,52 @@ describe("runtime store: atomic evidence receipts", () => {
     // Prune deletes receipt along with root assignment
     expect(store.prune(2_000)).toBe(1);
     expect(store.getEvidenceReceipt("obs-sqlite-1")).toBeUndefined();
+  });
+});
+
+describe("runtime store: SIGKILL crash recovery on real SQLite", () => {
+  it("rolls back uncommitted writes before COMMIT and preserves committed receipt after COMMIT", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lqt-sqlite-sigkill-"));
+    try {
+      const dbPath = join(dir, "runtime.db");
+      const store = openRuntimeStore(dbPath);
+      const row = assignment("sigkill-1", { status: "running" });
+      store.insert(row, { kind: "enqueued", at: 1_000 });
+      store.close();
+
+      const workerScript = (commitBeforeKill: boolean) => `
+        import { DatabaseSync } from "node:sqlite";
+        const db = new DatabaseSync(process.argv[1]);
+        db.exec("BEGIN IMMEDIATE");
+        db.prepare("INSERT INTO assignment_events (assignment_id, at, kind, detail) VALUES (?, ?, ?, ?)").run("sigkill-1", 1001, "progress", "evidence");
+        db.prepare(\`INSERT INTO evidence_receipts (observation_id, owner_user_id, desktop_id, task_id, dispatch_id,
+          runtime_assignment_id, bot_id, thread_id, criteria_schema_version, criteria_revision, content_digest, result_json, committed_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\`).run(
+          "obs-sigkill-1", "u-1", "d-1", "t-1", "disp-1", "sigkill-1", "", "company-task-t-1", null, null, "evd-1", "{}", 1001
+        );
+        ${commitBeforeKill ? 'db.exec("COMMIT");' : ""}
+        process.kill(process.pid, "SIGKILL");
+      `;
+
+      // Before COMMIT: SIGKILL must leave 0 receipts and 0 progress events
+      const before = spawnSync(process.execPath, ["--input-type=module", "-e", workerScript(false), dbPath]);
+      expect(before.signal).toBe("SIGKILL");
+      const afterBefore = openRuntimeStore(dbPath);
+      expect(afterBefore.getEvidenceReceipt("obs-sigkill-1")).toBeUndefined();
+      expect(afterBefore.events("sigkill-1").filter((e) => e.detail === "evidence")).toHaveLength(0);
+      afterBefore.close();
+
+      // After COMMIT: SIGKILL must preserve exactly 1 receipt and 1 progress event
+      const after = spawnSync(process.execPath, ["--input-type=module", "-e", workerScript(true), dbPath]);
+      expect(after.signal).toBe("SIGKILL");
+      const reopened = openRuntimeStore(dbPath);
+      expect(reopened.getEvidenceReceipt("obs-sigkill-1")?.observationId).toBe("obs-sigkill-1");
+      expect(reopened.events("sigkill-1").filter((e) => e.detail === "evidence")).toHaveLength(1);
+      // Duplicate insert rejected by PRIMARY KEY
+      expect(() => reopened.insertEvidenceReceipt(reopened.getEvidenceReceipt("obs-sigkill-1")!)).toThrow();
+      reopened.close();
+    } finally {
+      removeTempDir(dir);
+    }
   });
 });

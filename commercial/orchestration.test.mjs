@@ -1418,3 +1418,63 @@ test("S2-F round 3b: non-terminal duplicate observationId rejects different desk
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("S2-F round 4: conflicting request against stale Pay snapshot does not poison retry of original evidence", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-s2f-r4-stale-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setRuntimeToolHost(null);
+  const { user, tables, task } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  try {
+    await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "auto",
+    }, account, tables, 2);
+    const issued = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 3);
+    const assignmentId = issued.body.execution.runtimeAssignmentId;
+    const obsId = "obs-s2f-r4-stale-1";
+    const original = {
+      observationId: obsId,
+      assignmentId,
+      threadId: `company-task-${task.id}`,
+      okToolCalls: 1,
+      commands: 1,
+      filesChanged: ["notes/a.txt"],
+    };
+
+    const first = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, original, desktop, tables, 4);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.task.status, "completed");
+
+    // Simulate restoring a stale Pay snapshot while SQLite still holds the committed receipt.
+    tables.coreObservations.delete(obsId);
+    task.status = "verifying";
+
+    // Conflicting payload with same observationId must return 409 AND clean up its Pay reservation.
+    const conflict = await routeOrchestration(
+      "POST",
+      `/api/core-agent/tasks/${task.id}/evidence`,
+      { ...original, filesChanged: ["notes/tampered.txt"] },
+      desktop,
+      tables,
+      5,
+    );
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.conflictKind, "identity_mismatch");
+    assert.equal(tables.coreObservations.has(obsId), false);
+
+    // Legitimate original request immediately recovers via SQLite receipt.
+    const recovered = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, original, desktop, tables, 6);
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.body.persisted, true);
+    assert.equal(recovered.body.task.status, "completed");
+  } finally {
+    setCoreRuntimePort(coreDispatch);
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
