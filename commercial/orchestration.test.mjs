@@ -1241,3 +1241,71 @@ test("S2-F supplement: thrown runtime write releases reservation and completed t
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("S2-F round 3: post-commit throw reconciles via SQLite receipt without double write, and terminal ACK validates identity and tool details", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orchestration-s2f-r3-"));
+  setRuntimeRoot(root);
+  setCoreRuntimePort(coreDispatch);
+  setRuntimeToolHost(null);
+  const { user, tables, task } = world();
+  tables.desktops.set("desk-1", { id: "desk-1", accountId: user.id, tokenHash: "abc" });
+  const account = { user, surface: "web" };
+  const desktop = { user, surface: "desktop", desktopId: "desk-1" };
+  try {
+    await routeOrchestration("POST", "/api/core-agent/grants", {
+      capability: "desktop-runtime", action: "work", resourceScope: `tasks/${task.id}.txt`, decisionMode: "auto",
+    }, account, tables, 2);
+    const issued = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/dispatch`, {
+      capabilityId: "desktop-runtime", action: "work",
+    }, account, tables, 3);
+    const assignmentId = issued.body.execution.runtimeAssignmentId;
+    const expectedThreadId = `company-task-${task.id}`;
+    const obsId = "obs-s2f-r3-1";
+    const payload = {
+      observationId: obsId,
+      assignmentId,
+      threadId: expectedThreadId,
+      okToolCalls: 1,
+      commands: 1,
+      filesChanged: ["notes/a.txt"],
+      tools: [{ itemId: "t1", ok: true, name: "write_file" }],
+    };
+
+    // Simulate post-commit throw: actual SQLite write + receipt succeeds, then response path throws.
+    let writeCalls = 0;
+    setCoreRuntimePort({
+      ...coreDispatch,
+      recordAssignmentEvidence(db, uid, aid, ev, loc, rcpt) {
+        writeCalls += 1;
+        const view = coreDispatch.recordAssignmentEvidence(db, uid, aid, ev, loc, rcpt);
+        throw new Error("simulated post-commit response error");
+      },
+    });
+    const first = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 4);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.persisted, true);
+    assert.equal(first.body.task.status, "completed");
+    assert.equal(writeCalls, 1);
+
+    // Retry must return duplicate_persisted WITHOUT calling recordAssignmentEvidence a second time.
+    const dup = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, payload, desktop, tables, 5);
+    assert.equal(dup.status, 200);
+    assert.equal(dup.body.persisted, true);
+    assert.equal(dup.body.idempotent, true);
+    assert.equal(dup.body.conflictKind, "duplicate_persisted");
+    assert.equal(writeCalls, 1);
+
+    // Terminal ACK with altered assignmentId, threadId, or tool detail must ALL be rejected (409).
+    const badAssign = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, { ...payload, assignmentId: "00000000-0000-4000-8000-000000000000" }, desktop, tables, 6);
+    assert.equal(badAssign.status, 409);
+    const badThread = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, { ...payload, threadId: "company-task-other" }, desktop, tables, 7);
+    assert.equal(badThread.status, 409);
+    const badTool = await routeOrchestration("POST", `/api/core-agent/tasks/${task.id}/evidence`, { ...payload, tools: [{ itemId: "t1", ok: true, name: "different_tool" }] }, desktop, tables, 8);
+    assert.equal(badTool.status, 409);
+    assert.equal(writeCalls, 1);
+  } finally {
+    setCoreRuntimePort(coreDispatch);
+    coreDispatch.closeDispatchRuntimes();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

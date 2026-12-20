@@ -87,6 +87,22 @@ const assignmentSchema = z.object({
   version: z.literal(1),
 });
 
+export interface EvidenceReceipt {
+  observationId: string;
+  ownerUserId: string;
+  desktopId: string;
+  taskId: string;
+  dispatchId: string;
+  runtimeAssignmentId: string;
+  botId: string;
+  threadId: string;
+  criteriaSchemaVersion: string | null;
+  criteriaRevision: number | null;
+  contentDigest: string;
+  resultJson: string;
+  committedAt: number;
+}
+
 export interface RuntimeStore {
   readonly path: string;
   get(id: string): Assignment | undefined;
@@ -105,6 +121,8 @@ export interface RuntimeStore {
   addInbox(item: InboxItem): void;
   inbox(owner: Owner, undeliveredOnly?: boolean): InboxItem[];
   markDelivered(ids: string[], at: number): void;
+  getEvidenceReceipt(observationId: string): EvidenceReceipt | undefined;
+  insertEvidenceReceipt(receipt: EvidenceReceipt): void;
   prune(before: number): number;
   close(): void;
 }
@@ -159,6 +177,23 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS inbox_thread ON inbox(owner_thread_id, delivered_at);
   CREATE INDEX IF NOT EXISTS inbox_run ON inbox(owner_run_id, delivered_at);
   CREATE INDEX IF NOT EXISTS inbox_assignment ON inbox(assignment_id);
+  CREATE TABLE IF NOT EXISTS evidence_receipts (
+    observation_id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    desktop_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    dispatch_id TEXT NOT NULL,
+    runtime_assignment_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    criteria_schema_version TEXT,
+    criteria_revision INTEGER,
+    content_digest TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    committed_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS evidence_receipts_assignment ON evidence_receipts(runtime_assignment_id);
+  CREATE INDEX IF NOT EXISTS evidence_receipts_owner ON evidence_receipts(owner_user_id);
 `;
 
 type Row = Record<string, unknown>;
@@ -231,7 +266,14 @@ export function openRuntimeStore(path: string): RuntimeStore {
       AND NOT EXISTS (SELECT 1 FROM assignments c WHERE c.root_id = r.id AND c.status NOT IN (${terminalList}))`),
     pruneEvents: db.prepare("DELETE FROM assignment_events WHERE assignment_id IN (SELECT id FROM assignments WHERE root_id = ?)"),
     pruneInbox: db.prepare("DELETE FROM inbox WHERE assignment_id IN (SELECT id FROM assignments WHERE root_id = ?)"),
+    pruneReceipts: db.prepare("DELETE FROM evidence_receipts WHERE runtime_assignment_id IN (SELECT id FROM assignments WHERE root_id = ?)"),
     pruneRows: db.prepare("DELETE FROM assignments WHERE root_id = ?"),
+    getReceipt: db.prepare(`SELECT observation_id, owner_user_id, desktop_id, task_id, dispatch_id, runtime_assignment_id,
+      bot_id, thread_id, criteria_schema_version, criteria_revision, content_digest, result_json, committed_at
+      FROM evidence_receipts WHERE observation_id = ?`),
+    insertReceipt: db.prepare(`INSERT INTO evidence_receipts (observation_id, owner_user_id, desktop_id, task_id, dispatch_id,
+      runtime_assignment_id, bot_id, thread_id, criteria_schema_version, criteria_revision, content_digest, result_json, committed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   };
 
   let depth = 0;
@@ -348,10 +390,47 @@ export function openRuntimeStore(path: string): RuntimeStore {
         for (const rootId of roots) {
           statements.pruneEvents.run(rootId);
           statements.pruneInbox.run(rootId);
+          statements.pruneReceipts.run(rootId);
           removed += Number(statements.pruneRows.run(rootId).changes);
         }
         return removed;
       });
+    },
+    getEvidenceReceipt(observationId) {
+      const row = statements.getReceipt.get(observationId) as Row | undefined;
+      if (!row) return undefined;
+      return {
+        observationId: String(row.observation_id),
+        ownerUserId: String(row.owner_user_id),
+        desktopId: String(row.desktop_id),
+        taskId: String(row.task_id),
+        dispatchId: String(row.dispatch_id),
+        runtimeAssignmentId: String(row.runtime_assignment_id),
+        botId: String(row.bot_id),
+        threadId: String(row.thread_id),
+        criteriaSchemaVersion: row.criteria_schema_version == null ? null : String(row.criteria_schema_version),
+        criteriaRevision: row.criteria_revision == null ? null : Number(row.criteria_revision),
+        contentDigest: String(row.content_digest),
+        resultJson: String(row.result_json),
+        committedAt: Number(row.committed_at),
+      };
+    },
+    insertEvidenceReceipt(receipt) {
+      statements.insertReceipt.run(
+        receipt.observationId,
+        receipt.ownerUserId,
+        receipt.desktopId,
+        receipt.taskId,
+        receipt.dispatchId,
+        receipt.runtimeAssignmentId,
+        receipt.botId,
+        receipt.threadId,
+        receipt.criteriaSchemaVersion,
+        receipt.criteriaRevision,
+        receipt.contentDigest,
+        receipt.resultJson,
+        receipt.committedAt,
+      );
     },
     close() {
       db.close();

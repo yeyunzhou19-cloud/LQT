@@ -269,3 +269,50 @@ describe("runtime store: evidence fields and the loop guard", () => {
     expect(() => store.get("bad-outward")).toThrow(/does not match the record schema/);
   });
 });
+
+describe("runtime store: atomic evidence receipts", () => {
+  it("persists receipts atomically, enforces unique observationId, rolls back on failure, and prunes with root", () => {
+    const store = open();
+    const row = assignment("rcpt-1", { status: "completed", finishedAt: 1_000 });
+    store.insert(row, { kind: "enqueued", at: 1_000 });
+    const receipt = {
+      observationId: "obs-sqlite-1",
+      ownerUserId: "u-1",
+      desktopId: "d-1",
+      taskId: "t-1",
+      dispatchId: "disp-1",
+      runtimeAssignmentId: "rcpt-1",
+      botId: "",
+      threadId: "company-task-t-1",
+      criteriaSchemaVersion: null,
+      criteriaRevision: null,
+      contentDigest: "evd-00000001",
+      resultJson: JSON.stringify({ runtimeAssignmentId: "rcpt-1", status: "completed" }),
+      committedAt: 1_001,
+    };
+
+    // Rollback inside transaction must leave neither evidence nor receipt
+    expect(() => store.transaction(() => {
+      store.update({ ...row, evidence: { toolCalls: 2 } }, { kind: "progress", at: 1_001, detail: "evidence" });
+      store.insertEvidenceReceipt(receipt);
+      throw new Error("simulated crash before commit");
+    })).toThrow(/simulated crash before commit/);
+    expect(store.get("rcpt-1")?.evidence).toBeUndefined();
+    expect(store.getEvidenceReceipt("obs-sqlite-1")).toBeUndefined();
+
+    // Committed transaction persists both evidence and receipt
+    store.transaction(() => {
+      store.update({ ...row, evidence: { toolCalls: 2 } }, { kind: "progress", at: 1_002, detail: "evidence" });
+      store.insertEvidenceReceipt(receipt);
+    });
+    expect(store.get("rcpt-1")?.evidence).toEqual({ toolCalls: 2 });
+    expect(store.getEvidenceReceipt("obs-sqlite-1")).toEqual(receipt);
+
+    // Unique primary key rejects duplicate observationId insert
+    expect(() => store.insertEvidenceReceipt(receipt)).toThrow();
+
+    // Prune deletes receipt along with root assignment
+    expect(store.prune(2_000)).toBe(1);
+    expect(store.getEvidenceReceipt("obs-sqlite-1")).toBeUndefined();
+  });
+});

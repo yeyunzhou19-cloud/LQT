@@ -4,7 +4,7 @@ import { basename, dirname, resolve } from "node:path";
 import { approvalModeWidens, type ApprovalMode } from "../shared/approval-mode.ts";
 import { assignmentLevel } from "./runtime/level.ts";
 import { Runtime } from "./runtime/runtime.ts";
-import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
+import { openRuntimeStore, type EvidenceReceipt, type RuntimeStore } from "./runtime/store.ts";
 import type { RunResult, TurnEvidence, TurnRunner } from "./runtime/types.ts";
 
 const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -200,20 +200,109 @@ function storedEvidence(value: TurnEvidence | null): TurnEvidence | null {
   return evidence;
 }
 
-/** Writes evidence a desktop or tool host already observed onto that assignment. */
-export function recordAssignmentEvidence(runtimeDbPath: string, userId: string, assignmentId: string, evidence: TurnEvidence | null, location: "cloud" | "local"): ExecutionView | null {
+export interface EvidenceReceiptInput {
+  observationId: string;
+  ownerUserId: string;
+  desktopId: string;
+  taskId: string;
+  dispatchId: string;
+  botId: string;
+  threadId: string;
+  criteriaSchemaVersion: string | null;
+  criteriaRevision: number | null;
+  contentDigest: string;
+}
+
+export class EvidenceReceiptMismatchError extends Error {
+  readonly code = "EVIDENCE_IDENTITY_MISMATCH";
+  readonly conflictKind = "identity_mismatch";
+  constructor(message = "Evidence receipt identity or content mismatch") {
+    super(message);
+    this.name = "EvidenceReceiptMismatchError";
+  }
+}
+
+function receiptMatches(existing: EvidenceReceipt, expected: EvidenceReceiptInput, assignmentId: string): boolean {
+  return existing.ownerUserId === expected.ownerUserId
+    && existing.desktopId === expected.desktopId
+    && existing.taskId === expected.taskId
+    && existing.dispatchId === expected.dispatchId
+    && existing.runtimeAssignmentId === assignmentId
+    && existing.botId === expected.botId
+    && existing.threadId === expected.threadId
+    && existing.criteriaSchemaVersion === expected.criteriaSchemaVersion
+    && existing.criteriaRevision === expected.criteriaRevision
+    && existing.contentDigest === expected.contentDigest;
+}
+
+/** Read-only lookup of a committed authoritative SQLite evidence receipt. */
+export function readEvidenceReceipt(runtimeDbPath: string, userId: string, observationId: string): EvidenceReceipt | null {
+  if (!observationId) return null;
+  let path: string;
+  try { path = runtimePath(runtimeDbPath, userId); } catch { return null; }
+  const live = openRuntimes.get(path);
+  if (live) return live.store.getEvidenceReceipt(observationId) ?? null;
+  const store = openRuntimeStore(path);
+  try {
+    return store.getEvidenceReceipt(observationId) ?? null;
+  } finally {
+    store.close();
+  }
+}
+
+/** Writes evidence and an optional authoritative receipt atomically in a single SQLite transaction. */
+export function recordAssignmentEvidence(
+  runtimeDbPath: string,
+  userId: string,
+  assignmentId: string,
+  evidence: TurnEvidence | null,
+  location: "cloud" | "local",
+  receipt?: EvidenceReceiptInput,
+): (ExecutionView & { receiptDuplicate?: boolean }) | null {
   let path: string;
   try { path = runtimePath(runtimeDbPath, userId); } catch { return null; }
   if (!USER_ID.test(assignmentId)) return null;
   const live = liveRuntime(path);
-  const row = live.store.get(assignmentId);
-  if (!row) return null;
-  const clean = storedEvidence(evidence);
-  if (clean && !clean.commandResults && row.evidence?.commandResults) clean.commandResults = row.evidence.commandResults;
-  if (clean) row.evidence = clean;
-  else delete row.evidence;
-  live.store.update(row, { kind: "progress", at: Date.now(), detail: clean ? "evidence" : "no evidence" });
-  return viewOf(live.store, assignmentId, row.rootId, location === "cloud" ? "cloud" : "local");
+  const loc = location === "cloud" ? "cloud" : "local";
+  return live.store.transaction(() => {
+    if (receipt?.observationId) {
+      const existing = live.store.getEvidenceReceipt(receipt.observationId);
+      if (existing) {
+        if (!receiptMatches(existing, receipt, assignmentId)) {
+          throw new EvidenceReceiptMismatchError();
+        }
+        const parsed = JSON.parse(existing.resultJson) as ExecutionView;
+        return { ...parsed, receiptDuplicate: true };
+      }
+    }
+    const row = live.store.get(assignmentId);
+    if (!row) return null;
+    const clean = storedEvidence(evidence);
+    if (clean && !clean.commandResults && row.evidence?.commandResults) clean.commandResults = row.evidence.commandResults;
+    if (clean) row.evidence = clean;
+    else delete row.evidence;
+    const now = Date.now();
+    live.store.update(row, { kind: "progress", at: now, detail: clean ? "evidence" : "no evidence" });
+    const view = viewOf(live.store, assignmentId, row.rootId, loc);
+    if (receipt?.observationId) {
+      live.store.insertEvidenceReceipt({
+        observationId: receipt.observationId,
+        ownerUserId: receipt.ownerUserId,
+        desktopId: receipt.desktopId,
+        taskId: receipt.taskId,
+        dispatchId: receipt.dispatchId,
+        runtimeAssignmentId: assignmentId,
+        botId: receipt.botId,
+        threadId: receipt.threadId,
+        criteriaSchemaVersion: receipt.criteriaSchemaVersion,
+        criteriaRevision: receipt.criteriaRevision,
+        contentDigest: receipt.contentDigest,
+        resultJson: JSON.stringify(view),
+        committedAt: now,
+      });
+    }
+    return view;
+  });
 }
 
 export function readAssignment(runtimeDbPath: string, userId: string, assignmentId: string, location: "cloud" | "local"): ExecutionView | null {

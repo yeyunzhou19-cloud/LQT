@@ -704,7 +704,7 @@ function viewFromDispatch(row) {
   };
 }
 
-function resultBody(account, tables, task, view, performed, now, correlationId, capability, action, scope, step) {
+function resultBody(account, tables, task, view, performed, now, correlationId, capability, action, scope, step, persisted = false) {
   const verified = taskAcceptance(tables, task).outcome === "completed";
   const decision = task.status === "completed" ? "completed" : task.status === "failed" ? "failed" : task.status === "blocked" ? "blocked" : task.status === "waiting_approval" ? "needs_approval" : task.status === "running" ? "running" : step?.kind === "await_evidence" ? "dispatched" : "verifying";
   const row = audit(tables, account, {
@@ -718,7 +718,7 @@ function resultBody(account, tables, task, view, performed, now, correlationId, 
     status: 200,
     body: {
       ok: true,
-      persisted: true,
+      ...(persisted ? { persisted: true } : {}),
       performed,
       task: taskBody(tables, account, task, now),
       goal: routeCoreAgent("GET", `/api/core-agent/goals/${task.goalId}`, {}, account.user, tables, now).body?.goal ?? null,
@@ -1087,6 +1087,84 @@ async function executionOf(account, tables, taskId) {
   };
 }
 
+function canonicalEvidenceContent(body, counts) {
+  return {
+    counts,
+    tools: Array.isArray(body.tools) ? body.tools : (Array.isArray(body.observation?.tools) ? body.observation.tools : null),
+    filesChanged: body.filesChanged ?? null,
+    fileContents: body.fileContents ?? null,
+    commandResults: body.commandResults ?? null,
+  };
+}
+
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
+}
+
+function evidenceDigest(content) {
+  // Pure JS deterministic hash (matches Node 18/24 without extra imports)
+  const raw = stableStringify(content);
+  let h1 = 0xdeadbeef ^ raw.length;
+  let h2 = 0x41c6ce57 ^ raw.length;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `evd-${(h2 >>> 0).toString(16).padStart(8, "0")}${(h1 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+function validateEvidenceRequest(account, tables, task, issued, body, now) {
+  const list = registryFor(tables, account.user.id, now);
+  const capability = findCapability(list, issued.capabilityId);
+  const declared = capability?.actions.find((row) => row.name === issued.action);
+  const risk = contractRisk(declared);
+  if (!capability || !declared || declared.executor !== "runtime" || risk.nod) return { ok: false, response: fail(409, NOT_NOW) };
+  const expectedBotId = capability.kind === "bot" && typeof capability.id === "string" && capability.id.startsWith("bot:") ? capability.id.slice(4) : "";
+  const expectedThreadId = expectedBotId ? `bot-${expectedBotId}-task-${task.id}` : `company-task-${task.id}`;
+  if (body.assignmentId !== undefined && body.assignmentId !== issued.runtimeAssignmentId) return { ok: false, response: fail(409, NOT_NOW) };
+  if (capability.kind === "bot" && (
+    !issued.botTurnClaimed || issued.botDesktopId !== account.desktopId
+    || capability.desktopId !== account.desktopId || body.assignmentId !== issued.runtimeAssignmentId
+  )) return { ok: false, response: fail(409, NOT_NOW) };
+  if (body.botId !== undefined && body.botId !== expectedBotId) return { ok: false, response: fail(409, NOT_NOW) };
+  if (body.threadId !== undefined && body.threadId !== expectedThreadId) return { ok: false, response: fail(409, NOT_NOW) };
+  const counts = hostEvidence(body);
+  const content = canonicalEvidenceContent(body, counts);
+  const contentDigest = evidenceDigest(content);
+  const receiptInput = {
+    ownerUserId: account.user.id,
+    desktopId: account.desktopId || "",
+    taskId: task.id,
+    dispatchId: issued.id,
+    runtimeAssignmentId: issued.runtimeAssignmentId,
+    botId: expectedBotId,
+    threadId: expectedThreadId,
+    criteriaSchemaVersion: issued.criteriaSnapshot?.schemaVersion ?? null,
+    criteriaRevision: issued.criteriaSnapshot?.revision ?? null,
+    contentDigest,
+  };
+  return { ok: true, capability, expectedBotId, expectedThreadId, counts, content, contentDigest, receiptInput };
+}
+
+function receiptMatchesInput(existing, expected) {
+  return existing.ownerUserId === expected.ownerUserId
+    && existing.desktopId === expected.desktopId
+    && existing.taskId === expected.taskId
+    && existing.dispatchId === expected.dispatchId
+    && existing.runtimeAssignmentId === expected.runtimeAssignmentId
+    && existing.botId === expected.botId
+    && existing.threadId === expected.threadId
+    && existing.criteriaSchemaVersion === expected.criteriaSchemaVersion
+    && existing.criteriaRevision === expected.criteriaRevision
+    && existing.contentDigest === expected.contentDigest;
+}
+
 async function reportEvidence(account, tables, taskId, body, now) {
   if (account.surface !== "desktop") return fail(403, DESKTOP_ONLY);
   if (modelReply(body)) return fail(400, MODEL_REFUSAL);
@@ -1094,61 +1172,64 @@ async function reportEvidence(account, tables, taskId, body, now) {
   if (!task) return fail(404, "没有这个任务。");
   const closed = () => ["completed", "archived", "cancelled", "failed", "waiting_approval", "paused"].includes(task.status);
   const observationId = typeof body.observationId === "string" ? body.observationId.trim() : "";
-  const preIssued = latestDispatch(tables, task);
-  // P0-1: Allow ACK recovery for already-persisted identical observationId even after task completes.
-  if (closed() && observationId && preIssued?.runtimeAssignmentId && tables.coreObservations?.has?.(observationId)) {
-    const preList = registryFor(tables, account.user.id, now);
-    const preCap = findCapability(preList, preIssued.capabilityId);
-    const preBotId = preCap?.kind === "bot" && typeof preCap.id === "string" && preCap.id.startsWith("bot:") ? preCap.id.slice(4) : "";
-    const preThreadId = preBotId ? `bot-${preBotId}-task-${task.id}` : `company-task-${task.id}`;
-    const preCheck = reserveObservation(tables, {
-      observationId,
-      ownerUserId: account.user.id,
-      taskId: task.id,
-      dispatchId: preIssued.id,
-      runtimeAssignmentId: preIssued.runtimeAssignmentId,
-      botId: preBotId,
-      threadId: preThreadId,
-      criteriaSchemaVersion: preIssued.criteriaSnapshot?.schemaVersion ?? null,
-      criteriaRevision: preIssued.criteriaSnapshot?.revision ?? null,
-      content: {
-        counts: hostEvidence(body),
-        filesChanged: body.filesChanged ?? null,
-        fileContents: body.fileContents ?? null,
-        commandResults: body.commandResults ?? null,
-      },
-    }, now);
-    if (!preCheck.ok) {
-      return { status: preCheck.status, body: { ok: false, error: NOT_NOW, reason: preCheck.reason, conflictKind: preCheck.conflictKind } };
+  const issued = latestDispatch(tables, task);
+  if (!issued?.runtimeAssignmentId) return fail(409, NOT_NOW);
+  const adapter = await runtimePort();
+  // Re-check task & dispatch after awaiting runtimePort so concurrent cancellation or newer dispatch wins.
+  if (taskOf(tables, account.user.id, taskId) !== task || latestDispatch(tables, task) !== issued) return fail(409, NOT_NOW);
+  // Shared identity, association, and content-digest validation for both terminal ACK and active paths.
+  const validated = validateEvidenceRequest(account, tables, task, issued, body, now);
+  if (!validated.ok) return validated.response;
+  const { capability, expectedBotId, expectedThreadId, counts, content, receiptInput } = validated;
+  const home = homeOf(account.user.id);
+  const fullReceipt = observationId ? { observationId, ...receiptInput } : undefined;
+
+  if (closed()) {
+    if (!observationId) return fail(409, NOT_NOW);
+    // Check authoritative SQLite receipt first if available; fallback to Pay coreObservations.
+    let dbReceipt = null;
+    if (adapter?.readEvidenceReceipt && home) {
+      try {
+        dbReceipt = adapter.readEvidenceReceipt(home.runtimeDb, account.user.id, observationId);
+      } catch {
+        return fail(503, NETWORK);
+      }
     }
-    if (preCheck.idempotent) {
+    if (dbReceipt) {
+      if (!receiptMatchesInput(dbReceipt, receiptInput)) {
+        return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
+      }
       return {
         status: 200,
         body: { ok: true, persisted: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
       };
     }
+    if (tables.coreObservations?.has?.(observationId)) {
+      const preCheck = reserveObservation(tables, {
+        observationId,
+        ownerUserId: account.user.id,
+        taskId: task.id,
+        dispatchId: issued.id,
+        runtimeAssignmentId: issued.runtimeAssignmentId,
+        botId: expectedBotId,
+        threadId: expectedThreadId,
+        criteriaSchemaVersion: issued.criteriaSnapshot?.schemaVersion ?? null,
+        criteriaRevision: issued.criteriaSnapshot?.revision ?? null,
+        content,
+      }, now);
+      if (!preCheck.ok) {
+        return { status: preCheck.status, body: { ok: false, error: NOT_NOW, reason: preCheck.reason, conflictKind: preCheck.conflictKind } };
+      }
+      if (preCheck.idempotent) {
+        return {
+          status: 200,
+          body: { ok: true, persisted: true, idempotent: true, conflictKind: "duplicate_persisted", task: taskBody(tables, account, task, now) },
+        };
+      }
+    }
+    return fail(409, NOT_NOW);
   }
-  if (closed()) return fail(409, NOT_NOW);
-  const issued = preIssued;
-  if (!issued?.runtimeAssignmentId) return fail(409, NOT_NOW);
-  const adapter = await runtimePort();
-  // Cancellation or a newer assignment can win while the Runtime loads.
-  if (taskOf(tables, account.user.id, taskId) !== task || closed() || latestDispatch(tables, task) !== issued) return fail(409, NOT_NOW);
-  const list = registryFor(tables, account.user.id, now);
-  const capability = findCapability(list, issued.capabilityId);
-  const declared = capability?.actions.find((row) => row.name === issued.action);
-  const risk = contractRisk(declared);
-  if (!capability || !declared || declared.executor !== "runtime" || risk.nod) return fail(409, NOT_NOW);
-  const expectedBotId = capability.kind === "bot" && typeof capability.id === "string" && capability.id.startsWith("bot:") ? capability.id.slice(4) : "";
-  const expectedThreadId = expectedBotId ? `bot-${expectedBotId}-task-${task.id}` : `company-task-${task.id}`;
-  if (body.assignmentId !== undefined && body.assignmentId !== issued.runtimeAssignmentId) return fail(409, NOT_NOW);
-  if (capability.kind === "bot" && (
-    !issued.botTurnClaimed || issued.botDesktopId !== account.desktopId
-    || capability.desktopId !== account.desktopId || body.assignmentId !== issued.runtimeAssignmentId
-  )) return fail(409, NOT_NOW);
-  if (body.botId !== undefined && body.botId !== expectedBotId) return fail(409, NOT_NOW);
-  if (body.threadId !== undefined && body.threadId !== expectedThreadId) return fail(409, NOT_NOW);
-  const counts = hostEvidence(body);
+
   let reservedObs = false;
   if (observationId) {
     const obsReg = reserveObservation(tables, {
@@ -1161,12 +1242,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
       threadId: expectedThreadId,
       criteriaSchemaVersion: issued.criteriaSnapshot?.schemaVersion ?? null,
       criteriaRevision: issued.criteriaSnapshot?.revision ?? null,
-      content: {
-        counts,
-        filesChanged: body.filesChanged ?? null,
-        fileContents: body.fileContents ?? null,
-        commandResults: body.commandResults ?? null,
-      },
+      content,
     }, now);
     if (!obsReg.ok) {
       return {
@@ -1182,7 +1258,6 @@ async function reportEvidence(account, tables, taskId, body, now) {
     }
     reservedObs = true;
   }
-  const home = homeOf(account.user.id);
   if (!adapter?.recordAssignmentEvidence || !home) {
     if (reservedObs) releaseObservation(tables, observationId);
     return fail(503, NETWORK);
@@ -1190,10 +1265,34 @@ async function reportEvidence(account, tables, taskId, body, now) {
   const location = issued.location === "cloud" ? "cloud" : "local";
   let view;
   try {
-    view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location);
-  } catch {
-    if (reservedObs) releaseObservation(tables, observationId);
-    return fail(503, NETWORK);
+    view = adapter.recordAssignmentEvidence(home.runtimeDb, account.user.id, issued.runtimeAssignmentId, counts, location, fullReceipt);
+  } catch (error) {
+    if (error?.code === "EVIDENCE_IDENTITY_MISMATCH" || error?.conflictKind === "identity_mismatch") {
+      return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
+    }
+    // Read-only reconciliation against authoritative SQLite receipt: never blindly release if commit outcome is unknown.
+    if (reservedObs && adapter?.readEvidenceReceipt) {
+      let committed;
+      try {
+        committed = adapter.readEvidenceReceipt(home.runtimeDb, account.user.id, observationId);
+      } catch {
+        return { status: 503, body: { ok: false, error: NETWORK, reason: "commit_unknown" } };
+      }
+      if (committed) {
+        if (!receiptMatchesInput(committed, receiptInput)) {
+          return { status: 409, body: { ok: false, error: NOT_NOW, reason: "identity_mismatch", conflictKind: "identity_mismatch" } };
+        }
+        view = { ...JSON.parse(committed.resultJson), receiptDuplicate: true };
+      } else {
+        releaseObservation(tables, observationId);
+        return fail(503, NETWORK);
+      }
+    } else if (reservedObs) {
+      // Without a read-only receipt oracle we cannot prove rollback; keep reservation in_progress.
+      return { status: 503, body: { ok: false, error: NETWORK, reason: "commit_unknown" } };
+    } else {
+      return fail(503, NETWORK);
+    }
   }
   if (!view) {
     if (reservedObs) releaseObservation(tables, observationId);
@@ -1237,7 +1336,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
       if (memClaim.claimed) rememberVerifiedResult(tables, task, clean, now);
     }
     issued.next = await followSame(account, tables, task, capability, issued.action, now, {});
-    return resultBody(account, tables, task, { ...view, evidence: clean }, true, now, correlationId, capability, issued.action, issued.resourceScope, issued.next);
+    return resultBody(account, tables, task, { ...view, evidence: clean }, true, now, correlationId, capability, issued.action, issued.resourceScope, issued.next, true);
   }
   const prevBlockedStatus = task.status;
   task.status = "blocked";
@@ -1245,7 +1344,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
   task.updatedAt = stamp(now);
   issued.sideEffect = "done";
   issued.next = { kind: "blocked", reason: THIN_EVIDENCE, taskId: task.id };
-  return resultBody(account, tables, task, { ...view, evidence: clean }, false, now, correlationId, capability, issued.action, issued.resourceScope, issued.next);
+  return resultBody(account, tables, task, { ...view, evidence: clean }, false, now, correlationId, capability, issued.action, issued.resourceScope, issued.next, true);
 }
 
 function nowSafe() {

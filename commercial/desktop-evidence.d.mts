@@ -33,6 +33,9 @@ export function reportRuntimeEvidence(input: {
   assignmentId?: unknown;
   botId?: unknown;
   threadId?: unknown;
+  ownerUserId?: unknown;
+  observationId?: unknown;
+  outboxPath?: unknown;
   observation?: unknown;
 }): Promise<{ ok: boolean; sent: boolean; status?: number; reason?: string; message?: string }>;
 
@@ -40,4 +43,13 @@ export function flushDesktopTurn(threadId: string, transport: {
   token?: unknown;
   payOrigin?: unknown;
   fetchImpl?: typeof fetch;
+  outboxPath?: unknown;
+  ownerUserId?: unknown;
 }): Promise<{ ok: boolean; sent: boolean; status?: number; reason?: string; message?: string }>;
+
+export function replayDesktopOutbox(outboxPath: string, transport: {
+  token?: unknown;
+  payOrigin?: unknown;
+  fetchImpl?: typeof fetch;
+  ownerUserId?: unknown;
+}): Promise<{ ok: boolean; replayed: number; remaining: number; reason?: string }>;
