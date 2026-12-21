@@ -211,7 +211,7 @@ function applyPayState(saved) {
   }
   for (const task of tasks.values()) Object.assign(task, { title: taskTitle(task.kind), body: "" });
   clearTaskExecutors(coreTasks);
-  for (const [key, req] of [...corePlanRequests.entries()]) {
+  for (const [key, req] of corePlanRequests) {
     if (req?.status === "in_progress") corePlanRequests.delete(key);
   }
   recoverInterrupted(TABLES);

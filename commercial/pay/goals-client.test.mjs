@@ -583,4 +583,10 @@ test("app index.html inline module script parses cleanly without syntax errors",
   // Ensure plan draft matches metadata by real task index rather than array position.
   assert.match(page, /metaTasks\.find\(\(m\) => m && m\.index === idx\)/);
   assert.equal(page.includes("globalThis.prompt?.("), false);
+  // Ensure signOut clears plan state and async plan handlers guard account switching.
+  assert.match(page, /clearPlanState\(\)/);
+  assert.match(page, /epoch !== planEpoch \|\| reqToken !== token/);
+  // Ensure inline plan editor preserves parentIndex and remaps on task deletion.
+  assert.match(page, /parentIndex: t\.parentIndex/);
+  assert.match(page, /row\.parentIndex -= 1/);
 });

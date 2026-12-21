@@ -627,6 +627,7 @@
         clearQuota()
         clearChat()
         resetGoalForm()
+        clearPlanState()
         goalTree = null
         document.querySelector("#goal-list").replaceChildren()
         document.querySelector("#goals-progress").textContent = "还没有目标。写下标题、描述和成功标准就可以开始。"
@@ -1331,6 +1332,20 @@
 
       let activePlanDraft = null
       let activePlanQuestions = []
+      let planEpoch = 0
+      function clearPlanState() {
+        planEpoch += 1
+        activePlanDraft = null
+        activePlanQuestions = []
+        const pd = document.querySelector("#plan-draft")
+        const pc = document.querySelector("#plan-clarification")
+        const ps = document.querySelector("#plan-status")
+        const src = document.querySelector("#plan-source-text")
+        if (pd) { pd.hidden = true; pd.replaceChildren() }
+        if (pc) { pc.hidden = true; pc.replaceChildren() }
+        if (ps) ps.textContent = ""
+        if (src) src.value = ""
+      }
       function makePlanField(labelText, tag, value) {
         const label = document.createElement("label")
         label.style.display = "block"
@@ -1415,6 +1430,10 @@
             rm.onclick = () => {
               if (taskDraft.length <= 1) return
               taskDraft.splice(i, 1)
+              for (const row of taskDraft) {
+                if (row.parentIndex === i) delete row.parentIndex
+                else if (Number.isInteger(row.parentIndex) && row.parentIndex > i) row.parentIndex -= 1
+              }
               renderTaskRows()
             }
             card.append(tTitle.label, tBrief.label, tDone.label, rm)
@@ -1435,11 +1454,12 @@
           const milestones = msDraft
             .map((m, idx) => ({ title: m.title.trim(), order: idx }))
             .filter((m) => m.title)
-          const tasks = taskDraft.map((t) => ({
+          const tasks = taskDraft.map((t, idx) => ({
             title: t.title.trim(),
             brief: t.brief.trim(),
             doneWhen: t.doneWhen.trim(),
-            ...(Number.isInteger(t.milestoneIndex) && t.milestoneIndex < milestones.length ? { milestoneIndex: t.milestoneIndex } : {}),
+            ...(Number.isInteger(t.parentIndex) && t.parentIndex >= 0 && t.parentIndex < taskDraft.length && t.parentIndex !== idx ? { parentIndex: t.parentIndex } : {}),
+            ...(Number.isInteger(t.milestoneIndex) && t.milestoneIndex >= 0 && t.milestoneIndex < milestones.length ? { milestoneIndex: t.milestoneIndex } : {}),
           }))
           if (!titleField.el.value.trim() || !descField.el.value.trim() || !critField.el.value.trim()) {
             if (statusEl) statusEl.textContent = "目标名称、描述和成功标准不能为空。"
@@ -1450,6 +1470,8 @@
             return
           }
           saveBtn.disabled = true
+          const epoch = planEpoch
+          const reqToken = token
           try {
             const res = await planActionRequest({
               fetchImpl: fetch,
@@ -1466,6 +1488,7 @@
                 tasks,
               },
             })
+            if (epoch !== planEpoch || reqToken !== token) return
             if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
             activePlanDraft = res.plan
             if (statusEl) statusEl.textContent = `已更新至版本 v${res.plan.revision}，请审阅后接受。`
@@ -1525,8 +1548,11 @@
         acceptBtn.textContent = "接受计划"
         acceptBtn.onclick = async () => {
           acceptBtn.disabled = true
+          const epoch = planEpoch
+          const reqToken = token
           try {
             const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "accept", expectedRevision: plan.revision })
+            if (epoch !== planEpoch || reqToken !== token) return
             const statusEl = document.querySelector("#plan-status")
             if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
             activePlanDraft = null
@@ -1540,8 +1566,11 @@
         rejectBtn.textContent = "拒绝计划"
         rejectBtn.onclick = async () => {
           rejectBtn.disabled = true
+          const epoch = planEpoch
+          const reqToken = token
           try {
             const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "reject" })
+            if (epoch !== planEpoch || reqToken !== token) return
             const statusEl = document.querySelector("#plan-status")
             if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
             activePlanDraft = null
@@ -1578,6 +1607,8 @@
             }
           }
           btn.disabled = true
+          const epoch = planEpoch
+          const reqToken = token
           try {
             if (statusEl) statusEl.textContent = "正在生成计划..."
             const res = await generateCorePlanRequest({
@@ -1585,6 +1616,7 @@
               requestId: (globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}`),
               answers,
             })
+            if (epoch !== planEpoch || reqToken !== token) return
             if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
             if (res.kind === "clarification") {
               activePlanQuestions = res.questions
@@ -1620,16 +1652,15 @@
       bindPlanGenerator()
       async function refreshGoals() {
         if (!token) return false
+        const epoch = planEpoch
+        const reqToken = token
         const result = await loadCoreAgent({ fetchImpl: fetch, payOrigin: ends.pay, token })
+        if (epoch !== planEpoch || reqToken !== token) return false
         if (!result.ok) {
           if (result.status === 401) {
             goalTree = null
-            activePlanDraft = null
+            clearPlanState()
             document.querySelector("#goal-list").replaceChildren()
-            const pd = document.querySelector("#plan-draft")
-            const pc = document.querySelector("#plan-clarification")
-            if (pd) { pd.hidden = true; pd.replaceChildren() }
-            if (pc) { pc.hidden = true; pc.replaceChildren() }
           }
           sayGoal(result.message, true)
           return false
@@ -1639,6 +1670,7 @@
         document.querySelector("#goals-progress").textContent = view.progress
         if (!activePlanDraft) {
           const listed = await listPlansRequest({ fetchImpl: fetch, payOrigin: ends.pay, token })
+          if (epoch !== planEpoch || reqToken !== token) return false
           const latestDraft = listed.ok ? listed.plans.filter((p) => p && p.status === "draft").at(-1) : null
           if (latestDraft) {
             activePlanDraft = latestDraft
