@@ -145,20 +145,43 @@ function editPlan(tables, user, row, input, now, hooks) {
   if (input.planningMeta && typeof input.planningMeta === "object" && !Array.isArray(input.planningMeta)) {
     row.planningMeta = input.planningMeta;
   } else if (row.planningMeta?.tasks) {
-    // Reconcile metadata against edited tasks by real index/title and prune invalid dependencies.
+    // Reconcile metadata against edited tasks by real index or exact unique task signature when shifted by deletion.
+    const prevTasks = Array.isArray(previous?.tasks) ? previous.tasks : [];
     const nextTasks = Array.isArray(read.value.tasks) ? read.value.tasks : [];
-    const matched = row.planningMeta.tasks
-      .filter((meta) => {
-        const idx = meta?.index;
-        return Number.isInteger(idx) && idx >= 0 && idx < nextTasks.length && nextTasks[idx]?.title === meta.title;
-      })
-      .map((meta) => {
-        if (!Array.isArray(meta.dependsOn)) return meta;
-        const dependsOn = meta.dependsOn.filter((dep) => Number.isInteger(dep) && dep >= 0 && dep < nextTasks.length && dep !== meta.index);
-        if (dependsOn.length) return { ...meta, dependsOn };
-        const { dependsOn: _dropped, ...rest } = meta;
-        return rest;
-      });
+    const oldToNew = new Map();
+    const usedNew = new Set();
+    for (const meta of row.planningMeta.tasks) {
+      const idx = meta?.index;
+      if (!Number.isInteger(idx) || idx < 0) continue;
+      if (idx < nextTasks.length && nextTasks[idx]?.title === meta.title && !usedNew.has(idx)) {
+        oldToNew.set(idx, idx);
+        usedNew.add(idx);
+        continue;
+      }
+      const prev = prevTasks[idx];
+      if (!prev) continue;
+      const matches = nextTasks
+        .map((t, ni) => ({ t, ni }))
+        .filter(({ t, ni }) => !usedNew.has(ni) && t?.title === prev.title && t?.brief === prev.brief && t?.doneWhen === prev.doneWhen);
+      if (matches.length === 1) {
+        oldToNew.set(idx, matches[0].ni);
+        usedNew.add(matches[0].ni);
+      }
+    }
+    const matched = [];
+    for (const meta of row.planningMeta.tasks) {
+      if (!oldToNew.has(meta?.index)) continue;
+      const nextIdx = oldToNew.get(meta.index);
+      const nextMeta = { ...meta, index: nextIdx };
+      if (Array.isArray(meta.dependsOn)) {
+        const dependsOn = meta.dependsOn
+          .map((dep) => oldToNew.get(dep))
+          .filter((dep) => Number.isInteger(dep) && dep >= 0 && dep < nextTasks.length && dep !== nextIdx);
+        if (dependsOn.length) nextMeta.dependsOn = [...new Set(dependsOn)];
+        else delete nextMeta.dependsOn;
+      }
+      matched.push(nextMeta);
+    }
     row.planningMeta = {
       ...(row.planningMeta.summary ? { summary: row.planningMeta.summary } : {}),
       tasks: matched,
@@ -179,7 +202,7 @@ function acceptPlan(tables, user, row, input, now, hooks) {
       return { status: 409, body: { ok: false, reason: "stale_revision", conflictKind: "stale_revision", message: "计划已更新，请重新审阅后再接受。" } };
     }
   }
-  const made = hooks.createGoal(row.proposal);
+  const made = hooks.createGoal(row.proposal, row.planningMeta);
   if (made.status !== 200 || !made.body?.goal) return made;
   row.status = "accepted";
   row.goalId = made.body.goal.id;

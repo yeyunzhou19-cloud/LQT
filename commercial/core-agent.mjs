@@ -252,6 +252,10 @@ function readTasks(value) {
       }
       parentIndex = item.parentIndex;
     }
+    let milestoneIndex;
+    if (Object.hasOwn(item, "milestoneIndex") && Number.isInteger(item.milestoneIndex) && item.milestoneIndex >= 0 && item.milestoneIndex < MAX_MILESTONES) {
+      milestoneIndex = item.milestoneIndex;
+    }
     const criteria = criteriaForCreate(item);
     if (criteria.status) return criteria;
     items.push({
@@ -259,6 +263,7 @@ function readTasks(value) {
       brief: brief.value,
       doneWhen: doneWhen.value,
       ...(parentIndex !== undefined ? { parentIndex } : {}),
+      ...(milestoneIndex !== undefined ? { milestoneIndex } : {}),
       criteria: criteria.value,
       criteriaWatermark: criteria.watermark,
     });
@@ -338,9 +343,13 @@ function taskView(tables, row) {
     id: row.id,
     goalId: row.goalId,
     parentTaskId: row.parentTaskId || "",
+    ...(row.milestoneId ? { milestoneId: row.milestoneId } : {}),
     title: row.title,
     brief: row.brief,
     doneWhen: row.doneWhen,
+    ...(Array.isArray(row.requiredCapabilities) && row.requiredCapabilities.length ? { requiredCapabilities: [...row.requiredCapabilities] } : {}),
+    ...(Array.isArray(row.dependsOnTaskIds) && row.dependsOnTaskIds.length ? { dependsOnTaskIds: [...row.dependsOnTaskIds] } : {}),
+    ...(row.planningRationale ? { planningRationale: row.planningRationale } : {}),
     ...(criteria ? { criteria } : {}),
     ...(watermark ? { criteriaWatermark: watermark } : {}),
     status,
@@ -507,7 +516,7 @@ function readGoalInput(tables, userId, input) {
   };
 }
 
-function postGoal(tables, userId, input, now) {
+function postGoal(tables, userId, input, now, trusted = {}) {
   const creating = createIntent(input);
   if (creating.status) return creating;
   const read = readGoalInput(tables, userId, input);
@@ -569,8 +578,34 @@ function postGoal(tables, userId, input, now) {
   });
   for (let index = 0; index < proposal.tasks.length; index += 1) {
     const parentIndex = proposal.tasks[index].parentIndex;
-    if (parentIndex === undefined) continue;
-    taskRows[index].parentTaskId = taskRows[parentIndex].id;
+    if (parentIndex !== undefined && taskRows[parentIndex]) {
+      taskRows[index].parentTaskId = taskRows[parentIndex].id;
+    }
+    const milestoneIndex = proposal.tasks[index].milestoneIndex;
+    if (Number.isInteger(milestoneIndex) && milestoneRows[milestoneIndex]) {
+      taskRows[index].milestoneId = milestoneRows[milestoneIndex].id;
+    }
+  }
+  const metaTasks = Array.isArray(trusted?.planningMeta?.tasks) ? trusted.planningMeta.tasks : [];
+  for (const meta of metaTasks) {
+    const index = meta?.index;
+    if (!Number.isInteger(index) || index < 0 || index >= taskRows.length) continue;
+    const row = taskRows[index];
+    if (Array.isArray(meta.requiredCapabilities)) {
+      const reqCaps = [...new Set(meta.requiredCapabilities.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim()))];
+      if (reqCaps.length) row.requiredCapabilities = reqCaps;
+    }
+    if (Array.isArray(meta.dependsOn)) {
+      const depIds = [...new Set(
+        meta.dependsOn
+          .filter((dep) => Number.isInteger(dep) && dep >= 0 && dep < taskRows.length && dep !== index)
+          .map((dep) => taskRows[dep].id),
+      )];
+      if (depIds.length) row.dependsOnTaskIds = depIds;
+    }
+    if (typeof meta.rationale === "string" && meta.rationale.trim()) {
+      row.planningRationale = meta.rationale.trim().slice(0, 500);
+    }
   }
   tables.goals.set(goal.id, goal);
   for (const row of milestoneRows) tables.milestones.set(row.id, row);
@@ -818,7 +853,7 @@ export function routeCoreAgent(method, path, body, user, tables, now = Date.now(
   if (memory) return memory;
   const plan = routeCorePlan(method, path, input, user, tables, now, {
     readGoal: (value) => readGoalInput(tables, user.id, value),
-    createGoal: (value) => postGoal(tables, user.id, value, now),
+    createGoal: (value, planningMeta) => postGoal(tables, user.id, value, now, { planningMeta }),
   });
   if (plan) return plan;
   if (method === "GET" && path === "/api/core-agent/notices") {

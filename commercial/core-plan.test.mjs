@@ -216,3 +216,55 @@ test("a plan survives the pay snapshot round trip with its history", () => {
   const other = handlePay("GET", "/api/core-agent/plans", {}, "", clock);
   assert.equal(other.status, 401);
 });
+
+test("deleting the first task remaps remaining task metadata and accepting persists requirements on real tasks", () => {
+  const { tables, user } = fresh();
+  const created = routeCoreAgent("POST", "/api/core-agent/plans", {
+    sourceText: "上线官网并调研竞品",
+    proposal: {
+      title: "新产品上线",
+      description: "调研并上线",
+      successCriteria: "完成调研与开发",
+      milestones: [{ title: "M1" }],
+      tasks: [
+        { title: "市场调研", brief: "调研行业", doneWhen: "报告完成" },
+        { title: "官网开发", brief: "开发页面", doneWhen: "页面上线", milestoneIndex: 0 },
+      ],
+    },
+    planningMeta: {
+      tasks: [
+        { index: 0, title: "市场调研", requiredCapabilities: ["bot:bot-research"], rationale: "先做调研" },
+        { index: 1, title: "官网开发", requiredCapabilities: ["bot:bot-dev"], dependsOn: [0], rationale: "依赖调研" },
+      ],
+    },
+  }, user, tables, NOW);
+  assert.equal(created.status, 200);
+  const planId = created.body.plan.id;
+
+  // Delete the first task (index 0); second task shifts to index 0 and retains its metadata without dangling dep.
+  const edited = routeCoreAgent("POST", `/api/core-agent/plans/${planId}`, {
+    action: "edit",
+    proposal: {
+      ...created.body.plan.proposal,
+      tasks: [
+        { title: "官网开发", brief: "开发页面", doneWhen: "页面上线", milestoneIndex: 0 },
+      ],
+    },
+  }, user, tables, NOW + 10);
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.plan.revision, 2);
+  assert.deepEqual(edited.body.plan.planningMeta.tasks, [
+    { index: 0, title: "官网开发", requiredCapabilities: ["bot:bot-dev"], rationale: "依赖调研" },
+  ]);
+
+  const accepted = routeCoreAgent("POST", `/api/core-agent/plans/${planId}`, {
+    action: "accept",
+    expectedRevision: 2,
+  }, user, tables, NOW + 20);
+  assert.equal(accepted.status, 200);
+  const formalTasks = accepted.body.goal.tasks;
+  assert.equal(formalTasks.length, 1);
+  assert.deepEqual(formalTasks[0].requiredCapabilities, ["bot:bot-dev"]);
+  assert.equal(formalTasks[0].planningRationale, "依赖调研");
+  assert.ok(formalTasks[0].milestoneId);
+});
