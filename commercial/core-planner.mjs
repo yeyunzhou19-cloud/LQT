@@ -53,10 +53,19 @@ export function buildPlanningPrompt({ sourceText, answers, agentContext, capabil
   }
   if (Array.isArray(capabilities) && capabilities.length) {
     const lines = capabilities
-      .map((c) => typeof c === "string" ? c.trim() : (typeof c?.id === "string" ? c.id.trim() : ""))
+      .map((c) => {
+        if (typeof c === "string") return c.trim();
+        if (!c || typeof c.id !== "string" || !c.id.trim()) return "";
+        const id = c.id.trim();
+        const status = c.availability === "available" ? "在线" : c.availability === "offline" ? "离线" : c.availability === "unavailable" ? "禁用/不可用" : "";
+        const role = typeof c.role === "string" && c.role.trim() ? `角色=${clip(c.role, 40)}` : "";
+        const skills = Array.isArray(c.skills) && c.skills.length ? `技能=${c.skills.slice(0, 10).join("/")}` : "";
+        const meta = [status, role, skills].filter(Boolean).join(" ");
+        return meta ? `${id}(${meta})` : id;
+      })
       .filter(Boolean)
       .slice(0, 40);
-    if (lines.length) parts.push(`当前账户可用能力 ID（仅可引用这些）：${lines.join(", ")}`);
+    if (lines.length) parts.push(`当前账户能力摘要（仅可引用这些 ID；离线或禁用能力需向用户说明）：${lines.join(", ")}`);
   }
   return [
     { role: "system", content: SYSTEM_PROMPT },
@@ -152,7 +161,7 @@ export async function generateCorePlan({
     ? capabilities.map((c) => typeof c === "string" ? c.trim() : (typeof c?.id === "string" ? c.id.trim() : "")).filter(Boolean)
     : [];
 
-  const messages = buildPlanningPrompt({ sourceText: cleanedSource, answers, agentContext, capabilities: allowedCapabilities });
+  const messages = buildPlanningPrompt({ sourceText: cleanedSource, answers, agentContext, capabilities });
   let rawText = "";
   if (typeof chatFn === "function") {
     const res = await chatFn({ messages, signal });

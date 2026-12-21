@@ -18,6 +18,7 @@ import { createGrant, decisionSamples, evaluatePolicy, grantRevoked, listAccount
 import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "./capability-registry.mjs";
 import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
+import { matchTaskBots } from "./core-bot-matcher.mjs";
 import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
 import { aggregateSideEffectStatus, claimOnce, applyTaskTransition, confirmObservation, currentStateVersion, recordSideEffect, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
@@ -880,6 +881,22 @@ async function dispatchTask(account, tables, taskId, body, now) {
   }
   const risk = contractRisk(declared);
   if (!risk.executable) return fail(409, NOT_NOW);
+  const depState = dependencyStateOf(tables, task);
+  if (depState.unknownSideEffect) return fail(409, "任务存在未知副作用状态，禁止重复派发。");
+  if (depState.blocked) return fail(409, "前置依赖任务尚未完成，暂不可派发。");
+  if (capability.kind === "bot" && Array.isArray(task.requiredCapabilities) && task.requiredCapabilities.length) {
+    const check = matchTaskBots({
+      task,
+      capabilities: [capability],
+      grants: [],
+      dependencyState: depState,
+      now,
+    });
+    const candidate = check.candidates[0];
+    if (!candidate || !candidate.eligible) {
+      return fail(409, candidate?.reasons?.join("；") || "所选 Bot 当前不满足任务能力要求或不可用。");
+    }
+  }
   if (risk.nod) {
     if (latestDecision(tables, task, body.action) === "rejected") {
       return refusal(account, tables, task, capability.id, body.action, scope, "rejected", REJECTED, 403, now);
@@ -1824,6 +1841,36 @@ async function reconcileFollowUpGoal(account, tables, goalId, now) {
 }
 
 /** Null when `path` is not a dispatch, grant, or capability route. */
+function dependencyStateOf(tables, task) {
+  const depIds = Array.isArray(task?.dependsOnTaskIds) ? task.dependsOnTaskIds : [];
+  const blockingTaskIds = [];
+  for (const depId of depIds) {
+    const dep = tables.coreTasks?.get(depId);
+    if (!dep || dep.retainUntil || dep.ownerUserId !== task.ownerUserId || dep.status !== "completed") {
+      blockingTaskIds.push(depId);
+    }
+  }
+  let unknownSideEffect = false;
+  for (const row of tables.coreSideEffects?.values?.() ?? []) {
+    if (row?.ownerUserId === task.ownerUserId && row?.taskId === task.id && row?.status === "unknown") {
+      unknownSideEffect = true;
+      break;
+    }
+  }
+  return { blocked: blockingTaskIds.length > 0, blockingTaskIds, unknownSideEffect };
+}
+
+function botMatchesOf(account, tables, taskId, now) {
+  const id = UUID.test(taskId) ? taskId.toLowerCase() : "";
+  const task = id ? tables.coreTasks?.get(id) : null;
+  if (!task || task.retainUntil || task.ownerUserId !== account.user.id) return fail(404, "没有这个任务。");
+  const capabilities = registryFor(tables, account.user.id, now);
+  const grants = [...(tables.coreGrants?.values?.() ?? [])].filter((g) => g?.ownerUserId === account.user.id);
+  const dependencyState = dependencyStateOf(tables, task);
+  const match = matchTaskBots({ task, capabilities, grants, dependencyState, now });
+  return { status: 200, body: { ok: true, match } };
+}
+
 export async function routeOrchestration(method, path, body, account, tables, now = Date.now(), options = {}) {
   if (typeof path !== "string") return null;
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
@@ -1831,7 +1878,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
     || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up)$/.test(path)
     || /^\/api\/core-agent\/goals\/[^/]+\/follow-up\/reconcile$/.test(path)
-    || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/.test(path);
+    || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn|bot-matches)$/.test(path);
   if (!handled) return null;
   ensureMaps(tables);
   if (!account?.user?.id) return fail(401, NETWORK);
@@ -1877,10 +1924,11 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "POST" && followUpReconcile) return reconcileFollowUpGoal(account, tables, pathId(followUpReconcile[1]), now);
   const followUp = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up$/);
   if (method === "GET" && followUp) return followUpGoal(account, tables, pathId(followUp[1]), now);
-  const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence|desktop-turn)$/);
+  const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence|desktop-turn|bot-matches)$/);
   if (!taskRoute) return fail(404, NETWORK);
   const taskId = pathId(taskRoute[1]);
   const leaf = taskRoute[2];
+  if (method === "GET" && leaf === "bot-matches") return botMatchesOf(account, tables, taskId, now);
   if (method === "GET" && leaf === "execution") return executionOf(account, tables, taskId);
   if (method === "POST" && leaf === "dispatch") return dispatchTask(account, tables, taskId, input, now);
   if (method === "POST" && leaf === "cancel") return cancelTask(account, tables, taskId, now);

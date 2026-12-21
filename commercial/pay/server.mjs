@@ -519,7 +519,7 @@ export async function handlePayRequest(method, path, body, authorization, now = 
     const registry = registryFor(TABLES, account.user.id, now, {
       hostedReady: Boolean(lk666Key(options.env ?? process.env)),
     });
-    const capabilities = Array.isArray(registry) ? registry.map((c) => c.id).filter(Boolean) : [];
+    const capabilities = Array.isArray(registry) ? registry : [];
     const agent = [...coreAgents.values()].find((a) => a && a.ownerUserId === account.user.id) ?? null;
     let generated;
     try {
