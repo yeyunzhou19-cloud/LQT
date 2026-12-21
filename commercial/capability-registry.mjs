@@ -18,6 +18,11 @@ function cleanName(value) {
   return name;
 }
 
+function cleanText(value, max) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+}
+
 const EXECUTORS = new Set(["hosted", "effect", "file", "runtime"]);
 
 function action(name, risk, permission, executor, availability = "available") {
@@ -93,7 +98,10 @@ function botCapability(bot, paired) {
   let availability = "unavailable";
   if (enabled && paired) availability = "available";
   else if (enabled) availability = "offline";
-  const name = typeof bot?.name === "string" ? bot.name.trim().slice(0, 80) : "";
+  const name = cleanText(bot?.name, 80);
+  const role = cleanText(bot?.title, 80);
+  const description = cleanText(bot?.description, 300);
+  const skills = Array.isArray(bot?.skills) ? [...new Set(bot.skills.map(cleanName).filter(Boolean))].sort().slice(0, 24) : [];
   return {
     id: `bot:${id}`,
     kind: "bot",
@@ -102,6 +110,9 @@ function botCapability(bot, paired) {
     availability,
     commercial: true,
     botId: id,
+    ...(role ? { role } : {}),
+    ...(description ? { description } : {}),
+    ...(skills.length ? { skills } : {}),
     actions: [action("work", "R1", { path: "approval-mode" }, "runtime", availability)],
   };
 }
@@ -173,8 +184,17 @@ export function sanitizeInventory(body) {
     const id = cleanName(row?.id);
     if (!id || bots.some((item) => item.id === id)) continue;
     const kept = { id };
-    if (typeof row?.name === "string" && row.name.trim()) kept.name = row.name.trim().slice(0, 80);
+    const name = cleanText(row?.name, 80);
+    if (name) kept.name = name;
     if (row?.enabled === false) kept.enabled = false;
+    const title = cleanText(row?.title, 80);
+    if (title) kept.title = title;
+    const description = cleanText(row?.description, 300);
+    if (description) kept.description = description;
+    if (Array.isArray(row?.skills)) {
+      const botSkills = [...new Set(row.skills.map(cleanName).filter(Boolean))].sort().slice(0, 24);
+      if (botSkills.length) kept.skills = botSkills;
+    }
     bots.push(kept);
   }
   for (const row of Array.isArray(source.skills) ? source.skills : []) {

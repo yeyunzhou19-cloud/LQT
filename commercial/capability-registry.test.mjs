@@ -106,3 +106,40 @@ test("inventory bots become bot capabilities bound to the paired desktop", () =>
   assert.equal(paired.find((row) => row.id === "bot:bot-1").availability, "available");
   assert.equal(paired.find((row) => row.id === "bot:bot-1").actions[0].availability, "available");
 });
+
+test("sanitizeInventory and buildRegistry keep sanitized bot capability profiles and strip soul/secrets", () => {
+  const clean = sanitizeInventory({
+    bots: [
+      {
+        id: "bot-research",
+        name: "调研助理",
+        title: "市场研究员",
+        description: "擅长竞品分析与行业调研",
+        skills: ["research", "competitor-analysis", "research", "claude", "bad skill with spaces"],
+        soul: "SECRET SYSTEM PROMPT",
+        token: "sk-secret",
+        enabled: true,
+      },
+      { id: "bot-legacy", name: "旧版机器人" },
+    ],
+  });
+  assert.equal(clean.bots.length, 2);
+  assert.deepEqual(clean.bots[0], {
+    id: "bot-research",
+    name: "调研助理",
+    title: "市场研究员",
+    description: "擅长竞品分析与行业调研",
+    skills: ["competitor-analysis", "research"],
+  });
+  assert.equal("soul" in clean.bots[0], false);
+  assert.equal("token" in clean.bots[0], false);
+  assert.deepEqual(clean.bots[1], { id: "bot-legacy", name: "旧版机器人" });
+
+  const reg = buildRegistry({ desktopPaired: true, inventory: clean });
+  const row = reg.find((c) => c.id === "bot:bot-research");
+  assert.ok(row);
+  assert.equal(row.role, "市场研究员");
+  assert.equal(row.description, "擅长竞品分析与行业调研");
+  assert.deepEqual(row.skills, ["competitor-analysis", "research"]);
+  assert.equal(row.availability, "available");
+});

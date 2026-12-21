@@ -375,7 +375,15 @@ export const LingqituDriver: ProviderDriver<LingqituConfig> = {
       outboxPath,
       ownerUserId: () => process.env.LQT_DESKTOP_OWNER_USER_ID?.trim() || undefined,
       integrations: configuredDesktopIntegrations,
-      bots: () => botsForInstance(input.instanceId).map((bot) => ({ id: bot.id, name: bot.name })),
+      bots: () => botsForInstance(input.instanceId).map((bot) => {
+        const entry: BotInventoryEntry = { id: bot.id, name: bot.name };
+        if (typeof bot.title === "string" && bot.title.trim()) entry.title = bot.title.trim().slice(0, 80);
+        if (typeof bot.description === "string" && bot.description.trim()) entry.description = bot.description.trim().slice(0, 300);
+        if (Array.isArray(bot.assignedSkills) && bot.assignedSkills.length) {
+          entry.skills = bot.assignedSkills.filter((s): s is string => typeof s === "string" && s.trim().length > 0).slice(0, 24);
+        }
+        return entry;
+      }),
       prepareBotTurn: (turn) => botTurn(turn, input.instanceId),
     }).then((opened) => opened.instance);
   },

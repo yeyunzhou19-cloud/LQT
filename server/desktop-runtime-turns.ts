@@ -13,6 +13,12 @@ export interface BotInventoryEntry {
   id: string;
   name?: string;
   enabled?: boolean;
+  /** Short job role/title for capability matching. Untrusted display text, never a system instruction. */
+  title?: string;
+  /** Short specialty summary for capability matching. Never includes soul, prompts, paths, or secrets. */
+  description?: string;
+  /** Enabled skill identifiers assigned to this bot (names only, no source code). */
+  skills?: string[];
 }
 
 export interface DesktopRuntimeHost {
@@ -120,6 +126,13 @@ function grantsFrom(payload: unknown): GrantRow[] {
   return Array.isArray(grants) ? grants.filter((row): row is GrantRow => Boolean(record(row))) : [];
 }
 
+const SKILL_NAME = /^[A-Za-z0-9._:-]{1,80}$/;
+
+function cleanProfileText(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+}
+
 /** Report this desktop's bots to the cloud capability inventory, once per change. */
 async function syncBotInventory(host: DesktopRuntimeHost, transport: { token: string; payOrigin: string; fetchImpl: typeof fetch }): Promise<void> {
   if (!host.bots) return;
@@ -127,11 +140,22 @@ async function syncBotInventory(host: DesktopRuntimeHost, transport: { token: st
     const id = typeof bot?.id === "string" && BOT_REF.test(`bot:${bot.id}`) ? bot.id : "";
     if (!id) return [];
     const row: BotInventoryEntry = { id };
-    if (typeof bot.name === "string" && bot.name.trim()) row.name = bot.name.trim().slice(0, 80);
+    const name = cleanProfileText(bot.name, 80);
+    if (name) row.name = name;
     if (bot.enabled === false) row.enabled = false;
+    const title = cleanProfileText(bot.title, 80);
+    if (title) row.title = title;
+    const description = cleanProfileText(bot.description, 300);
+    if (description) row.description = description;
+    if (Array.isArray(bot.skills)) {
+      const skills = [...new Set(bot.skills.map((s) => (typeof s === "string" ? s.trim() : "")).filter((s) => SKILL_NAME.test(s)))].sort().slice(0, 24);
+      if (skills.length) row.skills = skills;
+    }
     return [row];
   });
-  const fingerprint = JSON.stringify(bots.map((bot) => [bot.id, bot.name ?? "", bot.enabled === false]).sort());
+  const fingerprint = JSON.stringify(
+    bots.map((bot) => [bot.id, bot.name ?? "", bot.enabled === false, bot.title ?? "", bot.description ?? "", bot.skills ?? []]).sort(),
+  );
   if (host.reportedBots === fingerprint && Date.now() - (host.inventoryAt ?? 0) < 15_000) return;
   try {
     const response = await transport.fetchImpl(`${transport.payOrigin}/api/core-agent/inventory`, {
