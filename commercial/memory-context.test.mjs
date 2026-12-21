@@ -42,3 +42,17 @@ test("formatMemoryContext frames memories as untrusted reference context", () =>
   assert.match(block, /\[全局\/偏好\/用户陈述\] 报告优先用中文/);
   assert.equal(formatMemoryContext([]), "");
 });
+
+import { memoryPrompt } from "./hosted-converse.mjs";
+
+test("memoryPrompt ranks relevant memories first and preserves backward compatibility", () => {
+  const rows = [
+    { id: "m1", scope: "user", type: "preference", confidence: "stated", sourceType: "user", content: "平时喜欢早起跑步", updatedAt: NOW },
+    { id: "m2", scope: "user", type: "fact", confidence: "stated", sourceType: "user", content: "官网部署目标为新加坡节点", updatedAt: NOW },
+  ];
+  const out = memoryPrompt(rows, { query: "完成官网部署", limit: 1, maxChars: 200 });
+  assert.equal(out, "官网部署目标为新加坡节点");
+  const plain = memoryPrompt(rows);
+  assert.match(plain, /平时喜欢早起跑步/);
+  assert.match(plain, /官网部署目标为新加坡节点/);
+});

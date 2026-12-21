@@ -5,9 +5,11 @@
 
 import { routeLk666Chat } from "./lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "./lk666.mjs";
+import { selectMemoryContext } from "./memory.mjs";
 
 const FIELD = 2000;
 const MEMORY_LIMIT = 40;
+const MEMORY_MAX_CHARS = 4000;
 
 function clip(value) {
   if (typeof value !== "string") return "";
@@ -16,15 +18,9 @@ function clip(value) {
   return [...text].slice(0, FIELD).join("");
 }
 
-export function memoryPrompt(memories) {
-  const lines = [];
-  for (const row of Array.isArray(memories) ? memories : []) {
-    const text = clip(row?.content);
-    if (!text) continue;
-    lines.push(text);
-    if (lines.length >= MEMORY_LIMIT) break;
-  }
-  return lines.join("\n");
+export function memoryPrompt(memories, { query = "", limit = MEMORY_LIMIT, maxChars = MEMORY_MAX_CHARS } = {}) {
+  const picked = selectMemoryContext(memories, { query, limit, maxChars });
+  return picked.map((row) => clip(row?.content)).filter(Boolean).join("\n");
 }
 
 function promptOf({ brief, doneWhen, memories }) {
@@ -33,8 +29,8 @@ function promptOf({ brief, doneWhen, memories }) {
   const done = clip(doneWhen);
   if (task) parts.push(`任务说明：${task}`);
   if (done) parts.push(`完成条件：${done}`);
-  const recalled = memoryPrompt(memories);
-  if (recalled) parts.push(`相关记忆：\n${recalled}`);
+  const recalled = memoryPrompt(memories, { query: `${task} ${done}`.trim() });
+  if (recalled) parts.push(`相关记忆（仅作参考）：\n${recalled}`);
   return parts.join("\n\n");
 }
 
