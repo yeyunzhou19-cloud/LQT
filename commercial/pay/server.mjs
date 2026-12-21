@@ -112,6 +112,7 @@ import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, ref
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
+import { buildRegistry } from "../capability-registry.mjs";
 import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
@@ -491,40 +492,70 @@ export async function handlePayRequest(method, path, body, authorization, now = 
     const sourceText = typeof input.sourceText === "string" ? input.sourceText.trim() : "";
     const requestId = typeof input.requestId === "string" ? input.requestId.trim() : "";
     if (!sourceText) return { status: 400, body: { ok: false, message: "先写你的目标原话。" } };
+    const answers = input.answers && typeof input.answers === "object" && !Array.isArray(input.answers) ? input.answers : {};
+    const answersKey = JSON.stringify(Object.keys(answers).sort().map((k) => [k, answers[k]]));
     const reqKey = requestId ? `${account.user.id}:${requestId}` : "";
     if (reqKey && corePlanRequests.has(reqKey)) {
       const saved = corePlanRequests.get(reqKey);
-      if (saved.sourceText !== sourceText) {
-        return { status: 409, body: { ok: false, reason: "identity_mismatch", message: "请求标识已用于其他目标内容。" } };
+      if (saved.sourceText !== sourceText || saved.answersKey !== answersKey) {
+        return { status: 409, body: { ok: false, reason: "identity_mismatch", message: "请求标识已用于其他目标或补充内容。" } };
       }
-      return { status: saved.status, body: { ...saved.body, idempotent: true } };
+      if (saved.status === "in_progress") {
+        return { status: 409, body: { ok: false, reason: "request_in_progress", conflictKind: "transient_conflict", message: "正在生成计划，请勿重复提交。" } };
+      }
+      if (saved.planId) {
+        const livePlan = routeCoreAgent("GET", `/api/core-agent/plans/${saved.planId}`, {}, account.user, TABLES, now);
+        if (livePlan?.status === 200 && livePlan.body?.plan) {
+          return { status: 200, body: { ok: true, kind: "proposal", plan: livePlan.body.plan, idempotent: true } };
+        }
+      }
+      return { status: saved.httpStatus, body: { ...saved.body, idempotent: true } };
     }
+    if (reqKey) {
+      corePlanRequests.set(reqKey, { status: "in_progress", sourceText, answersKey });
+    }
+    const desktopPaired = [...desktops.values()].some((d) => d && d.accountId === account.user.id && !d.revokedAt);
+    const inventory = coreInventories.get(account.user.id) ?? null;
+    const registry = buildRegistry({ desktopPaired, inventory, hostedReady: Boolean(lk666Key(options.env ?? process.env)) });
+    const capabilities = (registry?.capabilities || []).map((c) => c.id).filter(Boolean);
     const agent = [...coreAgents.values()].find((a) => a && a.ownerUserId === account.user.id) ?? null;
-    const generated = await generateCorePlan({
-      sourceText,
-      answers: input.answers,
-      agentContext: agent ? { name: agent.name, role: agent.role } : null,
-      env: options.env ?? process.env,
-      fetchImpl: options.fetchImpl ?? fetch,
-      signal: options.signal,
-      chatFn: options.plannerChatFn,
-    });
+    let generated;
+    try {
+      generated = await generateCorePlan({
+        sourceText,
+        answers,
+        agentContext: agent ? { name: agent.name, role: agent.role } : null,
+        capabilities,
+        env: options.env ?? process.env,
+        fetchImpl: options.fetchImpl ?? fetch,
+        signal: options.signal,
+        chatFn: options.plannerChatFn,
+      });
+    } catch {
+      if (reqKey) corePlanRequests.delete(reqKey);
+      return { status: 503, body: { ok: false, unavailable: true, reason: "model_error", message: "规划模型服务暂不可用，请稍后重试。" } };
+    }
     if (!generated.ok) {
+      if (reqKey) corePlanRequests.delete(reqKey);
       return { status: generated.status || 502, body: { ok: false, unavailable: Boolean(generated.unavailable), reason: generated.reason, message: generated.message } };
     }
     let response;
     if (generated.kind === "clarification") {
       response = { status: 200, body: { ok: true, kind: "clarification", questions: generated.questions } };
+      if (reqKey) corePlanRequests.set(reqKey, { status: "done", sourceText, answersKey, httpStatus: 200, body: response.body });
     } else {
       const created = routeCoreAgent("POST", "/api/core-agent/plans", {
         sourceText,
         proposal: generated.goalInput,
         planningMeta: generated.planningMeta,
       }, account.user, TABLES, now);
-      if (created.status !== 200 || !created.body?.plan) return created;
+      if (created.status !== 200 || !created.body?.plan) {
+        if (reqKey) corePlanRequests.delete(reqKey);
+        return created;
+      }
       response = { status: 200, body: { ok: true, kind: "proposal", plan: created.body.plan } };
+      if (reqKey) corePlanRequests.set(reqKey, { status: "done", sourceText, answersKey, httpStatus: 200, planId: created.body.plan.id });
     }
-    if (reqKey) corePlanRequests.set(reqKey, { sourceText, status: response.status, body: response.body });
     return response;
   }
   if (core) {

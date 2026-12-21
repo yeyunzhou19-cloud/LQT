@@ -1028,13 +1028,14 @@ export async function generateCorePlanRequest({ fetchImpl = fetch, payOrigin, to
 }
 
 /** Edit, accept, reject, or revoke a stored Core Plan draft. */
-export async function planActionRequest({ fetchImpl = fetch, payOrigin, token, planId, action, proposal, sourceText } = {}) {
+export async function planActionRequest({ fetchImpl = fetch, payOrigin, token, planId, action, proposal, sourceText, expectedRevision } = {}) {
   const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
   if (!origin || !token) return { ok: false, status: 401, message: "请先登录。" };
   if (!planId || !action) return { ok: false, status: 400, message: "缺少计划或操作。" };
   const payload = { action };
   if (proposal && typeof proposal === "object") payload.proposal = proposal;
   if (typeof sourceText === "string") payload.sourceText = sourceText;
+  if (Number.isInteger(expectedRevision)) payload.expectedRevision = expectedRevision;
   let response;
   try {
     response = await fetchImpl(`${origin}/api/core-agent/plans/${encodeURIComponent(planId)}`, {
@@ -1059,4 +1060,21 @@ export async function planActionRequest({ fetchImpl = fetch, payOrigin, token, p
     return { ok: false, status: response.status, message: typeof data?.message === "string" ? data.message : "操作失败。" };
   }
   return { ok: true, plan: data.plan ?? null, goal: data.goal ?? null };
+}
+
+/** List stored Core Plan drafts for the active account so refresh restores drafts. */
+export async function listPlansRequest({ fetchImpl = fetch, payOrigin, token } = {}) {
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token) return { ok: false, status: 401, plans: [] };
+  try {
+    const response = await fetchImpl(`${origin}/api/core-agent/plans`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+    const data = await response.json();
+    if (!response.ok || !data?.ok) return { ok: false, status: response.status, plans: [] };
+    return { ok: true, status: 200, plans: Array.isArray(data.plans) ? data.plans : [] };
+  } catch {
+    return { ok: false, status: 0, plans: [] };
+  }
 }

@@ -142,14 +142,33 @@ function editPlan(tables, user, row, input, now, hooks) {
   }
   const previous = row.proposal;
   row.proposal = read.value;
+  if (input.planningMeta && typeof input.planningMeta === "object" && !Array.isArray(input.planningMeta)) {
+    row.planningMeta = input.planningMeta;
+  } else if (row.planningMeta?.tasks) {
+    // Reconcile metadata against edited tasks so stale titles/capabilities never drift from proposal.tasks.
+    const nextTasks = Array.isArray(read.value.tasks) ? read.value.tasks : [];
+    const matched = row.planningMeta.tasks.filter((meta) => {
+      const idx = meta?.index;
+      return Number.isInteger(idx) && idx >= 0 && idx < nextTasks.length && nextTasks[idx]?.title === meta.title;
+    });
+    row.planningMeta = {
+      ...(row.planningMeta.summary ? { summary: row.planningMeta.summary } : {}),
+      tasks: matched,
+    };
+  }
   row.sourceText = sourceText;
   row.revision += 1;
   note(row, "edit", now, previous);
   return { status: 200, body: { ok: true, plan: planView(row) } };
 }
 
-function acceptPlan(tables, user, row, now, hooks) {
+function acceptPlan(tables, user, row, input, now, hooks) {
   if (row.status !== "draft") return fail(409, NOT_NOW);
+  if (input && Object.hasOwn(input, "expectedRevision")) {
+    if (!Number.isInteger(input.expectedRevision) || input.expectedRevision !== row.revision) {
+      return { status: 409, body: { ok: false, reason: "stale_revision", conflictKind: "stale_revision", message: "计划已更新，请重新审阅后再接受。" } };
+    }
+  }
   const made = hooks.createGoal(row.proposal);
   if (made.status !== 200 || !made.body?.goal) return made;
   row.status = "accepted";
@@ -206,7 +225,7 @@ export function routeCorePlan(method, path, input, user, tables, now, hooks) {
   const action = typeof input.action === "string" && ACTIONS.has(input.action) ? input.action : "";
   if (!action) return fail(400, NO_ACTION);
   if (action === "edit") return editPlan(tables, user, row, input, now, hooks);
-  if (action === "accept") return acceptPlan(tables, user, row, now, hooks);
+  if (action === "accept") return acceptPlan(tables, user, row, input, now, hooks);
   if (action === "reject") return rejectPlan(row, now);
   return revokePlan(tables, user, row, now);
 }

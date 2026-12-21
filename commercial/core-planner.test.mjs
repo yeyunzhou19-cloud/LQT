@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { generateCorePlan, parsePlanningOutput, validatePlanningProposal } from "./core-planner.mjs";
+import { buildPlanningPrompt, generateCorePlan, parsePlanningOutput, validatePlanningProposal } from "./core-planner.mjs";
 
 test("parsePlanningOutput handles fenced JSON and rejects invalid JSON or forbidden fields", () => {
   const ok = parsePlanningOutput('```json\n{"kind":"clarification","questions":[{"key":"market","question":"目标市场是哪里？"}]}\n```');
@@ -86,4 +86,35 @@ test("validatePlanningProposal rejects dependency cycles and unknown capabilitie
   }, { allowedCapabilities: ["desktop-runtime"] });
   assert.equal(cap.ok, false);
   assert.equal(cap.reason, "unknown_capability");
+});
+
+test("SYSTEM_PROMPT example passes schema and task reference validation", () => {
+  const [sys] = buildPlanningPrompt({ sourceText: "测试" });
+  const match = sys.content.match(/2\) 若信息足够，输出：(\{.*\})/);
+  assert.ok(match, "proposal example present in SYSTEM_PROMPT");
+  const parsed = parsePlanningOutput(match[1]);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.kind, "proposal");
+  const checked = validatePlanningProposal(parsed.data.proposal, { allowedCapabilities: ["desktop-runtime"] });
+  assert.equal(checked.ok, true);
+});
+
+test("unknown bot:<id> capability is rejected even when registry list is empty", async () => {
+  const res = await generateCorePlan({
+    sourceText: "帮我安排任务",
+    capabilities: [],
+    chatFn: async () => ({
+      text: JSON.stringify({
+        kind: "proposal",
+        proposal: {
+          title: "测试",
+          description: "引用不存在的 Bot",
+          successCriteria: "应被拒绝",
+          tasks: [{ title: "t1", brief: "b1", doneWhen: "d1", requiredCapabilities: ["bot:missing-123"] }],
+        },
+      }),
+    }),
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "unknown_capability");
 });

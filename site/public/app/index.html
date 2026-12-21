@@ -355,7 +355,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, loadCoreAgent, mergeMonotonicTree, paintDraft, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
+      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadCoreAgent, mergeMonotonicTree, paintDraft, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
@@ -1344,13 +1344,22 @@
         desc.textContent = p.description || ""
         const crit = document.createElement("p")
         crit.textContent = `成功标准：${p.successCriteria || ""}`
+        const msWrap = document.createElement("p")
+        if (Array.isArray(p.milestones) && p.milestones.length) {
+          msWrap.textContent = `里程碑：${p.milestones.map((m) => m.title).join(" → ")}`
+        }
+
         const ul = document.createElement("ul")
         const metaTasks = Array.isArray(plan.planningMeta?.tasks) ? plan.planningMeta.tasks : []
         for (const [idx, t] of (Array.isArray(p.tasks) ? p.tasks : []).entries()) {
           const li = document.createElement("li")
-          const caps = Array.isArray(metaTasks[idx]?.requiredCapabilities) && metaTasks[idx].requiredCapabilities.length
-            ? `｜能力：${metaTasks[idx].requiredCapabilities.join("、")}` : ""
-          li.textContent = `${t.title} — 完成条件：${t.doneWhen}${caps}`
+          const meta = metaTasks[idx] || {}
+          const caps = Array.isArray(meta.requiredCapabilities) && meta.requiredCapabilities.length
+            ? `｜能力：${meta.requiredCapabilities.join("、")}` : ""
+          const deps = Array.isArray(meta.dependsOn) && meta.dependsOn.length
+            ? `｜依赖：${meta.dependsOn.map((d) => `#${d + 1}`).join("、")}` : ""
+          const why = meta.rationale ? `｜说明：${meta.rationale}` : ""
+          li.textContent = `${t.title}（${t.brief || ""}）— 完成条件：${t.doneWhen}${caps}${deps}${why}`
           ul.append(li)
         }
         const actions = document.createElement("div")
@@ -1360,7 +1369,7 @@
         acceptBtn.type = "button"
         acceptBtn.textContent = "接受计划"
         acceptBtn.onclick = async () => {
-          const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "accept" })
+          const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "accept", expectedRevision: plan.revision })
           const statusEl = document.querySelector("#plan-status")
           if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
           activePlanDraft = null
@@ -1379,8 +1388,32 @@
           box.hidden = true
           if (statusEl) statusEl.textContent = "已拒绝该计划草稿。"
         }
-        actions.append(acceptBtn, rejectBtn)
-        box.append(h, desc, crit, ul, actions)
+        const editBtn = document.createElement("button")
+        editBtn.type = "button"
+        editBtn.textContent = "修改计划"
+        editBtn.onclick = async () => {
+          const nextTitle = globalThis.prompt?.("修改目标名称：", p.title || "")
+          if (!nextTitle || !nextTitle.trim()) return
+          const res = await planActionRequest({
+            fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id,
+            action: "edit", proposal: { ...p, title: nextTitle.trim() },
+          })
+          const statusEl = document.querySelector("#plan-status")
+          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+          activePlanDraft = res.plan
+          if (statusEl) statusEl.textContent = `已更新至版本 v${res.plan.revision}，请审阅后接受。`
+          await renderPlanDraft(activePlanDraft)
+          } finally { btn.disabled = false }
+        }
+        const regenBtn = document.createElement("button")
+        regenBtn.type = "button"
+        regenBtn.textContent = "重新生成"
+        regenBtn.onclick = () => {
+          const gen = document.querySelector("#plan-generate-btn")
+          if (gen) gen.click()
+        }
+        actions.append(editBtn, regenBtn, acceptBtn, rejectBtn)
+        box.append(h, desc, crit, ...(msWrap.textContent ? [msWrap] : []), ul, actions)
       }
       function bindPlanGenerator() {
         const btn = document.querySelector("#plan-generate-btn")
@@ -1396,6 +1429,8 @@
               if (input.value.trim()) answers[input.dataset.key] = input.value.trim()
             }
           }
+          btn.disabled = true
+          try {
           if (statusEl) statusEl.textContent = "正在生成计划..."
           const res = await generateCorePlanRequest({
             fetchImpl: fetch, payOrigin: ends.pay, token, sourceText,
@@ -1438,7 +1473,12 @@
         if (!result.ok) {
           if (result.status === 401) {
             goalTree = null
+            activePlanDraft = null
             document.querySelector("#goal-list").replaceChildren()
+            const pd = document.querySelector("#plan-draft")
+            const pc = document.querySelector("#plan-clarification")
+            if (pd) { pd.hidden = true; pd.replaceChildren() }
+            if (pc) { pc.hidden = true; pc.replaceChildren() }
           }
           sayGoal(result.message, true)
           return false
@@ -1446,6 +1486,14 @@
         goalTree = mergeMonotonicTree(goalTree, result.coreAgent)
         const view = paintGoals(document, document.querySelector("#goal-list"), goalTree)
         document.querySelector("#goals-progress").textContent = view.progress
+        if (!activePlanDraft) {
+          const listed = await listPlansRequest({ fetchImpl: fetch, payOrigin: ends.pay, token })
+          const latestDraft = listed.ok ? listed.plans.filter((p) => p && p.status === "draft").at(-1) : null
+          if (latestDraft) {
+            activePlanDraft = latestDraft
+            await renderPlanDraft(activePlanDraft)
+          }
+        }
         fillMemoryGoals(document, document.querySelector("#memory-form").elements.scopeRef, goalChoices())
         syncMemoryGoal()
         const note = document.querySelector("#goal-note")

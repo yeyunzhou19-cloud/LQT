@@ -20,7 +20,7 @@ const SYSTEM_PROMPT = [
   "你是灵启途 Core Agent 的目标规划引擎。只输出严格合法的 JSON，不要输出任何额外说明。",
   "你必须二选一：",
   '1) 若关键信息不足且影响计划可行性，输出：{"kind":"clarification","questions":[{"key":"english_key","question":"简短中文问题"}]}',
-  '2) 若信息足够，输出：{"kind":"proposal","proposal":{"title":"...","description":"...","successCriteria":"...","milestones":[{"title":"...","order":1}],"tasks":[{"title":"...","brief":"...","doneWhen":"...","requiredCapabilities":["..."],"dependsOn":[0],"rationale":"..."}]}}',
+  '2) 若信息足够，输出：{"kind":"proposal","proposal":{"title":"...","description":"...","successCriteria":"...","milestones":[{"title":"...","order":1}],"tasks":[{"title":"任务一","brief":"...","doneWhen":"...","requiredCapabilities":["desktop-runtime"],"rationale":"..."},{"title":"任务二","brief":"...","doneWhen":"...","dependsOn":[0],"rationale":"依赖任务一完成"}]}}',
   "严格规则：",
   "- 禁止输出 ownerUserId、coreAgentId、goalId、runtimeAssignmentId、dispatchId、grantId、status、verified、passed、accepted、completionBasis、evidence、sideEffectStatus。",
   "- 禁止虚构用户未提供的约束或声称任务已完成。",
@@ -114,8 +114,21 @@ export function validatePlanningProposal(proposal, { allowedCapabilities } = {})
       message: refCheck.reason === "dependency_cycle" ? "计划任务存在循环依赖。" : "计划任务引用了无效的任务编号。",
     };
   }
-  if (Array.isArray(allowedCapabilities) && allowedCapabilities.length) {
-    const capCheck = validateCapabilityReferences(proposal.tasks, allowedCapabilities);
+  if (Array.isArray(allowedCapabilities)) {
+    const allowedSet = new Set(allowedCapabilities);
+    // Always reject unknown bot:<id> executor references or capabilities outside the account registry.
+    const capCheck = allowedCapabilities.length
+      ? validateCapabilityReferences(proposal.tasks, allowedCapabilities)
+      : (() => {
+          for (let i = 0; i < proposal.tasks.length; i += 1) {
+            for (const cap of proposal.tasks[i].requiredCapabilities || []) {
+              if (typeof cap === "string" && cap.startsWith("bot:") && !allowedSet.has(cap)) {
+                return { ok: false, reason: "unknown_capability", index: i, capability: cap };
+              }
+            }
+          }
+          return { ok: true };
+        })();
     if (!capCheck.ok) {
       return {
         ok: false,
@@ -183,7 +196,7 @@ export async function generateCorePlan({
     return { ok: true, kind: "clarification", questions: parsed.data.questions };
   }
   const validated = validatePlanningProposal(parsed.data.proposal, {
-    allowedCapabilities: allowedCapabilities.length ? allowedCapabilities : undefined,
+    allowedCapabilities,
   });
   if (!validated.ok) {
     return { ok: false, status: 502, reason: validated.reason, message: validated.message };
