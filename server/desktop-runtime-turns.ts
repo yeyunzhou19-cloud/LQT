@@ -130,7 +130,18 @@ const SKILL_NAME = /^[A-Za-z0-9._:-]{1,80}$/;
 
 function cleanProfileText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
-  return value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+  let out = "";
+  let lastSpace = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      if (!lastSpace) { out += " "; lastSpace = true; }
+    } else {
+      out += value[i];
+      lastSpace = value[i] === " ";
+    }
+  }
+  return out.trim().slice(0, max);
 }
 
 /** Report this desktop's bots to the cloud capability inventory, once per change. */
