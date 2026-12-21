@@ -7,6 +7,7 @@
 
 import { routeLk666Chat } from "./lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "./lk666.mjs";
+import { formatMemoryContext } from "./memory.mjs";
 import {
   PLANNER_LIMITS,
   findForbiddenModelField,
@@ -35,7 +36,7 @@ function clip(value, max) {
   return [...trimmed].slice(0, max).join("");
 }
 
-export function buildPlanningPrompt({ sourceText, answers, agentContext, capabilities } = {}) {
+export function buildPlanningPrompt({ sourceText, answers, agentContext, capabilities, memories } = {}) {
   const goalText = clip(sourceText, PLANNER_LIMITS.sourceTextMax);
   const parts = [`用户目标：${goalText}`];
   if (answers && typeof answers === "object" && !Array.isArray(answers)) {
@@ -67,6 +68,8 @@ export function buildPlanningPrompt({ sourceText, answers, agentContext, capabil
       .slice(0, 40);
     if (lines.length) parts.push(`当前账户能力摘要（仅可引用这些 ID；离线或禁用能力需向用户说明）：${lines.join(", ")}`);
   }
+  const memoryBlock = formatMemoryContext(memories, { query: goalText, limit: 12, maxChars: 1600 });
+  if (memoryBlock) parts.push(memoryBlock);
   return [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: parts.join("\n\n") },
@@ -145,6 +148,7 @@ export async function generateCorePlan({
   answers = {},
   agentContext = null,
   capabilities = [],
+  memories = [],
   env = process.env,
   fetchImpl = fetch,
   signal,
@@ -161,7 +165,7 @@ export async function generateCorePlan({
     ? capabilities.map((c) => typeof c === "string" ? c.trim() : (typeof c?.id === "string" ? c.id.trim() : "")).filter(Boolean)
     : [];
 
-  const messages = buildPlanningPrompt({ sourceText: cleanedSource, answers, agentContext, capabilities });
+  const messages = buildPlanningPrompt({ sourceText: cleanedSource, answers, agentContext, capabilities, memories });
   let rawText = "";
   if (typeof chatFn === "function") {
     const res = await chatFn({ messages, signal });

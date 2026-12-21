@@ -521,6 +521,7 @@ export async function handlePayRequest(method, path, body, authorization, now = 
     });
     const capabilities = Array.isArray(registry) ? registry : [];
     const agent = [...coreAgents.values()].find((a) => a && a.ownerUserId === account.user.id) ?? null;
+    const memories = memoryContext(TABLES, account.user.id, typeof input.goalId === "string" ? input.goalId : "", now);
     let generated;
     try {
       generated = await generateCorePlan({
@@ -528,6 +529,7 @@ export async function handlePayRequest(method, path, body, authorization, now = 
         answers,
         agentContext: agent ? { name: agent.name, role: agent.role } : null,
         capabilities,
+        memories,
         env: options.env ?? process.env,
         fetchImpl: options.fetchImpl ?? fetch,
         signal: options.signal,
