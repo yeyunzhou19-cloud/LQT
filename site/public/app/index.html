@@ -1341,10 +1341,12 @@
         const pc = document.querySelector("#plan-clarification")
         const ps = document.querySelector("#plan-status")
         const src = document.querySelector("#plan-source-text")
+        const genBtn = document.querySelector("#plan-generate-btn")
         if (pd) { pd.hidden = true; pd.replaceChildren() }
         if (pc) { pc.hidden = true; pc.replaceChildren() }
         if (ps) ps.textContent = ""
         if (src) src.value = ""
+        if (genBtn) genBtn.disabled = false
       }
       function makePlanField(labelText, tag, value) {
         const label = document.createElement("label")
@@ -1494,7 +1496,7 @@
             if (statusEl) statusEl.textContent = `已更新至版本 v${res.plan.revision}，请审阅后接受。`
             await renderPlanDraft(activePlanDraft)
           } finally {
-            saveBtn.disabled = false
+            if (epoch === planEpoch && reqToken === token) saveBtn.disabled = false
           }
         }
         const cancelBtn = document.createElement("button")
@@ -1559,7 +1561,7 @@
             box.hidden = true
             if (statusEl) statusEl.textContent = "计划已接受并创建目标。"
             await refreshGoals()
-          } finally { acceptBtn.disabled = false }
+          } finally { if (epoch === planEpoch && reqToken === token) acceptBtn.disabled = false }
         }
         const rejectBtn = document.createElement("button")
         rejectBtn.type = "button"
@@ -1576,7 +1578,7 @@
             activePlanDraft = null
             box.hidden = true
             if (statusEl) statusEl.textContent = "已拒绝该计划草稿。"
-          } finally { rejectBtn.disabled = false }
+          } finally { if (epoch === planEpoch && reqToken === token) rejectBtn.disabled = false }
         }
         const editBtn = document.createElement("button")
         editBtn.type = "button"
@@ -1645,7 +1647,7 @@
             if (statusEl) statusEl.textContent = "已生成计划草稿，请审阅后接受或拒绝。"
             await renderPlanDraft(activePlanDraft)
           } finally {
-            btn.disabled = false
+            if (epoch === planEpoch && reqToken === token) btn.disabled = false
           }
         }
       }

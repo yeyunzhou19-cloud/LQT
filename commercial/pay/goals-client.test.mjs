@@ -11,7 +11,7 @@ import {
   createGoal,
   editBody,
   goalCreateBody,
-  generateCorePlanRequest, loadCoreAgent, planActionRequest,
+  generateCorePlanRequest, loadCoreAgent, loadTaskBotMatches, paintBotMatch, planActionRequest,
   milestoneCreateBody,
   paintDraft,
   paintGoals,
@@ -589,4 +589,49 @@ test("app index.html inline module script parses cleanly without syntax errors",
   // Ensure inline plan editor preserves parentIndex and remaps on task deletion.
   assert.match(page, /parentIndex: t\.parentIndex/);
   assert.match(page, /row\.parentIndex -= 1/);
+});
+
+test("loadTaskBotMatches and paintBotMatch render recommendation, reasons, authorization, and capability gaps", async () => {
+  const res = await loadTaskBotMatches({
+    payOrigin: "https://pay.example.com",
+    token: "tok-1",
+    taskId: "t-1",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        match: {
+          taskId: "t-1",
+          status: "approval_required",
+          recommendedBotId: "bot-r",
+          candidates: [{ botId: "bot-r", name: "市场研究 Bot", authorization: "approval_required" }],
+          reasons: ["已启用所需技能：research", "桌面在线"],
+          missingCapabilities: [],
+        },
+      }),
+    }),
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.match.recommendedBotId, "bot-r");
+
+  const doc = documentStub();
+  const box = doc.createElement("div");
+  paintBotMatch(doc, box, res.match);
+  const text = visibleText(box);
+  assert.match(text, /推荐执行者：市场研究 Bot/);
+  assert.match(text, /已启用所需技能：research/);
+  assert.match(text, /执行权限：需要确认/);
+
+  const gapBox = doc.createElement("div");
+  paintBotMatch(doc, gapBox, {
+    status: "missing_capability",
+    recommendedBotId: null,
+    missingCapabilities: ["skill:research"],
+    reasons: ["当前没有可执行此任务的 Bot。"],
+    candidates: [],
+  });
+  const gapText = visibleText(gapBox);
+  assert.match(gapText, /缺少能力：skill:research/);
+  assert.match(gapText, /为现有 Bot 启用对应技能/);
 });

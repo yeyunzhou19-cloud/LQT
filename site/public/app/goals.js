@@ -1078,3 +1078,74 @@ export async function listPlansRequest({ fetchImpl = fetch, payOrigin, token } =
     return { ok: false, status: 0, plans: [] };
   }
 }
+
+/** Read-only query for explainable Bot capability matches on a task. Never creates grants or dispatches. */
+export async function loadTaskBotMatches({ fetchImpl = fetch, payOrigin, token, taskId }) {
+  if (!token || !taskId) return { ok: false, message: "缺少任务或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${payOrigin}/api/core-agent/tasks/${encodeURIComponent(taskId)}/bot-matches`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.match) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法获取推荐执行者。" };
+  }
+  return { ok: true, match: body.match };
+}
+
+/** Pure DOM renderer for Bot recommendations, reasons, authorization state, and capability gaps. */
+export function paintBotMatch(document, container, match) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!match || typeof match !== "object") return;
+  const box = document.createElement("div");
+  box.className = "bot-match-panel";
+  const candidates = Array.isArray(match.candidates) ? match.candidates : [];
+  const chosen = match.recommendedBotId ? candidates.find((c) => c?.botId === match.recommendedBotId) : null;
+
+  const title = document.createElement("strong");
+  if (chosen) {
+    title.textContent = `推荐执行者：${chosen.name || chosen.botId}`;
+  } else if (match.status === "missing_capability") {
+    title.textContent = "当前没有可执行此任务的 Bot。";
+  } else if (match.status === "offline") {
+    title.textContent = "匹配的 Bot 当前离线，暂不可直接派发。";
+  } else if (match.status === "blocked_dependency") {
+    title.textContent = "前置依赖任务尚未完成，暂不可派发。";
+  } else if (match.status === "unknown_side_effect") {
+    title.textContent = "任务存在未知副作用状态，禁止重复派发。";
+  } else if (match.status === "needs_selection") {
+    title.textContent = "多个 Bot 均满足要求，请选择执行者。";
+  } else {
+    title.textContent = "暂无推荐结果。";
+  }
+  box.append(title);
+
+  const reasons = Array.isArray(match.reasons) ? match.reasons : [];
+  if (reasons.length) {
+    const ul = document.createElement("ul");
+    for (const r of reasons) {
+      const li = document.createElement("li");
+      li.textContent = chosen ? `✓ ${r}` : r;
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  if (Array.isArray(match.missingCapabilities) && match.missingCapabilities.length) {
+    const gap = document.createElement("p");
+    gap.textContent = `缺少能力：${match.missingCapabilities.join("、")}。建议：为现有 Bot 启用对应技能。`;
+    box.append(gap);
+  }
+  if (chosen) {
+    const auth = document.createElement("p");
+    auth.textContent = chosen.authorization === "granted" ? "执行权限：已授权" : "执行权限：需要确认";
+    box.append(auth);
+  }
+  container.append(box);
+}
