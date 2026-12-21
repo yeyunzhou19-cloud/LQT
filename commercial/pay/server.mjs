@@ -112,6 +112,7 @@ import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, ref
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
+import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
 import { memoryContext } from "../memory.mjs";
@@ -189,7 +190,8 @@ const corePlans = new Map();
 const coreSideEffects = new Map();
 const coreObservations = new Map();
 const coreIdempotency = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreEffects, coreMemories, coreBackups, corePlans, coreSideEffects, coreObservations, coreIdempotency };
+const corePlanRequests = new Map();
+const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreEffects, coreMemories, coreBackups, corePlans, coreSideEffects, coreObservations, coreIdempotency, corePlanRequests };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -483,6 +485,48 @@ export async function handlePayRequest(method, path, body, authorization, now = 
   const account = core ? accountFor(authorization) : null;
   const listing = core && method === "GET" && (path === "/api/core-agent/notices" || path === "/api/core-agent/activity");
   if (listing && account?.user) await deliverAccountNotices(TABLES, account.user, options.mailer);
+  if (core && method === "POST" && path === "/api/core-agent/plans/generate") {
+    if (!account?.user) return { status: 401, body: { ok: false, message: "请先登录。" } };
+    const input = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+    const sourceText = typeof input.sourceText === "string" ? input.sourceText.trim() : "";
+    const requestId = typeof input.requestId === "string" ? input.requestId.trim() : "";
+    if (!sourceText) return { status: 400, body: { ok: false, message: "先写你的目标原话。" } };
+    const reqKey = requestId ? `${account.user.id}:${requestId}` : "";
+    if (reqKey && corePlanRequests.has(reqKey)) {
+      const saved = corePlanRequests.get(reqKey);
+      if (saved.sourceText !== sourceText) {
+        return { status: 409, body: { ok: false, reason: "identity_mismatch", message: "请求标识已用于其他目标内容。" } };
+      }
+      return { status: saved.status, body: { ...saved.body, idempotent: true } };
+    }
+    const agent = [...coreAgents.values()].find((a) => a && a.ownerUserId === account.user.id) ?? null;
+    const generated = await generateCorePlan({
+      sourceText,
+      answers: input.answers,
+      agentContext: agent ? { name: agent.name, role: agent.role } : null,
+      env: options.env ?? process.env,
+      fetchImpl: options.fetchImpl ?? fetch,
+      signal: options.signal,
+      chatFn: options.plannerChatFn,
+    });
+    if (!generated.ok) {
+      return { status: generated.status || 502, body: { ok: false, unavailable: Boolean(generated.unavailable), reason: generated.reason, message: generated.message } };
+    }
+    let response;
+    if (generated.kind === "clarification") {
+      response = { status: 200, body: { ok: true, kind: "clarification", questions: generated.questions } };
+    } else {
+      const created = routeCoreAgent("POST", "/api/core-agent/plans", {
+        sourceText,
+        proposal: generated.goalInput,
+        planningMeta: generated.planningMeta,
+      }, account.user, TABLES, now);
+      if (created.status !== 200 || !created.body?.plan) return created;
+      response = { status: 200, body: { ok: true, kind: "proposal", plan: created.body.plan } };
+    }
+    if (reqKey) corePlanRequests.set(reqKey, { sourceText, status: response.status, body: response.body });
+    return response;
+  }
   if (core) {
     const scheduled = await routeOrchestration(method, path, body, account, TABLES, now, { mailer: options.mailer });
     if (scheduled) {
