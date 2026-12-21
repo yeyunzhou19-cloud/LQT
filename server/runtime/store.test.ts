@@ -344,7 +344,8 @@ describe("runtime store: SIGKILL crash recovery on real SQLite", () => {
 
       // Before COMMIT: SIGKILL must leave 0 receipts and 0 progress events
       const before = spawnSync(process.execPath, ["--input-type=module", "-e", workerScript(false), dbPath]);
-      expect(before.signal).toBe("SIGKILL");
+      if (process.platform === "win32") expect(before.status).not.toBe(0);
+      else expect(before.signal).toBe("SIGKILL");
       const afterBefore = openRuntimeStore(dbPath);
       expect(afterBefore.getEvidenceReceipt("obs-sigkill-1")).toBeUndefined();
       expect(afterBefore.events("sigkill-1").filter((e) => e.detail === "evidence")).toHaveLength(0);
@@ -352,7 +353,8 @@ describe("runtime store: SIGKILL crash recovery on real SQLite", () => {
 
       // After COMMIT: SIGKILL must preserve exactly 1 receipt and 1 progress event
       const after = spawnSync(process.execPath, ["--input-type=module", "-e", workerScript(true), dbPath]);
-      expect(after.signal).toBe("SIGKILL");
+      if (process.platform === "win32") expect(after.status).not.toBe(0);
+      else expect(after.signal).toBe("SIGKILL");
       const reopened = openRuntimeStore(dbPath);
       expect(reopened.getEvidenceReceipt("obs-sigkill-1")?.observationId).toBe("obs-sigkill-1");
       expect(reopened.events("sigkill-1").filter((e) => e.detail === "evidence")).toHaveLength(1);
