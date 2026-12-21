@@ -737,6 +737,7 @@ function renderTask(document, task) {
   if (task.id) {
     const run = element(document, "div", "row");
     run.append(
+      actionButton(document, "task", task.id, "bot-matches", "推荐执行者"),
       actionButton(document, "task", task.id, "authorize", "授权"),
       actionButton(document, "task", task.id, "dispatch", "派发"),
       actionButton(document, "task", task.id, "execution", "查看执行"),

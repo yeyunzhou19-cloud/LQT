@@ -500,6 +500,26 @@
           return
         }
         if (!token) return sayGoal("请先登录。", true)
+        if (button.dataset.kind === "task" && action === "bot-matches") {
+          const taskId = button.dataset.id
+          const card = button.closest("[data-item]")
+          if (!card) return
+          const epoch = planEpoch
+          const reqToken = token
+          void holdWhile(button, async () => {
+            const res = await loadTaskBotMatches({ fetchImpl: fetch, payOrigin: ends.pay, token, taskId })
+            if (epoch !== planEpoch || reqToken !== token) return
+            if (!res.ok) return sayItem(taskId, res.message, true)
+            let slot = card.querySelector("[data-bot-match]")
+            if (!slot) {
+              slot = document.createElement("div")
+              slot.dataset.botMatch = taskId
+              card.append(slot)
+            }
+            paintBotMatch(document, slot, res.match)
+          })
+          return
+        }
         if (button.dataset.kind === "task" && (action === "dispatch" || action === "authorize" || action === "execution" || action === "stop-run" || action === "approve-run")) {
           const taskId = button.dataset.id
           void holdWhile(button, () => runCore(taskId, () => {
