@@ -982,3 +982,81 @@ export function postCoreCreateChild({ fetchImpl, payOrigin, token, goalId, kind,
   if (!path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
   return callCore(fetchImpl, payOrigin, token, "POST", path, built.body);
 }
+
+/** Request a natural-language planning clarification or Core Plan draft from Pay. */
+export async function generateCorePlanRequest({ fetchImpl = fetch, payOrigin, token, sourceText, requestId, answers } = {}) {
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  const text = typeof sourceText === "string" ? sourceText.trim() : "";
+  if (!origin || !token) return { ok: false, status: 401, message: "请先登录。" };
+  if (!text) return { ok: false, status: 400, message: "先写你的目标原话。" };
+  const body = { sourceText: text };
+  if (typeof requestId === "string" && requestId.trim()) body.requestId = requestId.trim();
+  if (answers && typeof answers === "object" && !Array.isArray(answers)) body.answers = answers;
+  let response;
+  try {
+    response = await fetchImpl(`${origin}/api/core-agent/plans/generate`, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, status: 0, unavailable: true, message: "网络错误，稍后重试" };
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    return { ok: false, status: response.status, message: "服务返回格式不对。" };
+  }
+  if (!response.ok || !data?.ok) {
+    return {
+      ok: false,
+      status: response.status,
+      unavailable: Boolean(data?.unavailable),
+      reason: typeof data?.reason === "string" ? data.reason : "",
+      message: typeof data?.message === "string" && data.message ? data.message : "暂时无法生成计划。",
+    };
+  }
+  if (data.kind === "clarification") {
+    return { ok: true, kind: "clarification", questions: Array.isArray(data.questions) ? data.questions : [] };
+  }
+  return { ok: true, kind: "proposal", plan: data.plan ?? null, idempotent: Boolean(data.idempotent) };
+}
+
+/** Edit, accept, reject, or revoke a stored Core Plan draft. */
+export async function planActionRequest({ fetchImpl = fetch, payOrigin, token, planId, action, proposal, sourceText } = {}) {
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token) return { ok: false, status: 401, message: "请先登录。" };
+  if (!planId || !action) return { ok: false, status: 400, message: "缺少计划或操作。" };
+  const payload = { action };
+  if (proposal && typeof proposal === "object") payload.proposal = proposal;
+  if (typeof sourceText === "string") payload.sourceText = sourceText;
+  let response;
+  try {
+    response = await fetchImpl(`${origin}/api/core-agent/plans/${encodeURIComponent(planId)}`, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    return { ok: false, status: 0, message: "网络错误，稍后重试" };
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    return { ok: false, status: response.status, message: "服务返回格式不对。" };
+  }
+  if (!response.ok || !data?.ok) {
+    return { ok: false, status: response.status, message: typeof data?.message === "string" ? data.message : "操作失败。" };
+  }
+  return { ok: true, plan: data.plan ?? null, goal: data.goal ?? null };
+}

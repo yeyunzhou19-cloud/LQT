@@ -168,7 +168,17 @@
         </div>
         <p class="note" id="export-note" role="status"></p>
         <div id="goal-list"></div>
-        <form id="goal-form" novalidate>
+        <section id="plan-panel" aria-label="自然语言规划" style="margin-bottom:16px;padding:12px;border:1px solid #d9d9d9;border-radius:8px;">
+            <label for="plan-source-text" style="display:block;font-weight:600;margin-bottom:6px;">告诉灵启途，你想完成什么？</label>
+            <textarea id="plan-source-text" rows="2" placeholder="例如：我想用两个月完成一个独立站的上线准备，每周只有20小时。" style="width:100%;box-sizing:border-box;"></textarea>
+            <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+              <button type="button" id="plan-generate-btn">生成计划</button>
+              <span id="plan-status" aria-live="polite"></span>
+            </div>
+            <div id="plan-clarification" hidden style="margin-top:10px;"></div>
+            <div id="plan-draft" hidden style="margin-top:10px;"></div>
+          </section>
+          <form id="goal-form" novalidate>
           <h3 class="stage-title">新建目标</h3>
           <p class="quiet">写下标题、描述和成功标准。里程碑和任务可以一起写上。任务先记在这里，还不会派发出去。</p>
           <label>标题<input name="title" maxlength="80" required autocomplete="off" /></label>
@@ -345,7 +355,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, goalCreateBody, loadCoreAgent, mergeMonotonicTree, paintDraft, paintGoals, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
+      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, loadCoreAgent, mergeMonotonicTree, paintDraft, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
@@ -1319,6 +1329,109 @@
         return true
       }
 
+      let activePlanDraft = null
+      let activePlanQuestions = []
+      async function renderPlanDraft(plan) {
+        const box = document.querySelector("#plan-draft")
+        if (!box) return
+        box.replaceChildren()
+        if (!plan || !plan.proposal) { box.hidden = true; return }
+        box.hidden = false
+        const p = plan.proposal
+        const h = document.createElement("h4")
+        h.textContent = p.title || "计划草稿"
+        const desc = document.createElement("p")
+        desc.textContent = p.description || ""
+        const crit = document.createElement("p")
+        crit.textContent = `成功标准：${p.successCriteria || ""}`
+        const ul = document.createElement("ul")
+        const metaTasks = Array.isArray(plan.planningMeta?.tasks) ? plan.planningMeta.tasks : []
+        for (const [idx, t] of (Array.isArray(p.tasks) ? p.tasks : []).entries()) {
+          const li = document.createElement("li")
+          const caps = Array.isArray(metaTasks[idx]?.requiredCapabilities) && metaTasks[idx].requiredCapabilities.length
+            ? `｜能力：${metaTasks[idx].requiredCapabilities.join("、")}` : ""
+          li.textContent = `${t.title} — 完成条件：${t.doneWhen}${caps}`
+          ul.append(li)
+        }
+        const actions = document.createElement("div")
+        actions.style.display = "flex"
+        actions.style.gap = "8px"
+        const acceptBtn = document.createElement("button")
+        acceptBtn.type = "button"
+        acceptBtn.textContent = "接受计划"
+        acceptBtn.onclick = async () => {
+          const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "accept" })
+          const statusEl = document.querySelector("#plan-status")
+          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+          activePlanDraft = null
+          box.hidden = true
+          if (statusEl) statusEl.textContent = "计划已接受并创建目标。"
+          await refreshGoals()
+        }
+        const rejectBtn = document.createElement("button")
+        rejectBtn.type = "button"
+        rejectBtn.textContent = "拒绝计划"
+        rejectBtn.onclick = async () => {
+          const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "reject" })
+          const statusEl = document.querySelector("#plan-status")
+          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+          activePlanDraft = null
+          box.hidden = true
+          if (statusEl) statusEl.textContent = "已拒绝该计划草稿。"
+        }
+        actions.append(acceptBtn, rejectBtn)
+        box.append(h, desc, crit, ul, actions)
+      }
+      function bindPlanGenerator() {
+        const btn = document.querySelector("#plan-generate-btn")
+        if (!btn) return
+        btn.onclick = async () => {
+          const srcEl = document.querySelector("#plan-source-text")
+          const statusEl = document.querySelector("#plan-status")
+          const clarEl = document.querySelector("#plan-clarification")
+          const sourceText = srcEl ? srcEl.value.trim() : ""
+          const answers = {}
+          if (clarEl) {
+            for (const input of clarEl.querySelectorAll("input[data-key]")) {
+              if (input.value.trim()) answers[input.dataset.key] = input.value.trim()
+            }
+          }
+          if (statusEl) statusEl.textContent = "正在生成计划..."
+          const res = await generateCorePlanRequest({
+            fetchImpl: fetch, payOrigin: ends.pay, token, sourceText,
+            requestId: (globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}`),
+            answers,
+          })
+          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+          if (res.kind === "clarification") {
+            activePlanQuestions = res.questions
+            if (clarEl) {
+              clarEl.replaceChildren()
+              clarEl.hidden = false
+              for (const q of activePlanQuestions) {
+                const label = document.createElement("label")
+                label.style.display = "block"
+                label.style.marginBottom = "6px"
+                label.textContent = q.question
+                const input = document.createElement("input")
+                input.type = "text"
+                input.dataset.key = q.key
+                input.style.display = "block"
+                input.style.width = "100%"
+                label.append(input)
+                clarEl.append(label)
+              }
+            }
+            if (statusEl) statusEl.textContent = "请先补充以下关键信息后再点击生成计划。"
+            return
+          }
+          if (clarEl) { clarEl.hidden = true; clarEl.replaceChildren() }
+          activePlanDraft = res.plan
+          if (statusEl) statusEl.textContent = "已生成计划草稿，请审阅后接受或拒绝。"
+          await renderPlanDraft(activePlanDraft)
+        }
+      }
+      bindPlanGenerator()
       async function refreshGoals() {
         if (!token) return false
         const result = await loadCoreAgent({ fetchImpl: fetch, payOrigin: ends.pay, token })

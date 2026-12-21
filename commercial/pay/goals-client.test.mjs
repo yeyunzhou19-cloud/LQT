@@ -10,7 +10,7 @@ import {
   createGoal,
   editBody,
   goalCreateBody,
-  loadCoreAgent,
+  generateCorePlanRequest, loadCoreAgent, planActionRequest,
   milestoneCreateBody,
   paintDraft,
   paintGoals,
@@ -508,4 +508,62 @@ test("the page can authorize work and then dispatch, and a nod is not a grant", 
   });
   assert.match(visibleText(list), /等待已配对桌面回写执行证据/);
   assert.ok(buttons(list).includes("task:authorize"));
+});
+
+test("generateCorePlanRequest handles clarification, draft creation, and unavailable 503", async () => {
+  const clar = await generateCorePlanRequest({
+    payOrigin: "https://pay.example.com",
+    token: "tok-1",
+    sourceText: "帮我建站",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, kind: "clarification", questions: [{ key: "market", question: "面向哪个市场？" }] }),
+    }),
+  });
+  assert.equal(clar.ok, true);
+  assert.equal(clar.kind, "clarification");
+  assert.equal(clar.questions.length, 1);
+
+  const draft = await generateCorePlanRequest({
+    payOrigin: "https://pay.example.com",
+    token: "tok-1",
+    sourceText: "两个月上线独立站",
+    requestId: "req-1",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, kind: "proposal", plan: { id: "p-1", status: "draft", revision: 1 } }),
+    }),
+  });
+  assert.equal(draft.ok, true);
+  assert.equal(draft.kind, "proposal");
+  assert.equal(draft.plan.status, "draft");
+
+  const down = await generateCorePlanRequest({
+    payOrigin: "https://pay.example.com",
+    token: "tok-1",
+    sourceText: "两个月上线独立站",
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({ ok: false, unavailable: true, message: "规划模型服务暂不可用" }),
+    }),
+  });
+  assert.equal(down.ok, false);
+  assert.equal(down.unavailable, true);
+
+  const accepted = await planActionRequest({
+    payOrigin: "https://pay.example.com",
+    token: "tok-1",
+    planId: "p-1",
+    action: "accept",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, plan: { id: "p-1", status: "accepted" }, goal: { id: "g-1" } }),
+    }),
+  });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.goal.id, "g-1");
 });
