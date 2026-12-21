@@ -112,12 +112,11 @@ import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, ref
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
-import { buildRegistry } from "../capability-registry.mjs";
 import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
 import { memoryContext } from "../memory.mjs";
-import { recoverInterrupted, routeOrchestration, setHostedCall } from "../orchestration.mjs";
+import { recoverInterrupted, registryFor, routeOrchestration, setHostedCall } from "../orchestration.mjs";
 import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
@@ -212,6 +211,9 @@ function applyPayState(saved) {
   }
   for (const task of tasks.values()) Object.assign(task, { title: taskTitle(task.kind), body: "" });
   clearTaskExecutors(coreTasks);
+  for (const [key, req] of [...corePlanRequests.entries()]) {
+    if (req?.status === "in_progress") corePlanRequests.delete(key);
+  }
   recoverInterrupted(TABLES);
 }
 
@@ -512,12 +514,12 @@ export async function handlePayRequest(method, path, body, authorization, now = 
       return { status: saved.httpStatus, body: { ...saved.body, idempotent: true } };
     }
     if (reqKey) {
-      corePlanRequests.set(reqKey, { status: "in_progress", sourceText, answersKey });
+      corePlanRequests.set(reqKey, { status: "in_progress", sourceText, answersKey, startedAt: now });
     }
-    const desktopPaired = [...desktops.values()].some((d) => d && d.accountId === account.user.id && !d.revokedAt);
-    const inventory = coreInventories.get(account.user.id) ?? null;
-    const registry = buildRegistry({ desktopPaired, inventory, hostedReady: Boolean(lk666Key(options.env ?? process.env)) });
-    const capabilities = (registry?.capabilities || []).map((c) => c.id).filter(Boolean);
+    const registry = registryFor(TABLES, account.user.id, now, {
+      hostedReady: Boolean(lk666Key(options.env ?? process.env)),
+    });
+    const capabilities = Array.isArray(registry) ? registry.map((c) => c.id).filter(Boolean) : [];
     const agent = [...coreAgents.values()].find((a) => a && a.ownerUserId === account.user.id) ?? null;
     let generated;
     try {

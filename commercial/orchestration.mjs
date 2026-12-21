@@ -133,7 +133,7 @@ function desktopPaired(tables, userId) {
 
 const BOT_INVENTORY_TTL_MS = 45_000;
 
-function registryFor(tables, userId, now = Date.now()) {
+export function registryFor(tables, userId, now = Date.now(), opts = {}) {
   const inventory = tables.coreInventories?.get(userId) ?? {};
   const bots = new Map();
   const botDesktops = new Map();
@@ -154,7 +154,7 @@ function registryFor(tables, userId, now = Date.now()) {
     localExecution: tables.localExecutions?.get(userId) ?? null,
     inventory: { ...inventory, bots: [...bots.values()] },
     botDesktops,
-    hostedReady: hostedReadyNow(),
+    hostedReady: opts.hostedReady === undefined ? hostedReadyNow() : Boolean(opts.hostedReady),
   });
 }
 

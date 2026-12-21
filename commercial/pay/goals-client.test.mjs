@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -566,4 +567,20 @@ test("generateCorePlanRequest handles clarification, draft creation, and unavail
   });
   assert.equal(accepted.ok, true);
   assert.equal(accepted.goal.id, "g-1");
+});
+
+test("app index.html inline module script parses cleanly without syntax errors", () => {
+  const page = readFileSync(new URL("../../site/public/app/index.html", import.meta.url), "utf8");
+  const modules = [...page.matchAll(/<script[^>]*type="module"[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.ok(modules.length > 0, "expected at least one inline module script");
+  for (const [idx, match] of modules.entries()) {
+    const code = match[1];
+    assert.doesNotThrow(
+      () => execFileSync(process.execPath, ["--input-type=module", "--check"], { input: code, stdio: "pipe" }),
+      `inline module script #${idx + 1} failed syntax check`,
+    );
+  }
+  // Ensure plan draft matches metadata by real task index rather than array position.
+  assert.match(page, /metaTasks\.find\(\(m\) => m && m\.index === idx\)/);
+  assert.equal(page.includes("globalThis.prompt?.("), false);
 });

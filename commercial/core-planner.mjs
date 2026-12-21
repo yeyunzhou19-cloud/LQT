@@ -115,20 +115,7 @@ export function validatePlanningProposal(proposal, { allowedCapabilities } = {})
     };
   }
   if (Array.isArray(allowedCapabilities)) {
-    const allowedSet = new Set(allowedCapabilities);
-    // Always reject unknown bot:<id> executor references or capabilities outside the account registry.
-    const capCheck = allowedCapabilities.length
-      ? validateCapabilityReferences(proposal.tasks, allowedCapabilities)
-      : (() => {
-          for (let i = 0; i < proposal.tasks.length; i += 1) {
-            for (const cap of proposal.tasks[i].requiredCapabilities || []) {
-              if (typeof cap === "string" && cap.startsWith("bot:") && !allowedSet.has(cap)) {
-                return { ok: false, reason: "unknown_capability", index: i, capability: cap };
-              }
-            }
-          }
-          return { ok: true };
-        })();
+    const capCheck = validateCapabilityReferences(proposal.tasks, allowedCapabilities);
     if (!capCheck.ok) {
       return {
         ok: false,

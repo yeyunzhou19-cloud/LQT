@@ -1331,6 +1331,157 @@
 
       let activePlanDraft = null
       let activePlanQuestions = []
+      function makePlanField(labelText, tag, value) {
+        const label = document.createElement("label")
+        label.style.display = "block"
+        label.style.marginBottom = "6px"
+        label.textContent = labelText
+        const el = document.createElement(tag)
+        if (tag === "input") el.type = "text"
+        if (tag === "textarea") el.rows = 2
+        el.value = value || ""
+        el.style.display = "block"
+        el.style.width = "100%"
+        label.append(el)
+        return { label, el }
+      }
+      function renderPlanEditor(box, plan) {
+        box.replaceChildren()
+        const p = plan.proposal
+        const form = document.createElement("div")
+        const heading = document.createElement("h4")
+        heading.textContent = `修改计划（当前 v${plan.revision || 1}）`
+        const titleField = makePlanField("目标名称", "input", p.title)
+        const descField = makePlanField("目标描述", "textarea", p.description)
+        const critField = makePlanField("成功标准", "textarea", p.successCriteria)
+
+        const msHeading = document.createElement("p")
+        msHeading.textContent = "里程碑"
+        const msList = document.createElement("div")
+        const msDraft = (Array.isArray(p.milestones) ? p.milestones : []).map((m) => ({ title: m?.title || "" }))
+        const renderMsRows = () => {
+          msList.replaceChildren()
+          msDraft.forEach((m, i) => {
+            const row = document.createElement("div")
+            row.style.display = "flex"
+            row.style.gap = "6px"
+            row.style.marginBottom = "4px"
+            const input = document.createElement("input")
+            input.type = "text"
+            input.value = m.title
+            input.style.flex = "1"
+            input.oninput = () => { m.title = input.value }
+            const rm = document.createElement("button")
+            rm.type = "button"
+            rm.textContent = "删除"
+            rm.onclick = () => { msDraft.splice(i, 1); renderMsRows() }
+            row.append(input, rm)
+            msList.append(row)
+          })
+        }
+        renderMsRows()
+        const addMsBtn = document.createElement("button")
+        addMsBtn.type = "button"
+        addMsBtn.textContent = "添加里程碑"
+        addMsBtn.onclick = () => { msDraft.push({ title: "" }); renderMsRows() }
+
+        const taskHeading = document.createElement("p")
+        taskHeading.textContent = "拆分任务"
+        const taskList = document.createElement("div")
+        const taskDraft = (Array.isArray(p.tasks) ? p.tasks : []).map((t) => ({
+          title: t?.title || "",
+          brief: t?.brief || "",
+          doneWhen: t?.doneWhen || "",
+          ...(t?.parentIndex !== undefined ? { parentIndex: t.parentIndex } : {}),
+          ...(t?.milestoneIndex !== undefined ? { milestoneIndex: t.milestoneIndex } : {}),
+        }))
+        const renderTaskRows = () => {
+          taskList.replaceChildren()
+          taskDraft.forEach((t, i) => {
+            const card = document.createElement("div")
+            card.style.border = "1px solid #ddd"
+            card.style.padding = "6px"
+            card.style.marginBottom = "6px"
+            const tTitle = makePlanField(`任务 #${i + 1} 标题`, "input", t.title)
+            tTitle.el.oninput = () => { t.title = tTitle.el.value }
+            const tBrief = makePlanField("任务说明", "textarea", t.brief)
+            tBrief.el.oninput = () => { t.brief = tBrief.el.value }
+            const tDone = makePlanField("完成条件", "input", t.doneWhen)
+            tDone.el.oninput = () => { t.doneWhen = tDone.el.value }
+            const rm = document.createElement("button")
+            rm.type = "button"
+            rm.textContent = "删除任务"
+            rm.disabled = taskDraft.length <= 1
+            rm.onclick = () => {
+              if (taskDraft.length <= 1) return
+              taskDraft.splice(i, 1)
+              renderTaskRows()
+            }
+            card.append(tTitle.label, tBrief.label, tDone.label, rm)
+            taskList.append(card)
+          })
+        }
+        renderTaskRows()
+
+        const actions = document.createElement("div")
+        actions.style.display = "flex"
+        actions.style.gap = "8px"
+        actions.style.marginTop = "8px"
+        const saveBtn = document.createElement("button")
+        saveBtn.type = "button"
+        saveBtn.textContent = "保存修改"
+        saveBtn.onclick = async () => {
+          const statusEl = document.querySelector("#plan-status")
+          const milestones = msDraft
+            .map((m, idx) => ({ title: m.title.trim(), order: idx }))
+            .filter((m) => m.title)
+          const tasks = taskDraft.map((t) => ({
+            title: t.title.trim(),
+            brief: t.brief.trim(),
+            doneWhen: t.doneWhen.trim(),
+            ...(Number.isInteger(t.milestoneIndex) && t.milestoneIndex < milestones.length ? { milestoneIndex: t.milestoneIndex } : {}),
+          }))
+          if (!titleField.el.value.trim() || !descField.el.value.trim() || !critField.el.value.trim()) {
+            if (statusEl) statusEl.textContent = "目标名称、描述和成功标准不能为空。"
+            return
+          }
+          if (!tasks.length || tasks.some((t) => !t.title || !t.brief || !t.doneWhen)) {
+            if (statusEl) statusEl.textContent = "请至少保留一个完整任务（标题、说明、完成条件）。"
+            return
+          }
+          saveBtn.disabled = true
+          try {
+            const res = await planActionRequest({
+              fetchImpl: fetch,
+              payOrigin: ends.pay,
+              token,
+              planId: plan.id,
+              action: "edit",
+              proposal: {
+                ...p,
+                title: titleField.el.value.trim(),
+                description: descField.el.value.trim(),
+                successCriteria: critField.el.value.trim(),
+                milestones,
+                tasks,
+              },
+            })
+            if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+            activePlanDraft = res.plan
+            if (statusEl) statusEl.textContent = `已更新至版本 v${res.plan.revision}，请审阅后接受。`
+            await renderPlanDraft(activePlanDraft)
+          } finally {
+            saveBtn.disabled = false
+          }
+        }
+        const cancelBtn = document.createElement("button")
+        cancelBtn.type = "button"
+        cancelBtn.textContent = "取消"
+        cancelBtn.onclick = () => { renderPlanDraft(plan) }
+        actions.append(saveBtn, cancelBtn)
+        form.append(heading, titleField.label, descField.label, critField.label, msHeading, msList, addMsBtn, taskHeading, taskList, actions)
+        box.append(form)
+      }
       async function renderPlanDraft(plan) {
         const box = document.querySelector("#plan-draft")
         if (!box) return
@@ -1351,13 +1502,17 @@
 
         const ul = document.createElement("ul")
         const metaTasks = Array.isArray(plan.planningMeta?.tasks) ? plan.planningMeta.tasks : []
-        for (const [idx, t] of (Array.isArray(p.tasks) ? p.tasks : []).entries()) {
+        const taskRows = Array.isArray(p.tasks) ? p.tasks : []
+        for (const [idx, t] of taskRows.entries()) {
           const li = document.createElement("li")
-          const meta = metaTasks[idx] || {}
+          const meta = metaTasks.find((m) => m && m.index === idx) || {}
           const caps = Array.isArray(meta.requiredCapabilities) && meta.requiredCapabilities.length
             ? `｜能力：${meta.requiredCapabilities.join("、")}` : ""
-          const deps = Array.isArray(meta.dependsOn) && meta.dependsOn.length
-            ? `｜依赖：${meta.dependsOn.map((d) => `#${d + 1}`).join("、")}` : ""
+          const validDeps = Array.isArray(meta.dependsOn)
+            ? meta.dependsOn.filter((d) => Number.isInteger(d) && d >= 0 && d < taskRows.length && d !== idx)
+            : []
+          const deps = validDeps.length
+            ? `｜依赖：${validDeps.map((d) => `#${d + 1}`).join("、")}` : ""
           const why = meta.rationale ? `｜说明：${meta.rationale}` : ""
           li.textContent = `${t.title}（${t.brief || ""}）— 完成条件：${t.doneWhen}${caps}${deps}${why}`
           ul.append(li)
@@ -1369,42 +1524,35 @@
         acceptBtn.type = "button"
         acceptBtn.textContent = "接受计划"
         acceptBtn.onclick = async () => {
-          const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "accept", expectedRevision: plan.revision })
-          const statusEl = document.querySelector("#plan-status")
-          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
-          activePlanDraft = null
-          box.hidden = true
-          if (statusEl) statusEl.textContent = "计划已接受并创建目标。"
-          await refreshGoals()
+          acceptBtn.disabled = true
+          try {
+            const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "accept", expectedRevision: plan.revision })
+            const statusEl = document.querySelector("#plan-status")
+            if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+            activePlanDraft = null
+            box.hidden = true
+            if (statusEl) statusEl.textContent = "计划已接受并创建目标。"
+            await refreshGoals()
+          } finally { acceptBtn.disabled = false }
         }
         const rejectBtn = document.createElement("button")
         rejectBtn.type = "button"
         rejectBtn.textContent = "拒绝计划"
         rejectBtn.onclick = async () => {
-          const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "reject" })
-          const statusEl = document.querySelector("#plan-status")
-          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
-          activePlanDraft = null
-          box.hidden = true
-          if (statusEl) statusEl.textContent = "已拒绝该计划草稿。"
+          rejectBtn.disabled = true
+          try {
+            const res = await planActionRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id, action: "reject" })
+            const statusEl = document.querySelector("#plan-status")
+            if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+            activePlanDraft = null
+            box.hidden = true
+            if (statusEl) statusEl.textContent = "已拒绝该计划草稿。"
+          } finally { rejectBtn.disabled = false }
         }
         const editBtn = document.createElement("button")
         editBtn.type = "button"
         editBtn.textContent = "修改计划"
-        editBtn.onclick = async () => {
-          const nextTitle = globalThis.prompt?.("修改目标名称：", p.title || "")
-          if (!nextTitle || !nextTitle.trim()) return
-          const res = await planActionRequest({
-            fetchImpl: fetch, payOrigin: ends.pay, token, planId: plan.id,
-            action: "edit", proposal: { ...p, title: nextTitle.trim() },
-          })
-          const statusEl = document.querySelector("#plan-status")
-          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
-          activePlanDraft = res.plan
-          if (statusEl) statusEl.textContent = `已更新至版本 v${res.plan.revision}，请审阅后接受。`
-          await renderPlanDraft(activePlanDraft)
-          } finally { btn.disabled = false }
-        }
+        editBtn.onclick = () => { renderPlanEditor(box, plan) }
         const regenBtn = document.createElement("button")
         regenBtn.type = "button"
         regenBtn.textContent = "重新生成"
@@ -1431,39 +1579,42 @@
           }
           btn.disabled = true
           try {
-          if (statusEl) statusEl.textContent = "正在生成计划..."
-          const res = await generateCorePlanRequest({
-            fetchImpl: fetch, payOrigin: ends.pay, token, sourceText,
-            requestId: (globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}`),
-            answers,
-          })
-          if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
-          if (res.kind === "clarification") {
-            activePlanQuestions = res.questions
-            if (clarEl) {
-              clarEl.replaceChildren()
-              clarEl.hidden = false
-              for (const q of activePlanQuestions) {
-                const label = document.createElement("label")
-                label.style.display = "block"
-                label.style.marginBottom = "6px"
-                label.textContent = q.question
-                const input = document.createElement("input")
-                input.type = "text"
-                input.dataset.key = q.key
-                input.style.display = "block"
-                input.style.width = "100%"
-                label.append(input)
-                clarEl.append(label)
+            if (statusEl) statusEl.textContent = "正在生成计划..."
+            const res = await generateCorePlanRequest({
+              fetchImpl: fetch, payOrigin: ends.pay, token, sourceText,
+              requestId: (globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}`),
+              answers,
+            })
+            if (!res.ok) { if (statusEl) statusEl.textContent = res.message; return }
+            if (res.kind === "clarification") {
+              activePlanQuestions = res.questions
+              if (clarEl) {
+                clarEl.replaceChildren()
+                clarEl.hidden = false
+                for (const q of activePlanQuestions) {
+                  const label = document.createElement("label")
+                  label.style.display = "block"
+                  label.style.marginBottom = "6px"
+                  label.textContent = q.question
+                  const input = document.createElement("input")
+                  input.type = "text"
+                  input.dataset.key = q.key
+                  input.style.display = "block"
+                  input.style.width = "100%"
+                  label.append(input)
+                  clarEl.append(label)
+                }
               }
+              if (statusEl) statusEl.textContent = "请先补充以下关键信息后再点击生成计划。"
+              return
             }
-            if (statusEl) statusEl.textContent = "请先补充以下关键信息后再点击生成计划。"
-            return
+            if (clarEl) { clarEl.hidden = true; clarEl.replaceChildren() }
+            activePlanDraft = res.plan
+            if (statusEl) statusEl.textContent = "已生成计划草稿，请审阅后接受或拒绝。"
+            await renderPlanDraft(activePlanDraft)
+          } finally {
+            btn.disabled = false
           }
-          if (clarEl) { clarEl.hidden = true; clarEl.replaceChildren() }
-          activePlanDraft = res.plan
-          if (statusEl) statusEl.textContent = "已生成计划草稿，请审阅后接受或拒绝。"
-          await renderPlanDraft(activePlanDraft)
         }
       }
       bindPlanGenerator()
