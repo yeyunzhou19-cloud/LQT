@@ -60,6 +60,10 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+function turnKey(task: AwaitingTask): string {
+  return task.botId ? `${task.taskId}:${task.assignmentId.toLowerCase()}` : task.taskId;
+}
+
 function awaitingFrom(payload: unknown): AwaitingTask[] {
   const goals = record(record(payload)?.coreAgent)?.goals;
   const tasks: AwaitingTask[] = [];
@@ -203,12 +207,12 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
     await syncBotInventory(host, transport);
     const tasks = awaitingFrom(await readJson(fetchImpl, origin, token, "/api/core-agent"));
     if (host.stopped) return 0;
-    const waiting = new Set(tasks.map((task) => task.taskId));
+    const waiting = new Set(tasks.map(turnKey));
     for (const id of host.opened) if (!waiting.has(id)) host.opened.delete(id);
     const grants = grantsFrom(await readJson(fetchImpl, origin, token, "/api/core-agent/grants"));
     let opened = 0;
     for (const task of tasks) {
-      if (host.stopped || !task.text || host.opened.has(task.taskId)) continue;
+      if (host.stopped || !task.text || host.opened.has(turnKey(task))) continue;
       const still = awaitingFrom(await readJson(fetchImpl, origin, token, "/api/core-agent"));
       if (host.stopped || desktopSessionToken(host.token()) !== token) break;
       if (!still.some((row) => row.taskId === task.taskId
@@ -223,7 +227,7 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
         approvalMode = claimed.approvalMode;
         if (host.stopped || desktopSessionToken(host.token()) !== token || !botPresent()) continue;
       }
-      host.opened.add(task.taskId);
+      host.opened.add(turnKey(task));
       opened += 1;
       const integrations = host.integrations?.();
       try {
@@ -239,7 +243,7 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
         });
         if (!task.botId) await reportDesktopTurn(transport, task.taskId, "opened");
       } catch {
-        host.opened.delete(task.taskId);
+        host.opened.delete(turnKey(task));
         await reportDesktopTurn(transport, task.taskId, "failed", task.botId ? task.assignmentId : undefined);
       }
     }

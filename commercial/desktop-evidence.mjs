@@ -331,8 +331,8 @@ function skipped(action) {
   return null;
 }
 
-function remembered(taskId, fingerprint) {
-  const prior = ledger.get(taskId);
+function remembered(receiptKey, fingerprint) {
+  const prior = ledger.get(receiptKey);
   if (!prior) return null;
   if (prior.stop === "done" || prior.stop === "refuse") return { ok: prior.stop === "done", sent: false, status: prior.status || 0, reason: prior.stop, message: prior.message || "" };
   if (prior.fingerprint === fingerprint && (prior.stop === "thin" || prior.stop === "budget")) {
@@ -371,7 +371,8 @@ async function sendEvidence(input, taskId) {
   const threadId = typeof input.threadId === "string" && input.threadId && input.threadId.length <= 200 ? input.threadId : "";
   if (threadId) body.threadId = threadId;
   const fingerprint = JSON.stringify(body);
-  const prior = remembered(taskId, fingerprint);
+  const receiptKey = assignmentId ? `${taskId}:${assignmentId}` : taskId;
+  const prior = remembered(receiptKey, fingerprint);
   if (prior) return prior;
   let last = { ok: false, sent: false, reason: "network", message: "网络错误，稍后重试" };
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
@@ -389,21 +390,21 @@ async function sendEvidence(input, taskId) {
     }
     if (result.status === 401 || result.status === 403 || result.status === 400 || result.status === 404 || result.status === 409) {
       const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message };
-      ledger.set(taskId, { fingerprint, stop: "refuse", status: result.status, message });
+      ledger.set(receiptKey, { fingerprint, stop: "refuse", status: result.status, message });
       return saved;
     }
     if (result.status === 200) {
       const performed = result.payload?.performed === true;
       const stop = performed ? "done" : "thin";
       const saved = { ok: performed, sent: true, status: 200, reason: stop, message: message || (performed ? "这一步已经完成。" : "执行证据不足，这一步不能完成。") };
-      ledger.set(taskId, { fingerprint, stop, status: 200, message: saved.message });
+      ledger.set(receiptKey, { fingerprint, stop, status: 200, message: saved.message });
       return saved;
     }
     const saved = { ok: false, sent: true, status: result.status, reason: "refuse", message };
-    ledger.set(taskId, { fingerprint, stop: "refuse", status: result.status, message });
+    ledger.set(receiptKey, { fingerprint, stop: "refuse", status: result.status, message });
     return saved;
   }
-  ledger.set(taskId, { fingerprint, stop: "budget", status: last.status || 0, message: "网络错误，稍后重试" });
+  ledger.set(receiptKey, { fingerprint, stop: "budget", status: last.status || 0, message: "网络错误，稍后重试" });
   return last;
 }
 
