@@ -19,6 +19,7 @@ import { buildRegistry, contractRisk, findCapability, sanitizeInventory } from "
 import { companyTaskTurnAllowed } from "./desktop-evidence.mjs";
 import { routeCoreAgent } from "./core-agent.mjs";
 import { matchTaskBots } from "./core-bot-matcher.mjs";
+import { buildExecutionPlan } from "./core-dependency-plan.mjs";
 import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
 import { aggregateSideEffectStatus, claimOnce, applyTaskTransition, confirmObservation, currentStateVersion, recordSideEffect, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
@@ -1876,7 +1877,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
     || path === "/api/core-agent/decisions"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
-    || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up)$/.test(path)
+    || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up|execution-plan)$/.test(path)
     || /^\/api\/core-agent\/goals\/[^/]+\/follow-up\/reconcile$/.test(path)
     || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn|bot-matches)$/.test(path);
   if (!handled) return null;
@@ -1922,6 +1923,18 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "POST" && decide) return decideGoalNext(account, tables, pathId(decide[1]), input, now);
   const followUpReconcile = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up\/reconcile$/);
   if (method === "POST" && followUpReconcile) return reconcileFollowUpGoal(account, tables, pathId(followUpReconcile[1]), now);
+  const execPlan = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/execution-plan$/);
+  if (method === "GET" && execPlan) {
+    const goalId = UUID.test(pathId(execPlan[1])) ? pathId(execPlan[1]).toLowerCase() : "";
+    const goal = goalId ? tables.goals?.get(goalId) : null;
+    if (!goal || goal.retainUntil || goal.ownerUserId !== account.user.id) return fail(404, "没有这个目标。");
+    const tasks = [...(tables.coreTasks?.values?.() ?? [])].filter((t) => t && !t.retainUntil && t.goalId === goal.id && t.ownerUserId === account.user.id);
+    const unknownIds = new Set();
+    for (const row of tables.coreSideEffects?.values?.() ?? []) {
+      if (row?.ownerUserId === account.user.id && row?.status === "unknown" && row?.taskId) unknownIds.add(row.taskId);
+    }
+    return { status: 200, body: { ok: true, goalId: goal.id, plan: buildExecutionPlan(tasks, { unknownSideEffectTaskIds: unknownIds }) } };
+  }
   const followUp = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up$/);
   if (method === "GET" && followUp) return followUpGoal(account, tables, pathId(followUp[1]), now);
   const taskRoute = path.match(/^\/api\/core-agent\/tasks\/([^/]+)\/(dispatch|execution|cancel|approve|evidence|desktop-turn|bot-matches)$/);
