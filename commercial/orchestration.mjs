@@ -1274,7 +1274,9 @@ export function recoverInterrupted(tables, now = Date.now()) {
 
 function noteDesktopTurn(account, tables, taskId, body, now) {
   if (account.surface !== "desktop") return fail(403, DESKTOP_ONLY);
-  const event = body?.event === "opened" ? "turn_opened" : body?.event === "failed" ? "turn_failed" : "";
+  const checking = body?.event === "check";
+  const reserving = body?.event === "reserve";
+  const event = checking || reserving || body?.event === "opened" ? "turn_opened" : body?.event === "failed" ? "turn_failed" : "";
   if (!event) return fail(400, NOT_NOW);
   const task = taskOf(tables, account.user.id, taskId);
   if (!task) return fail(404, "没有这个任务。");
@@ -1284,13 +1286,31 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
   const capability = findCapability(registryFor(tables, account.user.id, now), issued.capabilityId);
   const declared = capability?.actions.find((row) => row.name === issued.action);
   if (!declared || declared.executor !== "runtime" || !companyTaskTurnAllowed(issued.action)) return fail(409, NOT_NOW);
+  if ((checking || reserving) && capability.kind !== "bot") return fail(409, NOT_NOW);
   let approvalMode;
   if (capability.kind === "bot") {
     if (issued.botDesktopId !== account.desktopId || capability.desktopId !== account.desktopId
       || body.assignmentId !== issued.runtimeAssignmentId) return fail(409, NOT_NOW);
     if (event === "turn_opened") {
       const grant = matchingGrant(tables.coreGrants, account.user.id, issued.capabilityId, issued.action, issued.resourceScope, now);
-      if (issued.botTurnClaimed || capability.availability !== "available" || !grant) return fail(409, NOT_NOW);
+      if (capability.availability !== "available" || !grant) return fail(409, NOT_NOW);
+      if (checking) {
+        if (!issued.botClaimId || issued.botClaimId !== body.claimId ||
+            (!issued.botTurnClaimed && !(issued.botClaimUntil > now)) ||
+            issued.botClaimMode !== grant.decisionMode) return fail(409, NOT_NOW);
+        // Once tools can mount, never automatically replay this assignment.
+        if (issued.botTurnClaimed) return { status: 200, body: { checked: true, approvalMode: grant.decisionMode } };
+      } else if (issued.botTurnClaimed || issued.botClaimUntil > now) {
+        return fail(409, NOT_NOW);
+      }
+      if (reserving) {
+        if (typeof body.claimId !== "string" || !/^[a-f0-9-]{36}$/i.test(body.claimId)) return fail(400, NOT_NOW);
+        issued.botClaimId = body.claimId;
+        issued.botClaimUntil = now + 60000;
+        issued.botClaimMode = grant.decisionMode;
+        return { status: 200, body: { reserved: true, approvalMode: grant.decisionMode } };
+      }
+      if (!checking) delete issued.botClaimId;
       issued.botTurnClaimed = true;
       approvalMode = grant.decisionMode;
     }
@@ -1305,7 +1325,7 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
   }, now);
   return {
     status: 200,
-    body: { ok: true, performed: false, event, ...(approvalMode ? { approvalMode } : {}), task: taskBody(tables, account, task, now) },
+    body: { ok: true, performed: false, event, ...(checking ? { checked: true } : {}), ...(approvalMode ? { approvalMode } : {}), task: taskBody(tables, account, task, now) },
   };
 }
 

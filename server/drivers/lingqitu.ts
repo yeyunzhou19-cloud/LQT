@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { parseToolScope } from "../../shared/tool-scope.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
@@ -294,9 +296,23 @@ function botTurn(input: SendTurnInput, instanceId: string): SendTurnInput {
   const requested = input.approvalMode ?? "ask";
   const ceiling = approvalModeFor(bot);
   const approvalMode = levelWithin(requested, ceiling) ? requested : ceiling === "custom" ? "ask" : ceiling;
+  const parsed = parseToolScope(bot.toolScope);
+  if (!parsed.ok) throw new Error("Invalid Bot tool scope.");
   const custom = desktopBotTools(bot);
+  const snapshot = structuredClone({ scope: parsed.scope, custom, ceiling, model: bot.modelSelection.model });
   return {
     ...input,
+    toolScope: parsed.scope,
+    async checkDesktopTools() {
+      await input.checkDesktopTools?.();
+      const current = botsForInstance(instanceId).find(row => row.id === input.botId);
+      if (!current) throw new Error("Bot no longer available.");
+      const live = parseToolScope(current.toolScope);
+      if (!live.ok || !isDeepStrictEqual(snapshot, { scope: live.scope, custom: desktopBotTools(current),
+        ceiling: approvalModeFor(current), model: current.modelSelection.model })) {
+        throw new Error("Bot tool settings changed. Reopen the task.");
+      }
+    },
     approvalMode,
     model: bot.modelSelection.model,
     system: [bot.name, bot.title, bot.description, bot.soul].filter(Boolean).join("\n"),
@@ -324,6 +340,7 @@ export async function startPairedDesktopRuntime(
     integrations: deps.integrations,
     cwd: deps.cwd,
     bots: deps.bots,
+    guardedBotTurns: true,
     sendTurn: (turn) => {
       const prepared = turn.botId && deps.prepareBotTurn ? deps.prepareBotTurn(turn) : turn;
       deps.observeTurn?.(prepared);

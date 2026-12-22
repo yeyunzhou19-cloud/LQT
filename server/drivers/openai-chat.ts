@@ -605,6 +605,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (!parsed.ok) throw new Error(parsed.error);
         const scope = parsed.scope;
         const toolsOff = options.tools === false || options.toolUse?.(model) === false;
+        if (turn.checkDesktopTools) await turn.checkDesktopTools();
+        abort.signal.throwIfAborted();
         tools = await mountChatTools(toolsOff ? undefined : turn.integrations, abort.signal, options.computerUse, scope, turn.mcpCallTimeoutMs,
           toolSchemaProfileFor({ url: options.apiUrl, model }), turn.cwd ?? turn.toolResultFolder, safeText, chatToolLimitFor(options.apiUrl, model));
         noteToolBudget(turn.botId, tools.budget);
@@ -840,6 +842,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 });
                 started = true;
                 if (allowed) {
+                  if (turn.checkDesktopTools) await turn.checkDesktopTools();
+                  abort.signal.throwIfAborted();
                   result = await tools.execute(call.function.name, args as Record<string, unknown>, abort.signal);
                   if (result.ok) options.onObservedFiles?.(turn.threadId, title, args as Record<string, unknown>);
                   if (result.images?.length && !seesImages(turn)) {

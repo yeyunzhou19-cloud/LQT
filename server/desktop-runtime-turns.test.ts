@@ -517,6 +517,7 @@ it("reports the desktop's bots and opens a bot-dispatched task on that bot's own
     token: () => desktopToken,
     payOrigin: ORIGIN,
     fetchImpl,
+    guardedBotTurns: true,
     bots: () => [{ id: "bot-7", name: "小七", enabled }],
     sendTurn: async (turn) => { turns.push(turn); },
   };
@@ -565,6 +566,19 @@ it("reports the desktop's bots and opens a bot-dispatched task on that bot's own
   expect(turns[0].companyTask).toEqual({ taskId: desk.first.id, action: "work", assignmentId: dispatched.body.task.runtimeAssignmentId });
   expect(turns[0].text).toContain("列出事项");
   expect(turns[0].approvalMode).toBe("full");
+  // Simulate a lost first desktop before any tools could mount.
+  await syncDesktopRuntimeTurns(host);
+  expect(turns).toHaveLength(1);
+  desk.clock.now += 60_001;
+  await syncDesktopRuntimeTurns(host);
+  expect(turns).toHaveLength(2);
+  await expect(turns[0].checkDesktopTools()).rejects.toThrow();
+  await turns[1].checkDesktopTools();
+  desk.clock.now += 60_001;
+  await syncDesktopRuntimeTurns({ ...host, opened: new Set<string>() });
+  expect(turns).toHaveLength(2);
+  enabled = false;
+  await expect(turns[1].checkDesktopTools()).rejects.toThrow();
 });
 
 it.each(["direct", "http"])("runs two Bot assignments through the local driver and writes each tool result to its own task (%s)", async (transportKind) => {

@@ -24,6 +24,7 @@ export interface DesktopRuntimeHost {
   cwd?: () => string | undefined;
   /** The existing bots on this desktop, reported to the cloud so tasks can be dispatched to them. */
   bots?: () => BotInventoryEntry[];
+  guardedBotTurns?: boolean;
   running?: boolean;
   stopped?: boolean;
   seenToken?: string;
@@ -160,8 +161,9 @@ async function syncBotInventory(host: DesktopRuntimeHost, transport: { token: st
 export async function reportDesktopTurn(
   transport: { token: string; payOrigin: string; fetchImpl?: typeof fetch },
   taskId: string,
-  event: "opened" | "failed",
+  event: "opened" | "failed" | "reserve" | "check",
   assignmentId?: string,
+  claimId?: string,
 ): Promise<{ approvalMode: ApprovalMode } | null> {
   const token = desktopSessionToken(transport.token);
   const origin = companyPayOrigin(transport.payOrigin);
@@ -175,12 +177,15 @@ export async function reportDesktopTurn(
         "content-type": "application/json",
         authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ event, ...(assignmentId ? { assignmentId } : {}) }),
+      body: JSON.stringify({ event, ...(claimId ? { claimId } : {}), ...(assignmentId ? { assignmentId } : {}) }),
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     if (!response?.ok) return null;
-    const mode = record(await response.json())?.approvalMode;
+    const payload = record(await response.json());
+    if (event === "reserve" && payload?.reserved !== true) return null;
+    if (event === "check" && payload?.checked !== true) return null;
+    const mode = payload?.approvalMode;
     return { approvalMode: typeof mode === "string" && LEVELS.has(mode as ApprovalMode) ? mode as ApprovalMode : "ask" };
   } catch {
     return null;
@@ -219,15 +224,24 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
         && row.assignmentId === task.assignmentId && row.capability === task.capability && row.desktopId === task.desktopId
         && row.action === task.action && row.text === task.text)) continue;
       const botPresent = () => host.bots?.().some((bot) => bot.id === task.botId && bot.enabled !== false);
+      const claimId = task.botId && host.guardedBotTurns ? crypto.randomUUID() : undefined;
       let approvalMode = approvalFor(grants, task);
       if (task.botId) {
         if (task.desktopId !== host.desktopId || !botPresent()) continue;
-        const claimed = await reportDesktopTurn(transport, task.taskId, "opened", task.assignmentId);
+        const claimed = await reportDesktopTurn(transport, task.taskId, claimId ? "reserve" : "opened", task.assignmentId, claimId);
         if (!claimed) continue;
         approvalMode = claimed.approvalMode;
         if (host.stopped || desktopSessionToken(host.token()) !== token || !botPresent()) continue;
       }
-      host.opened.add(turnKey(task));
+      const checkDesktopTools = async () => {
+        const active = () => !host.stopped && desktopSessionToken(host.token()) === token
+          && host.desktopId === task.desktopId && botPresent();
+        if (!active()) throw new Error("Desktop binding changed.");
+        const live = await reportDesktopTurn(transport, task.taskId, "check", task.assignmentId, claimId);
+        if (!live || live.approvalMode !== approvalMode || !active()) throw new Error("Desktop grant changed.");
+        host.opened?.add(turnKey(task));
+      };
+      if (!claimId) host.opened.add(turnKey(task));
       opened += 1;
       const integrations = host.integrations?.();
       try {
@@ -239,6 +253,7 @@ export async function syncDesktopRuntimeTurns(host: DesktopRuntimeHost): Promise
           ...(task.botId ? { botId: task.botId } : {}),
           ...(cwd ? { cwd } : {}),
           approvalMode,
+          ...(claimId ? { checkDesktopTools } : {}),
           ...(integrations ? { integrations } : {}),
         });
         if (!task.botId) await reportDesktopTurn(transport, task.taskId, "opened");
