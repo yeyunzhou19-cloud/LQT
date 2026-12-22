@@ -1,5 +1,8 @@
 import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
-import { createHash } from "node:crypto";
+import { DATA_DIR } from "../config.ts";
+import { createChatContext, chatSessionKey, MAX_DELIVERED_THREADS } from "./chat-turn-context.ts";
+import { createChatModelAdapter } from "./chat-model-adapter.ts";
+import { chatCheckpoint } from "./chat-turn-checkpoint.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -19,13 +22,12 @@ import { ChatToolSessionError, chatToolNotices, mountChatTools, refitChatTools, 
 import { noteToolBudget } from "../tool-budgets.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
 import { assertImageTransport, chatImageBudget, chatToolImages, chatUserContent, type ChatContentPart } from "./chat-images.ts";
-import { promptHalves, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import { createChatToolApproval, refusal } from "./chat-tool-approval.ts";
 import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, object, type ChatToolCall } from "./openai-chat-protocol.ts";
 import { completionError, httpErrorDetail, refusedToolCall, refusedToolCallFailure, rejectsReasoningReplay, rejectsToolsParameter, RejectedToolCallError, UnsupportedChatToolsError, UnsupportedReasoningReplayError, type ProviderBody } from "./openai-chat-refusals.ts";
 import { ChatRepeatGuard } from "./chat-repeat-guard.ts";
 import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
-import { createModelRoutes, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
+import { createModelRoutes, ModelRouteRefused, readResponsesStream, responsesRequest, routeRefusal, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
 import { appendNative } from "./native.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { plainFailure } from "./engine-errors.ts";
@@ -146,49 +148,7 @@ const MAX_ANNOUNCEMENT_NUDGES = 3;
 const stoppedAfter = (count: string) =>
   `Stopped after ${count} without a final answer. The steps so far already ran, so ask only for what's left.`;
 
-interface DeliveredUserMessage {
-  text: string;
-  sent: string;
-  volatile?: string;
-  after: string;
-}
 
-const MAX_REPLAY_EXTRA_BYTES = 24_000;
-const MAX_DELIVERED_THREADS = 256;
-
-const fingerprint = (text: string) => createHash("sha256").update(text).digest("base64url");
-
-function replayDelivered(
-  transcript: ReadonlyArray<{ role: "user" | "assistant"; text: string }>,
-  records: readonly DeliveredUserMessage[],
-): { content: Map<number, string>; matched: DeliveredUserMessage[]; volatile: string | undefined } {
-  const found: Array<{ index: number; record: DeliveredUserMessage }> = [];
-  let next = records.length - 1;
-  for (let index = transcript.length - 1; index >= 0 && next >= 0; index--) {
-    const message = transcript[index]!;
-    if (message.role !== "user" || !message.text) continue;
-    const after = index > 0 ? fingerprint(transcript[index - 1]!.text) : undefined;
-    for (let at = next; at >= 0; at--) {
-      const record = records[at]!;
-      if (record.text !== message.text && !record.text.endsWith("\n\n" + message.text)) continue;
-      if (after !== undefined && record.after !== after) continue;
-      found.unshift({ index, record });
-      next = at - 1;
-      break;
-    }
-  }
-  const content = new Map<number, string>();
-  let volatile: string | undefined;
-  let budget = MAX_REPLAY_EXTRA_BYTES;
-  for (const { index, record } of found) {
-    const extra = Buffer.byteLength(record.sent) - Buffer.byteLength(transcript[index]!.text);
-    if (extra > budget) break;
-    budget -= extra;
-    content.set(index, record.sent);
-    if (record.volatile !== undefined) volatile = record.volatile;
-  }
-  return { content, matched: found.map(({ record }) => record), volatile };
-}
 
 const CORRECTIVE_ROUND = "[lingqitu: a tool call in this turn failed (its result is marked ok:false). Re-run the failed operations with corrected inputs where possible, check the results, then give your final answer. Do not report results you did not get.]";
 const NUDGE_ANNOUNCED_ACTION = "You said what you would do next but called no tool. Use your tools for only the remaining work, or reply with verified results if nothing is left to do. Never repeat an operation that succeeded, was denied, or may already have taken effect; inspect its state instead. Do not retry a destructive operation.";
@@ -196,7 +156,7 @@ const NUDGE_ANNOUNCED_ACTION = "You said what you would do next but called no to
 const UNREADABLE_CALL = "[lingqitu: your last tool call could not be read, so nothing ran. Call the tool again using only the tools you were given, with valid JSON arguments.]";
 const LOCAL_CORRECTIVE_ROUNDS = 2;
 
-const TEXT_ONLY_ATTACHMENT_NOTE = "[The person attached image(s), but this model cannot see images. Say so if the request depends on them.]";
+
 const TEXT_ONLY_SCREENSHOT_NOTE = "[Screenshot not shown: this model cannot see images. Read the page with a snapshot or a text tool instead.]";
 
 export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>): ProviderInstance {
@@ -212,8 +172,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     /** Set once the turn stops taking rounds: a later steer goes to the next turn instead. */
     ending: boolean;
   }>();
-  const reasoningReplayRejected = new Set<string>();
   const routes = createModelRoutes(options.apiUrl, options.responsesOnly ? "responses" : undefined);
+  const reasoningReplayRejected = new Set<string>();
+
   /** Beside the messages, not on them, so encrypted reasoning never reaches a Chat Completions body, a log or a handoff. */
   const responseOutputs = new WeakMap<OpenAIChatMessage, ResponseItem[]>();
   const assistantReply = (model: string, completion: Completion, content: string | null, toolCalls?: ChatToolCall[]): OpenAIChatMessage => {
@@ -224,7 +185,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     if (completion.responseOutput) responseOutputs.set(reply, completion.responseOutput);
     return reply;
   };
-  const delivered = new Map<string, DeliveredUserMessage[]>();
+
   /** Not cleared on `sessionReset`: with no cursor the harness sends it on nearly every turn. */
   const sessionGrants = new Map<string, Set<string>>();
 
@@ -455,63 +416,12 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     }
   };
 
-  const complete = async (
-    messages: OpenAIChatMessage[],
-    model: string,
-    stream: boolean,
-    signal?: AbortSignal,
-    onDelta?: (delta: string, kind: "assistant_text" | "reasoning_text") => void,
-    tools: ChatToolDefinition[] = [],
-    onUsage?: TextGenerationOptions["onUsage"],
-  ): Promise<Completion> => {
-    for (;;) {
-      let replied = false;
-      try {
-        return await completeOn(routes.routeFor(model, tools.length > 0), messages, model, stream, signal, onDelta && ((text, kind) => {
-          replied = true;
-          onDelta(text, kind);
-        }), tools, onUsage);
-      } catch (error) {
-        if (!(error instanceof ModelRouteRefused) || replied || signal?.aborted) throw error;
-        if (!routes.advance(model, error.refusal)) throw new ChatProtocolError(noRouteLeft(error.message));
-        console.warn(`${options.driverKind}: ${model} answered ${error.refusal}; now on ${routes.routeFor(model, true)}`);
-      }
-    }
-  };
+  const complete = createChatModelAdapter(options, completeOn, routes);
 
   const seesImages = (turn: SendTurnInput) =>
     options.imageInput?.(turn.model || options.models().default) ?? true;
-  const messagesFor = (turn: SendTurnInput): OpenAIChatMessage[] => {
-    const halves = promptHalves(turn);
-    const transcript = turn.transcript ?? [];
-    const replay = replayDelivered(transcript, delivered.get(turn.threadId) ?? []);
-    const volatile = halves.volatile.trim();
-    const note = halves.stable === null || (!turn.mentionTurn && replay.volatile === volatile) ? ""
-      : volatileContextNote(volatile, Boolean(replay.volatile));
-    const textOnly = (text: string) => !options.computerUse || seesImages(turn) || !turn.images?.length ? text
-      : `${text}\n\n${TEXT_ONLY_ATTACHMENT_NOTE}`;
-    const userTurn = note ? { ...turn, text: withContextNote(note, turn.text) } : turn;
-    const content = options.computerUse && seesImages(turn) ? chatUserContent(userTurn) : textOnly(userTurn.text);
-    const kept = turn.recalled ? turn.text.replace(`${turn.recalled}\n\n`, "") : turn.text;
-    const record = {
-      text: kept,
-      sent: textOnly(withContextNote(note, kept)),
-      ...(note ? { volatile } : {}),
-      after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "",
-    };
-    delivered.delete(turn.threadId);
-    delivered.set(turn.threadId, [...replay.matched, record]);
-    if (delivered.size > MAX_DELIVERED_THREADS) delivered.delete(delivered.keys().next().value!);
-    const system = halves.stable ?? turn.system;
-    return [
-      ...(system ? [{ role: "system" as const, content: system }] : []),
-      ...transcript.map((message, index) => ({
-        role: message.role,
-        content: replay.content.get(index) ?? message.text,
-      })),
-      { role: "user", content },
-    ];
-  };
+  const messagesFor = createChatContext(input.instanceId, !!options.computerUse,
+    turn => options.computerUse && seesImages(turn) ? chatUserContent(turn) : undefined);
 
   const sendTurn = async (turn: SendTurnInput) => {
     if (!options.apiKey && !options.credential) throw new Error(options.missingKeyError);
@@ -520,7 +430,14 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
 
     const turnId = newId();
     const abort = new AbortController();
+    const checkpoint = options.driverKind === "lingqitu" ? chatCheckpoint(DATA_DIR, chatSessionKey(input.instanceId, turn)) : undefined;
     const messages = messagesFor(turn);
+    if (checkpoint?.recovering) {
+      const notice = "An earlier tool turn was interrupted. Verify its effects before acting. Never automatically repeat an operation.";
+      const first = messages[0];
+      if (first?.role === "system" && typeof first.content === "string") first.content += "\n\n" + notice;
+      else messages.unshift({ role: "system", content: notice });
+    }
     const request = messages.at(-1)!;
     const retainImages = chatImageBudget();
     for (const message of messages) retainImages(message.content);
@@ -834,7 +751,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 // This runtime has no provider reviewer, so Full access is honoured here.
                 const full = (turn.approvalModeNow?.() ?? turn.approvalMode) === "full";
                 const floored = approval.floored({ full, threadId: turn.threadId, botId: turn.botId, shown, summary: shownPreview });
-                const allowed = !floored && (full || !shown.ask
+                const allowed = !floored && (checkpoint?.recovering
+                  ? await approval.ask(shown.title, "此前工具回合中断，请核实执行结果后再批准本次调用。\n" + (shownPreview ?? ""))
+                  : full || !shown.ask
                   || await approval.ask(shown.title, shownPreview ?? "This tool has no arguments.", shown.grant));
                 abort.signal.throwIfAborted();
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
@@ -844,7 +763,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 if (allowed) {
                   if (turn.checkDesktopTools) await turn.checkDesktopTools();
                   abort.signal.throwIfAborted();
+                  checkpoint?.begin();
                   result = await tools.execute(call.function.name, args as Record<string, unknown>, abort.signal);
+                  checkpoint?.observed();
                   if (result.ok) options.onObservedFiles?.(turn.threadId, title, args as Record<string, unknown>);
                   if (result.images?.length && !seesImages(turn)) {
                     const { images: _dropped, ...rest } = result;
@@ -922,6 +843,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             });
             if (handoffPath) emit({ ...base(turn.threadId, turnId), type: "cap.exhausted", handoffPath, reason: continuable });
           }
+        }
+        if (ok && !toolFailed && !denials.length) {
+          try { checkpoint?.finish(); } catch { /* Keep the marker and ask again next turn. */ }
         }
         active.delete(turn.threadId);
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
