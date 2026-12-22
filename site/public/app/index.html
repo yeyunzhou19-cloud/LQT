@@ -213,6 +213,9 @@
       <section class="card" id="memories" hidden aria-labelledby="memories-title">
         <h2 id="memories-title">记忆</h2>
         <p class="quiet" id="memories-progress">还没有用户级记忆。写下一句明确的事实，它只存在这个账号的云端。</p>
+        <label for="memory-filter" class="quiet" style="display:block;margin-bottom:6px">筛选记忆
+          <input id="memory-filter" type="search" placeholder="输入关键词筛选已保存记忆..." style="display:block;width:100%;margin-top:4px" />
+        </label>
         <div id="memory-list"></div>
         <form id="memory-form" novalidate>
           <h3 class="stage-title">记下一条</h3>
@@ -355,7 +358,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadCoreAgent, loadTaskBotMatches, mergeMonotonicTree, paintBotMatch, paintDraft, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
+      import { buildEditForm, corePackageFile, createGoal, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadCoreAgent, loadGoalExecutionPlan, loadTaskBotMatches, mergeMonotonicTree, paintBotMatch, paintDraft, paintExecutionPlan, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
@@ -464,6 +467,16 @@
       document.querySelector("#memory-form").elements.scope.addEventListener("change", () => {
         syncMemoryGoal()
       })
+      const memoryFilterEl = document.querySelector("#memory-filter")
+      if (memoryFilterEl) {
+        memoryFilterEl.addEventListener("input", () => {
+          const q = memoryFilterEl.value.trim().toLowerCase()
+          for (const card of document.querySelectorAll("#memory-list [data-memory]")) {
+            const text = (card.textContent || "").toLowerCase()
+            card.hidden = Boolean(q) && !text.includes(q)
+          }
+        })
+      }
       document.querySelector("#memory-list").addEventListener("click", (event) => {
         const button = event.target.closest("button[data-action]")
         if (!button || !document.querySelector("#memory-list").contains(button)) return
@@ -500,6 +513,26 @@
           return
         }
         if (!token) return sayGoal("请先登录。", true)
+        if (button.dataset.kind === "goal" && action === "execution-plan") {
+          const goalId = button.dataset.id
+          const card = button.closest("[data-item]")
+          if (!card) return
+          const epoch = planEpoch
+          const reqToken = token
+          void holdWhile(button, async () => {
+            const res = await loadGoalExecutionPlan({ fetchImpl: fetch, payOrigin: ends.pay, token, goalId })
+            if (epoch !== planEpoch || reqToken !== token) return
+            if (!res.ok) return sayItem(goalId, res.message, true)
+            let slot = card.querySelector("[data-execution-plan]")
+            if (!slot) {
+              slot = document.createElement("div")
+              slot.dataset.executionPlan = goalId
+              card.append(slot)
+            }
+            paintExecutionPlan(document, slot, res.plan)
+          })
+          return
+        }
         if (button.dataset.kind === "task" && action === "bot-matches") {
           const taskId = button.dataset.id
           const card = button.closest("[data-item]")

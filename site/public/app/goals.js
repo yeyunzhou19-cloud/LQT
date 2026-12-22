@@ -774,7 +774,11 @@ function renderGoal(document, goal) {
   if (goal.fromConversation) {
     card.append(element(document, "p", "quiet", goal.draft ? "会记下当前这组对话。" : "已记下创建时的对话。"));
   }
-  if (goal.id) card.append(actionRow(document, "goal", goal.id));
+  if (goal.id) {
+    const planRow = element(document, "div", "row");
+    planRow.append(actionButton(document, "goal", goal.id, "execution-plan", "查看执行顺序"));
+    card.append(actionRow(document, "goal", goal.id), planRow);
+  }
   card.append(
     ...renderCollection(document, "里程碑", goal.milestones, (row) => renderMilestone(document, row), "还没有里程碑。", Boolean(goal.id)),
     ...renderCollection(document, "任务", goal.tasks, (row) => renderTask(document, row), "还没有任务。", Boolean(goal.id)),
@@ -1147,6 +1151,69 @@ export function paintBotMatch(document, container, match) {
     const auth = document.createElement("p");
     auth.textContent = chosen.authorization === "granted" ? "执行权限：已授权" : "执行权限：需要确认";
     box.append(auth);
+  }
+  container.append(box);
+}
+
+/** Read-only query for topological dependency waves and ready/blocked tasks of a goal. */
+export async function loadGoalExecutionPlan({ fetchImpl = fetch, payOrigin, token, goalId }) {
+  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/execution-plan`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.plan) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法获取执行顺序。" };
+  }
+  return { ok: true, plan: body.plan };
+}
+
+/** Pure DOM renderer for goal execution waves, ready tasks, blocked dependencies, and cycles. */
+export function paintExecutionPlan(document, container, plan) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!plan || typeof plan !== "object") return;
+  const box = document.createElement("div");
+  box.className = "execution-plan-panel";
+  const heading = document.createElement("strong");
+  heading.textContent = "任务执行顺序";
+  box.append(heading);
+  const waves = Array.isArray(plan.waves) ? plan.waves : [];
+  if (waves.length) {
+    const ol = document.createElement("ol");
+    for (const wave of waves) {
+      const li = document.createElement("li");
+      li.textContent = wave.map((t) => `${t.title || t.taskId}（${t.status}）`).join("、");
+      ol.append(li);
+    }
+    box.append(ol);
+  }
+  const readyCount = Array.isArray(plan.readyTaskIds) ? plan.readyTaskIds.length : 0;
+  const blocked = Array.isArray(plan.blockedTasks) ? plan.blockedTasks : [];
+  const summary = document.createElement("p");
+  summary.textContent = `当前可立即派发：${readyCount} 项｜等待前置依赖：${blocked.length} 项`;
+  box.append(summary);
+  if (blocked.length) {
+    const ul = document.createElement("ul");
+    for (const b of blocked) {
+      const li = document.createElement("li");
+      const waiting = Array.isArray(b.blockingTitles) ? b.blockingTitles.join("、") : "";
+      li.textContent = `${b.title || b.taskId} — 等待：${waiting}`;
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  if (Array.isArray(plan.cycleTaskIds) && plan.cycleTaskIds.length) {
+    const warn = document.createElement("p");
+    warn.textContent = `检测到循环依赖任务：${plan.cycleTaskIds.join("、")}`;
+    box.append(warn);
   }
   container.append(box);
 }

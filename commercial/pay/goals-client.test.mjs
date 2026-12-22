@@ -11,7 +11,7 @@ import {
   createGoal,
   editBody,
   goalCreateBody,
-  generateCorePlanRequest, loadCoreAgent, loadTaskBotMatches, paintBotMatch, planActionRequest,
+  generateCorePlanRequest, loadCoreAgent, loadGoalExecutionPlan, loadTaskBotMatches, paintBotMatch, paintExecutionPlan, planActionRequest,
   milestoneCreateBody,
   paintDraft,
   paintGoals,
@@ -634,4 +634,34 @@ test("loadTaskBotMatches and paintBotMatch render recommendation, reasons, autho
   const gapText = visibleText(gapBox);
   assert.match(gapText, /缺少能力：skill:research/);
   assert.match(gapText, /为现有 Bot 启用对应技能/);
+});
+
+test("loadGoalExecutionPlan and paintExecutionPlan render waves, ready count, and blocked tasks", async () => {
+  const res = await loadGoalExecutionPlan({
+    payOrigin: "https://pay.example.com",
+    token: "tok-1",
+    goalId: "g-1",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        plan: {
+          waves: [[{ taskId: "t1", title: "调研", status: "completed" }], [{ taskId: "t2", title: "开发", status: "ready" }]],
+          readyTaskIds: ["t2"],
+          blockedTasks: [{ taskId: "t3", title: "上线", blockingTitles: ["开发"] }],
+          cycleTaskIds: [],
+        },
+      }),
+    }),
+  });
+  assert.equal(res.ok, true);
+  const doc = documentStub();
+  const box = doc.createElement("div");
+  paintExecutionPlan(doc, box, res.plan);
+  const text = visibleText(box);
+  assert.match(text, /任务执行顺序/);
+  assert.match(text, /当前可立即派发：1 项/);
+  assert.match(text, /等待前置依赖：1 项/);
+  assert.match(text, /上线 — 等待：开发/);
 });
