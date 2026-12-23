@@ -665,3 +665,75 @@ test("loadGoalExecutionPlan and paintExecutionPlan render waves, ready count, an
   assert.match(text, /等待前置依赖：1 项/);
   assert.match(text, /上线 — 等待：开发/);
 });
+
+test("loadGoalFollowUp, paintFollowUp, and decideGoalNextRequest handle follow-up and manual decide", async () => {
+  const { loadGoalFollowUp, paintFollowUp, decideGoalNextRequest } = await import("../../site/public/app/goals.js");
+  const fu = await loadGoalFollowUp({
+    payOrigin: "https://pay.test",
+    token: "tok",
+    goalId: "goal-1",
+    fetchImpl: async (url, opts) => {
+      assert.equal(url, "https://pay.test/api/core-agent/goals/goal-1/follow-up");
+      assert.equal(opts.method, "GET");
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            followUp: {
+              decideable: true,
+              next: null,
+              attention: [{ taskId: "t-2", kind: "blocked", reason: "前置依赖任务尚未完成。" }],
+            },
+          };
+        },
+      };
+    },
+  });
+  assert.equal(fu.ok, true);
+  assert.equal(fu.followUp.decideable, true);
+
+  const created = [];
+  const doc = {
+    createElement(tag) {
+      const el = {
+        tag,
+        className: "",
+        textContent: "",
+        children: [],
+        append(...nodes) { this.children.push(...nodes); },
+        replaceChildren(...nodes) { this.children = [...nodes]; },
+      };
+      created.push(el);
+      return el;
+    },
+  };
+  const container = doc.createElement("div");
+  paintFollowUp(doc, container, fu.followUp);
+  assert.equal(container.children.length, 1);
+  const allText = created.map((el) => el.textContent).join(" ");
+  assert.ok(allText.includes("目标跟进状态"));
+  assert.ok(allText.includes("推进下一步"));
+  assert.ok(allText.includes("前置依赖任务尚未完成"));
+
+  const decided = await decideGoalNextRequest({
+    payOrigin: "https://pay.test",
+    token: "tok",
+    goalId: "goal-1",
+    fetchImpl: async (url, opts) => {
+      assert.equal(url, "https://pay.test/api/core-agent/goals/goal-1/decide");
+      assert.equal(opts.method, "POST");
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true, decided: "authorize", performed: false, message: "存在匹配的在线专业 Bot，但该任务尚未授予对应执行授权。", recommendedBotId: "researcher" };
+        },
+      };
+    },
+  });
+  assert.equal(decided.ok, true);
+  assert.equal(decided.decided, "authorize");
+  assert.equal(decided.recommendedBotId, "researcher");
+});

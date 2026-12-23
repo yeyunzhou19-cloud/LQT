@@ -776,7 +776,11 @@ function renderGoal(document, goal) {
   }
   if (goal.id) {
     const planRow = element(document, "div", "row");
-    planRow.append(actionButton(document, "goal", goal.id, "execution-plan", "查看执行顺序"));
+    planRow.append(
+      actionButton(document, "goal", goal.id, "execution-plan", "查看执行顺序"),
+      actionButton(document, "goal", goal.id, "follow-up", "查看跟进"),
+      actionButton(document, "goal", goal.id, "decide-next", "推进下一步"),
+    );
     card.append(actionRow(document, "goal", goal.id), planRow);
   }
   card.append(
@@ -1214,6 +1218,89 @@ export function paintExecutionPlan(document, container, plan) {
     const warn = document.createElement("p");
     warn.textContent = `检测到循环依赖任务：${plan.cycleTaskIds.join("、")}`;
     box.append(warn);
+  }
+  container.append(box);
+}
+
+/** Read-only query for a goal's follow-up status, attention items, and decideable flag. */
+export async function loadGoalFollowUp({ fetchImpl = fetch, payOrigin, token, goalId }) {
+  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.followUp) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法获取跟进状态。" };
+  }
+  return { ok: true, followUp: body.followUp, goal: body.goal ?? null };
+}
+
+/** Explicit user-triggered request for Core Agent to advance one authorized step on a goal. */
+export async function decideGoalNextRequest({ fetchImpl = fetch, payOrigin, token, goalId }) {
+  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/decide`, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({}),
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!body || typeof body !== "object") {
+    return { ok: false, status: response.status, message: "推进失败，稍后重试。" };
+  }
+  return {
+    ok: response.ok && body.ok === true,
+    status: response.status,
+    decided: body.decided || "",
+    performed: body.performed === true,
+    message: body.message || (body.decided === "allowed" ? "已按授权推进下一步。" : "已停下等待处理。"),
+    recommendedBotId: body.recommendedBotId || null,
+    missingCapabilities: Array.isArray(body.missingCapabilities) ? body.missingCapabilities : [],
+    blockingTaskIds: Array.isArray(body.blockingTaskIds) ? body.blockingTaskIds : [],
+    goal: body.goal ?? null,
+  };
+}
+
+/** Pure DOM renderer for a goal's read-only follow-up status and attention items. */
+export function paintFollowUp(document, container, followUp) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!followUp || typeof followUp !== "object") return;
+  const box = document.createElement("div");
+  box.className = "follow-up-panel";
+  const heading = document.createElement("strong");
+  heading.textContent = "目标跟进状态";
+  box.append(heading);
+  const summary = document.createElement("p");
+  if (followUp.decideable === true) {
+    summary.textContent = "存在已授权且依赖已就绪的下一步，可点击「推进下一步」。";
+  } else if (followUp.next?.reason) {
+    summary.textContent = `当前状态：${followUp.next.reason}`;
+  } else {
+    summary.textContent = "暂无需要处理的事项。";
+  }
+  box.append(summary);
+  const attention = Array.isArray(followUp.attention) ? followUp.attention : [];
+  if (attention.length) {
+    const ul = document.createElement("ul");
+    for (const item of attention) {
+      const li = document.createElement("li");
+      li.textContent = `${item.kind || "notice"}：${item.reason || ""}`;
+      ul.append(li);
+    }
+    box.append(ul);
   }
   container.append(box);
 }
