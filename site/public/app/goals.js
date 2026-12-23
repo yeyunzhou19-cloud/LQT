@@ -1273,8 +1273,48 @@ export async function decideGoalNextRequest({ fetchImpl = fetch, payOrigin, toke
   };
 }
 
-/** Pure DOM renderer for a goal's read-only follow-up status and attention items. */
-export function paintFollowUp(document, container, followUp) {
+/** Read-only query for account-level follow-up summary across active/paused goals. */
+export async function loadAccountFollowUp({ fetchImpl = fetch, payOrigin, token }) {
+  if (!token) return { ok: false, message: "请先登录。" };
+  let response;
+  try {
+    response = await fetchImpl(`${payOrigin}/api/core-agent/follow-up`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.summary) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法获取跟进汇总。" };
+  }
+  return { ok: true, summary: body.summary, goals: Array.isArray(body.goals) ? body.goals : [] };
+}
+
+/** Explicit user-triggered state reconciliation for running/verifying tasks on a goal. */
+export async function reconcileGoalFollowUp({ fetchImpl = fetch, payOrigin, token, goalId }) {
+  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up/reconcile`, {
+      method: "POST",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.followUp) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法对账运行状态。" };
+  }
+  return { ok: true, followUp: body.followUp, goal: body.goal ?? null };
+}
+
+/** Pure DOM renderer for a goal's follow-up status, attention items, recent records, and explicit reconcile button. */
+export function paintFollowUp(document, container, followUp, goalId = "") {
   if (!container) return;
   container.replaceChildren();
   if (!followUp || typeof followUp !== "object") return;
@@ -1292,6 +1332,9 @@ export function paintFollowUp(document, container, followUp) {
     summary.textContent = "暂无需要处理的事项。";
   }
   box.append(summary);
+  if (goalId && followUp.next?.kind === "await_evidence") {
+    box.append(actionButton(document, "goal", goalId, "reconcile-follow-up", "对账运行状态"));
+  }
   const attention = Array.isArray(followUp.attention) ? followUp.attention : [];
   if (attention.length) {
     const ul = document.createElement("ul");
@@ -1301,6 +1344,21 @@ export function paintFollowUp(document, container, followUp) {
       ul.append(li);
     }
     box.append(ul);
+  }
+  const records = Array.isArray(followUp.records) ? followUp.records.slice(0, 5) : [];
+  if (records.length) {
+    const recTitle = document.createElement("p");
+    recTitle.textContent = "最近跟进记录：";
+    box.append(recTitle);
+    const recList = document.createElement("ul");
+    for (const rec of records) {
+      const li = document.createElement("li");
+      const cap = [rec.capability, rec.action].filter(Boolean).join("/");
+      const ver = rec.verified === true ? "已核验" : "未核验";
+      li.textContent = `${rec.decision || "record"}${cap ? `（${cap}）` : ""} · ${ver}`;
+      recList.append(li);
+    }
+    box.append(recList);
   }
   container.append(box);
 }

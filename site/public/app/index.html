@@ -358,7 +358,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, corePackageFile, createGoal, decideGoalNextRequest, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadCoreAgent, loadGoalExecutionPlan, loadGoalFollowUp, loadTaskBotMatches, mergeMonotonicTree, paintBotMatch, paintDraft, paintExecutionPlan, paintFollowUp, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, tasksFromRows } from "./goals.js"
+      import { buildEditForm, corePackageFile, createGoal, decideGoalNextRequest, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadCoreAgent, loadGoalExecutionPlan, loadGoalFollowUp, loadTaskBotMatches, mergeMonotonicTree, paintBotMatch, paintDraft, paintExecutionPlan, paintFollowUp, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, reconcileGoalFollowUp, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
@@ -549,7 +549,7 @@
               slot.dataset.followUp = goalId
               card.append(slot)
             }
-            paintFollowUp(document, slot, res.followUp)
+            paintFollowUp(document, slot, res.followUp, goalId)
           })
           return
         }
@@ -562,6 +562,27 @@
             if (epoch !== planEpoch || reqToken !== token) return
             sayItem(goalId, res.message, !res.ok || res.decided === "revoked" || res.decided === "refused")
             if (res.ok && res.decided === "allowed") await refreshGoals()
+          })
+          return
+        }
+        if (button.dataset.kind === "goal" && action === "reconcile-follow-up") {
+          const goalId = button.dataset.id
+          const card = button.closest("[data-item]")
+          if (!card) return
+          const epoch = planEpoch
+          const reqToken = token
+          void holdWhile(button, async () => {
+            const res = await reconcileGoalFollowUp({ fetchImpl: fetch, payOrigin: ends.pay, token, goalId })
+            if (epoch !== planEpoch || reqToken !== token) return
+            if (!res.ok) return sayItem(goalId, res.message, true)
+            let slot = card.querySelector("[data-follow-up]")
+            if (!slot) {
+              slot = document.createElement("div")
+              slot.dataset.followUp = goalId
+              card.append(slot)
+            }
+            paintFollowUp(document, slot, res.followUp, goalId)
+            await refreshGoals()
           })
           return
         }

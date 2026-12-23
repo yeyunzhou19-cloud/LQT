@@ -737,3 +737,67 @@ test("loadGoalFollowUp, paintFollowUp, and decideGoalNextRequest handle follow-u
   assert.equal(decided.decided, "authorize");
   assert.equal(decided.recommendedBotId, "researcher");
 });
+
+test("loadAccountFollowUp, reconcileGoalFollowUp, and paintFollowUp render records and reconcile button", async () => {
+  const { loadAccountFollowUp, reconcileGoalFollowUp, paintFollowUp } = await import("../../site/public/app/goals.js");
+  const acc = await loadAccountFollowUp({
+    payOrigin: "https://pay.test",
+    token: "tok",
+    fetchImpl: async (url, opts) => {
+      assert.equal(url, "https://pay.test/api/core-agent/follow-up");
+      assert.equal(opts.method, "GET");
+      return { ok: true, status: 200, async json() { return { ok: true, summary: { totalGoals: 1, needsAttentionCount: 1, decideableCount: 0, awaitingEvidenceCount: 0, doneCount: 0 }, goals: [] }; } };
+    },
+  });
+  assert.equal(acc.ok, true);
+  assert.equal(acc.summary.totalGoals, 1);
+
+  const rec = await reconcileGoalFollowUp({
+    payOrigin: "https://pay.test",
+    token: "tok",
+    goalId: "goal-1",
+    fetchImpl: async (url, opts) => {
+      assert.equal(url, "https://pay.test/api/core-agent/goals/goal-1/follow-up/reconcile");
+      assert.equal(opts.method, "POST");
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            followUp: {
+              decideable: false,
+              next: { kind: "await_evidence", reason: "等待执行结果。" },
+              attention: [],
+              records: [{ decision: "allowed", capability: "desktop-runtime", action: "work", verified: false }],
+            },
+          };
+        },
+      };
+    },
+  });
+  assert.equal(rec.ok, true);
+
+  const created = [];
+  const doc = {
+    createElement(tag) {
+      const el = {
+        tag,
+        className: "",
+        textContent: "",
+        dataset: {},
+        children: [],
+        append(...nodes) { this.children.push(...nodes); },
+        replaceChildren(...nodes) { this.children = [...nodes]; },
+      };
+      created.push(el);
+      return el;
+    },
+  };
+  const container = doc.createElement("div");
+  paintFollowUp(doc, container, rec.followUp, "goal-1");
+  const text = created.map((el) => el.textContent).join(" ");
+  assert.ok(text.includes("对账运行状态"));
+  assert.ok(text.includes("最近跟进记录"));
+  assert.ok(text.includes("desktop-runtime/work"));
+});
