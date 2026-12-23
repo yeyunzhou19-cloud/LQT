@@ -370,6 +370,13 @@ function presentTask(row, depth) {
     step: stepReason(row),
     parentTaskId: typeof row.parentTaskId === "string" ? row.parentTaskId : "",
     stateVersion: Number.isInteger(row.stateVersion) && row.stateVersion >= 0 ? row.stateVersion : 0,
+    requiredCapabilities: Array.isArray(row.requiredCapabilities)
+      ? row.requiredCapabilities.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim())
+      : [],
+    dependsOnTaskIds: Array.isArray(row.dependsOnTaskIds)
+      ? row.dependsOnTaskIds.filter((d) => typeof d === "string" && d.trim()).map((d) => d.trim())
+      : [],
+    planningRationale: typeof row.planningRationale === "string" ? row.planningRationale.trim() : "",
   };
 }
 
@@ -734,6 +741,19 @@ function renderTask(document, task) {
     textBlock(document, "说明", task.brief),
     textBlock(document, "完成条件", task.doneWhen),
   );
+  const planHints = [];
+  if (Array.isArray(task.requiredCapabilities) && task.requiredCapabilities.length) {
+    planHints.push(`所需能力：${task.requiredCapabilities.join("、")}`);
+  }
+  if (Array.isArray(task.dependsOnTaskIds) && task.dependsOnTaskIds.length) {
+    planHints.push(`前置依赖：${task.dependsOnTaskIds.length} 项`);
+  }
+  if (planHints.length) {
+    box.append(element(document, "p", "quiet", planHints.join(" · ")));
+  }
+  if (task.planningRationale) {
+    box.append(element(document, "p", "quiet", `规划依据：${task.planningRationale}`));
+  }
   if (task.id) {
     const run = element(document, "div", "row");
     run.append(
@@ -776,7 +796,11 @@ function renderGoal(document, goal) {
   }
   if (goal.id) {
     const planRow = element(document, "div", "row");
-    planRow.append(actionButton(document, "goal", goal.id, "execution-plan", "查看执行顺序"));
+    planRow.append(
+      actionButton(document, "goal", goal.id, "execution-plan", "查看执行顺序"),
+      actionButton(document, "goal", goal.id, "follow-up", "查看跟进"),
+      actionButton(document, "goal", goal.id, "decide-next", "推进下一步"),
+    );
     card.append(actionRow(document, "goal", goal.id), planRow);
   }
   card.append(
@@ -1157,16 +1181,18 @@ export function paintBotMatch(document, container, match) {
 
 /** Read-only query for topological dependency waves and ready/blocked tasks of a goal. */
 export async function loadGoalExecutionPlan({ fetchImpl = fetch, payOrigin, token, goalId }) {
-  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
   let response;
   try {
-    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/execution-plan`, {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/execution-plan`, {
       method: "GET",
       headers: { accept: "application/json", authorization: `Bearer ${token}` },
     });
   } catch {
     return { ok: false, message: "网络错误，稍后重试。" };
   }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
   let body = null;
   try { body = await response.json(); } catch { body = null; }
   if (!response.ok || body?.ok !== true || !body?.plan) {
@@ -1214,6 +1240,201 @@ export function paintExecutionPlan(document, container, plan) {
     const warn = document.createElement("p");
     warn.textContent = `检测到循环依赖任务：${plan.cycleTaskIds.join("、")}`;
     box.append(warn);
+  }
+  container.append(box);
+}
+
+/** Read-only query for a goal's follow-up status, attention items, and decideable flag. */
+export async function loadGoalFollowUp({ fetchImpl = fetch, payOrigin, token, goalId }) {
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.followUp) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法获取跟进状态。" };
+  }
+  return { ok: true, followUp: body.followUp, goal: body.goal ?? null };
+}
+
+/** Explicit user-triggered request for Core Agent to advance one authorized step on a goal. */
+export async function decideGoalNextRequest({ fetchImpl = fetch, payOrigin, token, goalId }) {
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/decide`, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({}),
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!body || typeof body !== "object") {
+    return { ok: false, status: response.status, message: "推进失败，稍后重试。" };
+  }
+  return {
+    ok: response.ok && body.ok === true,
+    status: response.status,
+    decided: body.decided || "",
+    performed: body.performed === true,
+    message: body.message || (body.decided === "allowed" ? "已按授权推进下一步。" : "已停下等待处理。"),
+    recommendedBotId: body.recommendedBotId || null,
+    missingCapabilities: Array.isArray(body.missingCapabilities) ? body.missingCapabilities : [],
+    blockingTaskIds: Array.isArray(body.blockingTaskIds) ? body.blockingTaskIds : [],
+    goal: body.goal ?? null,
+  };
+}
+
+/** Read-only query for account-level follow-up summary across active/paused goals. */
+export async function loadAccountFollowUp({ fetchImpl = fetch, payOrigin, token }) {
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token) return { ok: false, message: "请先登录。" };
+  let response;
+  try {
+    response = await fetchImpl(`${origin}/api/core-agent/follow-up`, {
+      method: "GET",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.summary) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法获取跟进汇总。" };
+  }
+  return { ok: true, summary: body.summary, goals: Array.isArray(body.goals) ? body.goals : [] };
+}
+
+/** Explicit user-triggered state reconciliation for running/verifying tasks on a goal. */
+export async function reconcileGoalFollowUp({ fetchImpl = fetch, payOrigin, token, goalId }) {
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  let response;
+  try {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up/reconcile`, {
+      method: "POST",
+      headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    });
+  } catch {
+    return { ok: false, message: "网络错误，稍后重试。" };
+  }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (!response.ok || body?.ok !== true || !body?.followUp) {
+    return { ok: false, status: response.status, message: body?.message || "暂时无法对账运行状态。" };
+  }
+  return { ok: true, followUp: body.followUp, goal: body.goal ?? null };
+}
+
+/** Pure DOM renderer for a goal's follow-up status, attention items, recent records, and explicit reconcile button. */
+export function paintFollowUp(document, container, followUp, goalId = "") {
+  if (!container) return;
+  container.replaceChildren();
+  if (!followUp || typeof followUp !== "object") return;
+  const box = document.createElement("div");
+  box.className = "follow-up-panel";
+  const heading = document.createElement("strong");
+  heading.textContent = "目标跟进状态";
+  box.append(heading);
+  const summary = document.createElement("p");
+  if (followUp.decideable === true) {
+    summary.textContent = "存在已授权且依赖已就绪的下一步，可点击「推进下一步」。";
+  } else if (followUp.next?.reason) {
+    summary.textContent = `当前状态：${followUp.next.reason}`;
+  } else {
+    summary.textContent = "暂无需要处理的事项。";
+  }
+  box.append(summary);
+  if (goalId && followUp.next?.kind === "await_evidence") {
+    box.append(actionButton(document, "goal", goalId, "reconcile-follow-up", "对账运行状态"));
+  }
+  const attention = Array.isArray(followUp.attention) ? followUp.attention : [];
+  if (attention.length) {
+    const ul = document.createElement("ul");
+    for (const item of attention) {
+      const li = document.createElement("li");
+      li.textContent = `${item.kind || "notice"}：${item.reason || ""}`;
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  const records = Array.isArray(followUp.records) ? followUp.records.slice(0, 5) : [];
+  if (records.length) {
+    const recTitle = document.createElement("p");
+    recTitle.textContent = "最近跟进记录：";
+    box.append(recTitle);
+    const recList = document.createElement("ul");
+    for (const rec of records) {
+      const li = document.createElement("li");
+      const cap = [rec.capability, rec.action].filter(Boolean).join("/");
+      const ver = rec.verified === true ? "已核验" : "未核验";
+      li.textContent = `${rec.decision || "record"}${cap ? `（${cap}）` : ""} · ${ver}`;
+      recList.append(li);
+    }
+    box.append(recList);
+  }
+  container.append(box);
+}
+
+/** Pure DOM renderer for the read-only account-level follow-up summary across active goals. */
+export function paintAccountFollowUp(document, container, data) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!data || typeof data !== "object" || !data.summary) return;
+  const s = data.summary;
+  const box = document.createElement("div");
+  box.className = "account-follow-up-panel";
+  const heading = document.createElement("strong");
+  heading.textContent = "全部目标跟进汇总";
+  box.append(heading);
+  const stats = document.createElement("p");
+  stats.textContent = `进行中目标：${s.totalGoals ?? 0}｜需关注：${s.needsAttentionCount ?? 0}｜可推进：${s.decideableCount ?? 0}｜等待结果：${s.awaitingEvidenceCount ?? 0}`;
+  box.append(stats);
+  const goals = Array.isArray(data.goals) ? data.goals : [];
+  if (goals.length) {
+    const ul = document.createElement("ul");
+    for (const g of goals) {
+      const li = document.createElement("li");
+      const statusText = g.attentionCount > 0
+        ? `需关注（${g.attention[0]?.reason || g.attention[0]?.kind || "待处理"}）`
+        : g.decideable
+          ? "已授权，可推进下一步"
+          : (g.next?.reason || "暂无待处理项");
+      const line = document.createElement("span");
+      line.textContent = `${g.title || g.goalId} — ${statusText}`;
+      li.append(line);
+      if (g.goalId) {
+        const actions = document.createElement("div");
+        actions.className = "row";
+        actions.append(actionButton(document, "goal", g.goalId, "follow-up", "查看跟进"));
+        if (g.decideable === true) {
+          actions.append(actionButton(document, "goal", g.goalId, "decide-next", "推进下一步"));
+        }
+        if (g.next?.kind === "await_evidence") {
+          actions.append(actionButton(document, "goal", g.goalId, "reconcile-follow-up", "对账运行状态"));
+        }
+        li.append(actions);
+      }
+      ul.append(li);
+    }
+    box.append(ul);
   }
   container.append(box);
 }

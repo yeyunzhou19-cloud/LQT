@@ -140,8 +140,31 @@ function dispatchView(row) {
   return copy;
 }
 
+function cleanStringList(values) {
+  if (!Array.isArray(values)) return [];
+  const out = [];
+  for (const item of values) {
+    if (typeof item !== "string") continue;
+    const text = item.trim();
+    if (!text || SECRET_VALUE.test(text) || OPAQUE.test(text)) continue;
+    out.push(text);
+  }
+  return out;
+}
+
 function taskView(task) {
   const copy = copyFields(task, TASK_FIELDS);
+  if (typeof task?.milestoneId === "string" && task.milestoneId.trim() && !SECRET_VALUE.test(task.milestoneId) && !OPAQUE.test(task.milestoneId.trim())) {
+    copy.milestoneId = task.milestoneId.trim();
+  }
+  const requiredCapabilities = cleanStringList(task?.requiredCapabilities);
+  if (requiredCapabilities.length) copy.requiredCapabilities = requiredCapabilities;
+  const dependsOnTaskIds = cleanStringList(task?.dependsOnTaskIds);
+  if (dependsOnTaskIds.length) copy.dependsOnTaskIds = dependsOnTaskIds;
+  if (typeof task?.planningRationale === "string") {
+    const rationale = task.planningRationale.trim();
+    if (rationale && !SECRET_VALUE.test(rationale) && !OPAQUE.test(rationale)) copy.planningRationale = rationale;
+  }
   const criteria = exportCriteria(task?.criteria);
   if (criteria) copy.criteria = criteria;
   if (Number.isInteger(task?.criteriaWatermark) && task.criteriaWatermark > 0) copy.criteriaWatermark = task.criteriaWatermark;
