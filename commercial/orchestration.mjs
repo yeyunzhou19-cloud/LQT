@@ -1564,6 +1564,46 @@ function decideAudit(tables, account, agentId, fields, now) {
   });
 }
 
+function parseTaskRequirements(task) {
+  const raw = Array.isArray(task?.requiredCapabilities) ? task.requiredCapabilities : [];
+  const requiredBots = [];
+  const requiredSkills = [];
+  const requiredCapIds = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const cap = item.trim();
+    if (!cap) continue;
+    if (cap.startsWith("bot:")) requiredBots.push(cap.slice(4));
+    else if (cap.startsWith("skill:")) requiredSkills.push(cap.slice(6));
+    else requiredCapIds.push(cap);
+  }
+  return {
+    hasRequirements: requiredBots.length > 0 || requiredSkills.length > 0 || requiredCapIds.length > 0,
+    requiredBots: [...new Set(requiredBots)],
+    requiredSkills: [...new Set(requiredSkills)],
+    requiredCapIds: [...new Set(requiredCapIds)],
+  };
+}
+
+function capabilitySatisfiesTask(capability, req) {
+  if (!req.hasRequirements) return true;
+  if (!capability) return false;
+  if (req.requiredBots.length > 0) {
+    if (capability.kind !== "bot" || !req.requiredBots.includes(String(capability.botId || ""))) return false;
+  }
+  if (req.requiredSkills.length > 0) {
+    if (capability.kind !== "bot") return false;
+    const skills = new Set(Array.isArray(capability.skills) ? capability.skills : []);
+    for (const skill of req.requiredSkills) {
+      if (!skills.has(skill)) return false;
+    }
+  }
+  if (req.requiredCapIds.length > 0 && req.requiredBots.length === 0 && req.requiredSkills.length === 0) {
+    if (!req.requiredCapIds.includes(capability.id)) return false;
+  }
+  return true;
+}
+
 function nextDecideableTask(tables, goal) {
   const rows = [];
   for (const row of tables.coreTasks.values()) {
@@ -1572,12 +1612,29 @@ function nextDecideableTask(tables, goal) {
     rows.push(row);
   }
   rows.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
-  return rows[0] ?? null;
+  let firstBlocked = null;
+  for (const row of rows) {
+    const dep = dependencyStateOf(tables, row);
+    if (!dep.blocked && !dep.unknownSideEffect) {
+      return { task: row, blockedTask: null, dep: null };
+    }
+    if (!firstBlocked || (dep.unknownSideEffect && !firstBlocked.dep.unknownSideEffect)) {
+      firstBlocked = { task: null, blockedTask: row, dep };
+    }
+  }
+  return firstBlocked ?? { task: null, blockedTask: null, dep: null };
 }
 
-/** The latest live grant on the scope is the chosen action; a revoked grant only matters when nothing live replaces it. */
-function pickGrantedAction(tables, userId, scope, list, now) {
-  let live = null;
+/** Pick the best live grant on the task scope. When the task declares
+ * `requiredCapabilities`, only grants satisfying those hard requirements
+ * qualify (preferring online, matcher-ranked bots); legacy tasks without
+ * `requiredCapabilities` keep the latest-live-grant behavior. */
+function pickGrantedAction(tables, userId, task, list, now) {
+  const scope = typeof task === "string" ? task : ownFile(task);
+  const req = typeof task === "string"
+    ? { hasRequirements: false, requiredBots: [], requiredSkills: [], requiredCapIds: [] }
+    : parseTaskRequirements(task);
+  const liveCandidates = [];
   let revoked = null;
   for (const row of tables.coreGrants.values()) {
     if (!row || row.ownerUserId !== userId || row.resourceScope !== scope) continue;
@@ -1590,16 +1647,48 @@ function pickGrantedAction(tables, userId, scope, list, now) {
       if (row.revokedAt && (!revoked || String(row.createdAt) > String(revoked.grant.createdAt))) revoked = candidate;
       continue;
     }
-    if (!live || String(row.createdAt) > String(live.grant.createdAt)) live = candidate;
+    liveCandidates.push(candidate);
   }
-  return { live, revoked };
+  if (!req.hasRequirements) {
+    let live = null;
+    for (const candidate of liveCandidates) {
+      if (!live || String(candidate.grant.createdAt) > String(live.grant.createdAt)) live = candidate;
+    }
+    return { live, revoked, liveCount: liveCandidates.length, capabilityMismatch: false, match: null };
+  }
+  const grants = [...(tables.coreGrants?.values?.() ?? [])].filter((g) => g?.ownerUserId === userId);
+  const match = typeof task === "object" && task ? matchTaskBots({ task, capabilities: list, grants, now }) : null;
+  const matching = liveCandidates.filter((c) => capabilitySatisfiesTask(c.capability, req));
+  if (matching.length > 0) {
+    const rankByCap = new Map();
+    if (Array.isArray(match?.candidates)) {
+      match.candidates.forEach((c, idx) => rankByCap.set(c.capabilityId, idx));
+    }
+    matching.sort((a, b) => {
+      const aAvail = a.capability.availability === "available" && a.declared.availability === "available" ? 0 : 1;
+      const bAvail = b.capability.availability === "available" && b.declared.availability === "available" ? 0 : 1;
+      if (aAvail !== bAvail) return aAvail - bAvail;
+      const aRank = rankByCap.has(a.capability.id) ? rankByCap.get(a.capability.id) : Number.MAX_SAFE_INTEGER;
+      const bRank = rankByCap.has(b.capability.id) ? rankByCap.get(b.capability.id) : Number.MAX_SAFE_INTEGER;
+      if (aRank !== bRank) return aRank - bRank;
+      return String(b.grant.createdAt).localeCompare(String(a.grant.createdAt));
+    });
+    return { live: matching[0], revoked, liveCount: liveCandidates.length, capabilityMismatch: false, match };
+  }
+  return {
+    live: null,
+    revoked,
+    liveCount: liveCandidates.length,
+    capabilityMismatch: liveCandidates.length > 0 || match?.status === "no_match",
+    match,
+  };
 }
 
 function decideGoalBody(tables, account, goal, now) {
   return routeCoreAgent("GET", `/api/core-agent/goals/${goal.id}`, {}, account.user, tables, now).body?.goal ?? null;
 }
 
-function decideStop(tables, account, agentId, goal, task, pick, decision, decided, step, message, status, now) {
+function decideStop(tables, account, agentId, goal, task, pick, decision, decided, step, message, status, now, extra = null) {
   const row = decideAudit(tables, account, agentId, {
     targetRef: `task:${task.id}`,
     capability: pick?.capability?.id || "",
@@ -1620,13 +1709,15 @@ function decideStop(tables, account, agentId, goal, task, pick, decision, decide
       goal: decideGoalBody(tables, account, goal, now),
       ...(next ? { next } : {}),
       ...(row.notify ? { notify: row.notify } : {}),
+      ...(extra || {}),
     },
   };
 }
 
 /** The Core Agent picks one next step inside live grants on that goal.
  * Anything outside them stops: high-risk actions still nod, revoked or
- * expired grants stop the replay, and a missing grant asks for authorization.
+ * expired grants stop the replay, dependency/side-effect blockers and
+ * missing capabilities stop cleanly, and a missing grant asks for authorization.
  * The decision itself is audited as the Core Agent; the approval mode it
  * hands to the runtime is tightened, never widened. */
 async function decideGoalNext(account, tables, goalId, body, now) {
@@ -1636,7 +1727,19 @@ async function decideGoalNext(account, tables, goalId, body, now) {
   if (!goal || goal.retainUntil || goal.ownerUserId !== account.user.id) return fail(404, "没有这个目标。");
   if (!mutableGoal(goal)) return fail(409, NOT_NOW);
   const agentId = agentFor(tables, account.user.id)?.id || "";
-  const task = nextDecideableTask(tables, goal);
+  const picked = nextDecideableTask(tables, goal);
+  if (!picked.task && picked.blockedTask) {
+    const blockedTask = picked.blockedTask;
+    const reason = picked.dep.unknownSideEffect
+      ? "任务存在未知副作用状态，暂不可自主派发。"
+      : "前置依赖任务尚未完成，暂不可派发。";
+    const extra = picked.dep.unknownSideEffect
+      ? { unknownSideEffect: true }
+      : { blockingTaskIds: picked.dep.blockingTaskIds };
+    return decideStop(tables, account, agentId, goal, blockedTask, null, "blocked", "blocked",
+      { kind: "blocked", reason, taskId: blockedTask.id }, reason, 200, now, extra);
+  }
+  const task = picked.task;
   if (!task) {
     return {
       status: 200,
@@ -1651,11 +1754,23 @@ async function decideGoalNext(account, tables, goalId, body, now) {
   }
   const scope = ownFile(task);
   const list = registryFor(tables, account.user.id, now);
-  const { live, revoked } = pickGrantedAction(tables, account.user.id, scope, list, now);
+  const { live, revoked, liveCount, capabilityMismatch, match } = pickGrantedAction(tables, account.user.id, task, list, now);
   if (!live) {
-    if (revoked) {
+    if (revoked && liveCount === 0) {
       return decideStop(tables, account, agentId, goal, task, revoked, "revoked", "revoked",
         { kind: "blocked", reason: REVOKED, taskId: task.id }, REVOKED, 403, now);
+    }
+    if (match && (match.status === "approval_required" || match.status === "multiple_candidates")) {
+      const reason = "存在匹配的在线专业 Bot，但该任务尚未授予对应执行授权。";
+      return decideStop(tables, account, agentId, goal, task, null, "blocked", "authorize",
+        { kind: "authorize", reason, taskId: task.id }, reason, 200, now,
+        { recommendedBotId: match.recommendedBotId, missingCapabilities: [] });
+    }
+    if (capabilityMismatch) {
+      const reason = "缺少满足任务所需能力的可用授权执行者。";
+      return decideStop(tables, account, agentId, goal, task, null, "blocked", "blocked",
+        { kind: "blocked", reason, taskId: task.id }, reason, 200, now,
+        { missingCapabilities: match?.missingCapabilities ?? [] });
     }
     return decideStop(tables, account, agentId, goal, task, null, "blocked", "authorize",
       { kind: "authorize", reason: "下一步还没有授权。", taskId: task.id }, "下一步还没有授权。", 200, now);
@@ -1703,7 +1818,8 @@ async function decideGoalNext(account, tables, goalId, body, now) {
 }
 
 /** One follow-up stop per task: what needs the person, in their own goal.
- * `decideable` is true when a ready task still has a live, available, non-nod grant. */
+ * `decideable` is true when an unblocked ready task still has a live, available,
+ * capability-matched, non-nod grant. */
 function followUpAttention(tables, account, goal, tasks, now) {
   const list = registryFor(tables, account.user.id, now);
   const attention = [];
@@ -1727,10 +1843,29 @@ function followUpAttention(tables, account, goal, tasks, now) {
       continue;
     }
     if (task.status !== "ready") continue;
-    const { live, revoked } = pickGrantedAction(tables, account.user.id, ownFile(task), list, now);
+    const dep = dependencyStateOf(tables, task);
+    if (dep.unknownSideEffect) {
+      attention.push({ taskId: task.id, kind: "blocked", reason: "任务存在未知副作用状态，需人工核对后才能继续。", at: task.updatedAt });
+      continue;
+    }
+    if (dep.blocked) {
+      const stalled = dep.blockingTaskIds.some((depId) => {
+        const depTask = tables.coreTasks?.get(depId);
+        return !depTask || depTask.retainUntil || depTask.status === "failed" || depTask.status === "blocked" || depTask.status === "cancelled" || depTask.status === "paused";
+      });
+      if (stalled) {
+        attention.push({ taskId: task.id, kind: "blocked", reason: "前置依赖任务尚未完成。", blockingTaskIds: dep.blockingTaskIds, at: task.updatedAt });
+      }
+      continue;
+    }
+    const { live, revoked, liveCount, capabilityMismatch, match } = pickGrantedAction(tables, account.user.id, task, list, now);
     if (live?.risk.nod) attention.push({ taskId: task.id, kind: "confirm", reason: NOT_CONFIRMED, at: task.updatedAt });
-    else if (!live && revoked) attention.push({ taskId: task.id, kind: "authorize", reason: REVOKED, at: task.updatedAt });
-    else if (!live) attention.push({ taskId: task.id, kind: "authorize", reason: "下一步还没有授权。", at: task.updatedAt });
+    else if (!live && revoked && liveCount === 0) attention.push({ taskId: task.id, kind: "authorize", reason: REVOKED, at: task.updatedAt });
+    else if (!live && match && (match.status === "approval_required" || match.status === "multiple_candidates")) {
+      attention.push({ taskId: task.id, kind: "authorize", reason: "存在匹配的在线专业 Bot，但该任务尚未授予对应执行授权。", at: task.updatedAt });
+    } else if (!live && capabilityMismatch) {
+      attention.push({ taskId: task.id, kind: "blocked", reason: "缺少满足任务所需能力的可用授权执行者。", at: task.updatedAt });
+    } else if (!live) attention.push({ taskId: task.id, kind: "authorize", reason: "下一步还没有授权。", at: task.updatedAt });
     else if (live.capability.availability !== "available" || live.declared.availability !== "available") {
       const offline = live.capability.availability === "offline" || live.declared.availability === "offline";
       attention.push({ taskId: task.id, kind: "blocked", reason: offline ? "下一步的本地环境离线。" : "下一步需要的能力现在不可用。", at: task.updatedAt });

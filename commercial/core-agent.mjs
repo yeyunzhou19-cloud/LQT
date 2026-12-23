@@ -25,7 +25,7 @@ import { projectTaskView } from "./task-recovery.mjs";
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_ACTIONS = new Set(["edit", "pause", "resume", "complete", "archive"]);
 const PRIORITIES = new Set(["low", "normal", "high"]);
-const TASK_KEYS = new Set(["id", "goalId", "ownerUserId", "parentTaskId", "title", "brief", "doneWhen", "criteria", "criteriaWatermark", "status", "assigneeRef", "runtimeAssignmentId", "createdAt", "updatedAt"]);
+const TASK_KEYS = new Set(["id", "goalId", "ownerUserId", "parentTaskId", "milestoneId", "title", "brief", "doneWhen", "requiredCapabilities", "dependsOnTaskIds", "planningRationale", "criteria", "criteriaWatermark", "status", "assigneeRef", "runtimeAssignmentId", "createdAt", "updatedAt"]);
 const NAME_MAX = 40;
 const TITLE_MAX = 80;
 const TEXT_MAX = 4000;
