@@ -1362,3 +1362,35 @@ export function paintFollowUp(document, container, followUp, goalId = "") {
   }
   container.append(box);
 }
+
+/** Pure DOM renderer for the read-only account-level follow-up summary across active goals. */
+export function paintAccountFollowUp(document, container, data) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!data || typeof data !== "object" || !data.summary) return;
+  const s = data.summary;
+  const box = document.createElement("div");
+  box.className = "account-follow-up-panel";
+  const heading = document.createElement("strong");
+  heading.textContent = "全部目标跟进汇总";
+  box.append(heading);
+  const stats = document.createElement("p");
+  stats.textContent = `进行中目标：${s.totalGoals ?? 0}｜需关注：${s.needsAttentionCount ?? 0}｜可推进：${s.decideableCount ?? 0}｜等待结果：${s.awaitingEvidenceCount ?? 0}`;
+  box.append(stats);
+  const goals = Array.isArray(data.goals) ? data.goals : [];
+  if (goals.length) {
+    const ul = document.createElement("ul");
+    for (const g of goals) {
+      const li = document.createElement("li");
+      const statusText = g.attentionCount > 0
+        ? `需关注（${g.attention[0]?.reason || g.attention[0]?.kind || "待处理"}）`
+        : g.decideable
+          ? "已授权，可推进下一步"
+          : (g.next?.reason || "暂无待处理项");
+      li.textContent = `${g.title || g.goalId} — ${statusText}`;
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  container.append(box);
+}

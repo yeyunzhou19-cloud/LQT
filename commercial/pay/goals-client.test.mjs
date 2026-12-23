@@ -801,3 +801,28 @@ test("loadAccountFollowUp, reconcileGoalFollowUp, and paintFollowUp render recor
   assert.ok(text.includes("最近跟进记录"));
   assert.ok(text.includes("desktop-runtime/work"));
 });
+
+test("paintAccountFollowUp renders account summary and goal items via pure DOM", async () => {
+  const { paintAccountFollowUp } = await import("../../site/public/app/goals.js");
+  const created = [];
+  const doc = {
+    createElement(tag) {
+      const el = { tag, className: "", textContent: "", children: [], append(...n) { this.children.push(...n); }, replaceChildren(...n) { this.children = [...n]; } };
+      created.push(el);
+      return el;
+    },
+  };
+  const box = doc.createElement("div");
+  paintAccountFollowUp(doc, box, {
+    summary: { totalGoals: 2, needsAttentionCount: 1, decideableCount: 1, awaitingEvidenceCount: 0 },
+    goals: [
+      { goalId: "g-1", title: "新品发布", attentionCount: 1, attention: [{ kind: "blocked", reason: "前置依赖任务尚未完成。" }], decideable: false },
+      { goalId: "g-2", title: "周报整理", attentionCount: 0, attention: [], decideable: true },
+    ],
+  });
+  const text = created.map((e) => e.textContent).join(" ");
+  assert.ok(text.includes("全部目标跟进汇总"));
+  assert.ok(text.includes("进行中目标：2"));
+  assert.ok(text.includes("新品发布"));
+  assert.ok(text.includes("已授权，可推进下一步"));
+});

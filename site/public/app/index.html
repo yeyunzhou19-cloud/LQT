@@ -165,7 +165,9 @@
         <p class="quiet" id="export-lead">导出这个账号的主助理身份、目标、任务记录和记忆，保存为 JSON 文件。密码、密钥和令牌不会写入文件。文件只下载到这个浏览器，不会发到邮箱。</p>
         <div class="row">
           <button class="ghost" id="export-core" type="button">导出 JSON</button>
+          <button class="ghost" id="account-follow-up-btn" type="button">查看全部跟进</button>
         </div>
+        <div id="account-follow-up-panel"></div>
         <p class="note" id="export-note" role="status"></p>
         <div id="goal-list"></div>
         <section id="plan-panel" aria-label="自然语言规划" style="margin-bottom:16px;padding:12px;border:1px solid #d9d9d9;border-radius:8px;">
@@ -358,7 +360,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, corePackageFile, createGoal, decideGoalNextRequest, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadCoreAgent, loadGoalExecutionPlan, loadGoalFollowUp, loadTaskBotMatches, mergeMonotonicTree, paintBotMatch, paintDraft, paintExecutionPlan, paintFollowUp, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, reconcileGoalFollowUp, tasksFromRows } from "./goals.js"
+      import { buildEditForm, corePackageFile, createGoal, decideGoalNextRequest, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadAccountFollowUp, loadCoreAgent, loadGoalExecutionPlan, loadGoalFollowUp, loadTaskBotMatches, mergeMonotonicTree, paintAccountFollowUp, paintBotMatch, paintDraft, paintExecutionPlan, paintFollowUp, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, reconcileGoalFollowUp, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
@@ -456,6 +458,17 @@
       })
       document.querySelector("#goal-confirm-submit").addEventListener("click", (event) => {
         void holdWhile(event.currentTarget, () => confirmGoal())
+      })
+      document.querySelector("#account-follow-up-btn")?.addEventListener("click", (event) => {
+        if (!token) return sayGoal("请先登录。", true)
+        const epoch = planEpoch
+        const reqToken = token
+        void holdWhile(event.currentTarget, async () => {
+          const res = await loadAccountFollowUp({ fetchImpl: fetch, payOrigin: ends.pay, token })
+          if (epoch !== planEpoch || reqToken !== token) return
+          if (!res.ok) return sayGoal(res.message, true)
+          paintAccountFollowUp(document, document.querySelector("#account-follow-up-panel"), res)
+        })
       })
       document.querySelector("#export-core").addEventListener("click", (event) => {
         void holdWhile(event.currentTarget, () => downloadCoreExport())
@@ -1445,6 +1458,8 @@
         activePlanQuestions = []
         const pd = document.querySelector("#plan-draft")
         const pc = document.querySelector("#plan-clarification")
+        const accFu = document.querySelector("#account-follow-up-panel")
+        if (accFu) accFu.replaceChildren()
         const ps = document.querySelector("#plan-status")
         const src = document.querySelector("#plan-source-text")
         const genBtn = document.querySelector("#plan-generate-btn")
