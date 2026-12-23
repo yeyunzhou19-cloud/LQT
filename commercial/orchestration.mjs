@@ -1928,6 +1928,98 @@ function followUpView(account, tables, goal, tasks, now) {
  * never touches tasks, dispatches, audit, or memory, and never asks the runtime
  * anything. Polling or refreshing a page must not change business state; runtime
  * reconciliation is the explicit POST follow-up/reconcile operation below. */
+function deriveFollowUpNext(goal, tasks, attention, decideable) {
+  if (!mutableGoal(goal)) {
+    return publicStep({ kind: "done", reason: "这个目标已经关闭。" });
+  }
+  const needing = attention.find((row) => row.kind === "failed")
+    || attention.find((row) => row.kind === "confirm")
+    || attention.find((row) => row.kind === "blocked")
+    || attention.find((row) => row.kind === "authorize")
+    || attention.find((row) => row.kind === "paused");
+  if (needing?.kind === "confirm") return publicStep({ kind: "confirm", reason: needing.reason, taskId: needing.taskId });
+  if (needing?.kind === "authorize") return publicStep({ kind: "authorize", reason: needing.reason, taskId: needing.taskId });
+  if (needing?.kind === "failed") return publicStep({ kind: "blocked", reason: `${needing.reason}恢复方式还没有决定。`, taskId: needing.taskId });
+  if (needing) return publicStep({ kind: "blocked", reason: needing.reason, taskId: needing.taskId });
+  const running = tasks.find((row) => row.status === "running" || row.status === "verifying");
+  if (running) return publicStep({ kind: "await_evidence", reason: "等待执行结果。", taskId: running.id });
+  if (!decideable) return publicStep({ kind: "done", reason: "这个目标下没有要继续的步骤。" });
+  return null;
+}
+
+function followUpUrgency(item) {
+  const kinds = new Set((item.attention || []).map((a) => a.kind));
+  if (kinds.has("failed")) return 0;
+  if (kinds.has("confirm")) return 1;
+  if (kinds.has("blocked")) return 2;
+  if (kinds.has("authorize")) return 3;
+  if (kinds.has("paused")) return 4;
+  if (item.decideable) return 5;
+  if (item.next?.kind === "await_evidence") return 6;
+  return 7;
+}
+
+/** Strictly read-only account-level follow-up summary across active/paused goals.
+ * Never mutates tasks, dispatches, audit, or memories, and never triggers external actions. */
+function accountFollowUp(account, tables, now) {
+  const userId = account.user.id;
+  const openGoals = [];
+  for (const goal of tables.goals?.values?.() ?? []) {
+    if (!goal || goal.retainUntil || goal.ownerUserId !== userId) continue;
+    if (!mutableGoal(goal)) continue;
+    openGoals.push(goal);
+  }
+  const items = [];
+  let needsAttentionCount = 0;
+  let decideableCount = 0;
+  let awaitingEvidenceCount = 0;
+  let doneCount = 0;
+  for (const goal of openGoals) {
+    const tasks = [];
+    for (const row of tables.coreTasks?.values?.() ?? []) {
+      if (row && !row.retainUntil && row.goalId === goal.id && row.ownerUserId === userId) tasks.push(row);
+    }
+    tasks.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
+    const { attention, decideable } = followUpAttention(tables, account, goal, tasks, now);
+    const next = deriveFollowUpNext(goal, tasks, attention, decideable);
+    if (attention.length > 0) needsAttentionCount += 1;
+    else if (decideable) decideableCount += 1;
+    else if (next?.kind === "await_evidence") awaitingEvidenceCount += 1;
+    else doneCount += 1;
+    items.push({
+      goalId: goal.id,
+      title: goal.title || "",
+      status: goal.status,
+      updatedAt: goal.updatedAt || "",
+      decideable,
+      next,
+      attentionCount: attention.length,
+      attention,
+    });
+  }
+  items.sort((a, b) =>
+    followUpUrgency(a) - followUpUrgency(b)
+    || String(b.updatedAt).localeCompare(String(a.updatedAt))
+    || String(a.goalId).localeCompare(String(b.goalId)),
+  );
+  const goals = items.map(({ updatedAt: _u, ...rest }) => rest);
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      at: stamp(now),
+      summary: {
+        totalGoals: goals.length,
+        needsAttentionCount,
+        decideableCount,
+        awaitingEvidenceCount,
+        doneCount,
+      },
+      goals,
+    },
+  };
+}
+
 async function followUpGoal(account, tables, goalId, now) {
   const context = followUpContext(account, tables, goalId);
   if (!context) return fail(404, "没有这个目标。");
@@ -2010,7 +2102,7 @@ function botMatchesOf(account, tables, taskId, now) {
 export async function routeOrchestration(method, path, body, account, tables, now = Date.now(), options = {}) {
   if (typeof path !== "string") return null;
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
-    || path === "/api/core-agent/decisions"
+    || path === "/api/core-agent/decisions" || path === "/api/core-agent/follow-up"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
     || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up|execution-plan)$/.test(path)
     || /^\/api\/core-agent\/goals\/[^/]+\/follow-up\/reconcile$/.test(path)
@@ -2053,6 +2145,9 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "POST" && revoke) return revokeGrant(tables, account.user.id, pathId(revoke[1]), now);
   if (method === "GET" && path === "/api/core-agent/decisions") {
     return { status: 200, body: { ok: true, decisions: decisionSamples(tables, account.user.id) } };
+  }
+  if (method === "GET" && path === "/api/core-agent/follow-up") {
+    return accountFollowUp(account, tables, now);
   }
   const decide = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/decide$/);
   if (method === "POST" && decide) return decideGoalNext(account, tables, pathId(decide[1]), input, now);
