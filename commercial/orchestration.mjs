@@ -1709,7 +1709,7 @@ function decideStop(tables, account, agentId, goal, task, pick, decision, decide
       goal: decideGoalBody(tables, account, goal, now),
       ...(next ? { next } : {}),
       ...(row.notify ? { notify: row.notify } : {}),
-      ...(extra || {}),
+      ...extra,
     },
   };
 }
