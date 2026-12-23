@@ -1636,6 +1636,7 @@ function pickGrantedAction(tables, userId, task, list, now) {
     : parseTaskRequirements(task);
   const liveCandidates = [];
   let revoked = null;
+  let matchingRevoked = null;
   for (const row of tables.coreGrants.values()) {
     if (!row || row.ownerUserId !== userId || row.resourceScope !== scope) continue;
     const capability = findCapability(list, row.capability);
@@ -1644,7 +1645,12 @@ function pickGrantedAction(tables, userId, task, list, now) {
     if (!capability || !declared || !risk.executable) continue;
     const candidate = { grant: row, capability, declared, risk };
     if (row.revokedAt || (row.expiresAt && Date.parse(row.expiresAt) <= now)) {
-      if (row.revokedAt && (!revoked || String(row.createdAt) > String(revoked.grant.createdAt))) revoked = candidate;
+      if (row.revokedAt) {
+        if (!revoked || String(row.createdAt) > String(revoked.grant.createdAt)) revoked = candidate;
+        if (req.hasRequirements && capabilitySatisfiesTask(capability, req) && (!matchingRevoked || String(row.createdAt) > String(matchingRevoked.grant.createdAt))) {
+          matchingRevoked = candidate;
+        }
+      }
       continue;
     }
     liveCandidates.push(candidate);
@@ -1673,12 +1679,12 @@ function pickGrantedAction(tables, userId, task, list, now) {
       if (aRank !== bRank) return aRank - bRank;
       return String(b.grant.createdAt).localeCompare(String(a.grant.createdAt));
     });
-    return { live: matching[0], revoked, liveCount: liveCandidates.length, capabilityMismatch: false, match };
+    return { live: matching[0], revoked: matchingRevoked, liveCount: matching.length, capabilityMismatch: false, match };
   }
   return {
     live: null,
-    revoked,
-    liveCount: liveCandidates.length,
+    revoked: matchingRevoked,
+    liveCount: 0,
     capabilityMismatch: liveCandidates.length > 0 || match?.status === "no_match",
     match,
   };
@@ -1895,25 +1901,7 @@ function followUpView(account, tables, goal, tasks, now) {
   const targets = new Set([`goal:${goal.id}`]);
   for (const task of tasks) targets.add(`task:${task.id}`);
   const records = listAccountActivity(tables, account.user.id, targets);
-  let next = null;
-  if (!mutableGoal(goal)) {
-    next = publicStep({ kind: "done", reason: "这个目标已经关闭。" });
-  } else {
-    const needing = attention.find((row) => row.kind === "failed")
-      || attention.find((row) => row.kind === "confirm")
-      || attention.find((row) => row.kind === "blocked")
-      || attention.find((row) => row.kind === "authorize")
-      || attention.find((row) => row.kind === "paused");
-    if (needing?.kind === "confirm") next = publicStep({ kind: "confirm", reason: needing.reason, taskId: needing.taskId });
-    else if (needing?.kind === "authorize") next = publicStep({ kind: "authorize", reason: needing.reason, taskId: needing.taskId });
-    else if (needing?.kind === "failed") next = publicStep({ kind: "blocked", reason: `${needing.reason}恢复方式还没有决定。`, taskId: needing.taskId });
-    else if (needing) next = publicStep({ kind: "blocked", reason: needing.reason, taskId: needing.taskId });
-    else {
-      const running = tasks.find((row) => row.status === "running" || row.status === "verifying");
-      if (running) next = publicStep({ kind: "await_evidence", reason: "等待执行结果。", taskId: running.id });
-      else if (!decideable) next = publicStep({ kind: "done", reason: "这个目标下没有要继续的步骤。" });
-    }
-  }
+  const next = deriveFollowUpNext(goal, tasks, attention, decideable);
   return {
     status: 200,
     body: {

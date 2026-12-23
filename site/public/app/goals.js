@@ -1181,16 +1181,18 @@ export function paintBotMatch(document, container, match) {
 
 /** Read-only query for topological dependency waves and ready/blocked tasks of a goal. */
 export async function loadGoalExecutionPlan({ fetchImpl = fetch, payOrigin, token, goalId }) {
-  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
   let response;
   try {
-    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/execution-plan`, {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/execution-plan`, {
       method: "GET",
       headers: { accept: "application/json", authorization: `Bearer ${token}` },
     });
   } catch {
     return { ok: false, message: "网络错误，稍后重试。" };
   }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
   let body = null;
   try { body = await response.json(); } catch { body = null; }
   if (!response.ok || body?.ok !== true || !body?.plan) {
@@ -1244,16 +1246,18 @@ export function paintExecutionPlan(document, container, plan) {
 
 /** Read-only query for a goal's follow-up status, attention items, and decideable flag. */
 export async function loadGoalFollowUp({ fetchImpl = fetch, payOrigin, token, goalId }) {
-  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
   let response;
   try {
-    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up`, {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up`, {
       method: "GET",
       headers: { accept: "application/json", authorization: `Bearer ${token}` },
     });
   } catch {
     return { ok: false, message: "网络错误，稍后重试。" };
   }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
   let body = null;
   try { body = await response.json(); } catch { body = null; }
   if (!response.ok || body?.ok !== true || !body?.followUp) {
@@ -1264,10 +1268,11 @@ export async function loadGoalFollowUp({ fetchImpl = fetch, payOrigin, token, go
 
 /** Explicit user-triggered request for Core Agent to advance one authorized step on a goal. */
 export async function decideGoalNextRequest({ fetchImpl = fetch, payOrigin, token, goalId }) {
-  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
   let response;
   try {
-    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/decide`, {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/decide`, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify({}),
@@ -1275,6 +1280,7 @@ export async function decideGoalNextRequest({ fetchImpl = fetch, payOrigin, toke
   } catch {
     return { ok: false, message: "网络错误，稍后重试。" };
   }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
   let body = null;
   try { body = await response.json(); } catch { body = null; }
   if (!body || typeof body !== "object") {
@@ -1295,16 +1301,18 @@ export async function decideGoalNextRequest({ fetchImpl = fetch, payOrigin, toke
 
 /** Read-only query for account-level follow-up summary across active/paused goals. */
 export async function loadAccountFollowUp({ fetchImpl = fetch, payOrigin, token }) {
-  if (!token) return { ok: false, message: "请先登录。" };
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token) return { ok: false, message: "请先登录。" };
   let response;
   try {
-    response = await fetchImpl(`${payOrigin}/api/core-agent/follow-up`, {
+    response = await fetchImpl(`${origin}/api/core-agent/follow-up`, {
       method: "GET",
       headers: { accept: "application/json", authorization: `Bearer ${token}` },
     });
   } catch {
     return { ok: false, message: "网络错误，稍后重试。" };
   }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
   let body = null;
   try { body = await response.json(); } catch { body = null; }
   if (!response.ok || body?.ok !== true || !body?.summary) {
@@ -1315,16 +1323,18 @@ export async function loadAccountFollowUp({ fetchImpl = fetch, payOrigin, token 
 
 /** Explicit user-triggered state reconciliation for running/verifying tasks on a goal. */
 export async function reconcileGoalFollowUp({ fetchImpl = fetch, payOrigin, token, goalId }) {
-  if (!token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
+  const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
+  if (!origin || !token || !goalId) return { ok: false, message: "缺少目标或登录信息。" };
   let response;
   try {
-    response = await fetchImpl(`${payOrigin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up/reconcile`, {
+    response = await fetchImpl(`${origin}/api/core-agent/goals/${encodeURIComponent(goalId)}/follow-up/reconcile`, {
       method: "POST",
       headers: { accept: "application/json", authorization: `Bearer ${token}` },
     });
   } catch {
     return { ok: false, message: "网络错误，稍后重试。" };
   }
+  if (!stayedOn(origin, response)) return { ok: false, message: "网络错误，稍后重试。" };
   let body = null;
   try { body = await response.json(); } catch { body = null; }
   if (!response.ok || body?.ok !== true || !body?.followUp) {

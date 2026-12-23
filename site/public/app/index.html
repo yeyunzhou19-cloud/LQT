@@ -482,7 +482,7 @@
         if (!token) return sayGoal("请先登录。", true)
         const epoch = planEpoch
         const reqToken = token
-        const findCard = () => document.querySelector(`#goal-list [data-kind="goal"][data-item="${goalId}"]`)
+        const findCard = () => [...document.querySelectorAll('#goal-list [data-kind="goal"][data-item]')].find((el) => el.dataset.item === goalId) || null
         if (action === "follow-up") {
           void holdWhile(button, async () => {
             const res = await loadGoalFollowUp({ fetchImpl: fetch, payOrigin: ends.pay, token, goalId })
@@ -498,6 +498,8 @@
               }
               paintFollowUp(document, slot, res.followUp, goalId)
               if (typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: "smooth", block: "nearest" })
+            } else {
+              sayGoal(res.followUp?.next?.reason || "已获取该目标最新跟进状态。")
             }
           })
           return

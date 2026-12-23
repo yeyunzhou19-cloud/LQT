@@ -292,3 +292,59 @@ test("GET /api/core-agent/goals/:id preserves planning metadata on tasks across 
   assert.deepEqual(view1.dependsOnTaskIds, [t0.id]);
   assert.equal(view1.planningRationale, "需先完成需求调研");
 });
+
+
+test("decide enforces revoked replay protection strictly on qualifying capability grants", async () => {
+  const tables = makeTables();
+  const account = { user: { id: "user-revoke-cap", email: "rev@example.com" } };
+  const t0 = Date.parse("2026-12-23T08:00:00Z");
+  setupDesktopAndBots(tables, account.user.id, t0, [
+    { id: "bot-writer", name: "文案助手", status: "ready", skills: ["copywriting"] },
+    { id: "bot-coder", name: "前端助手", status: "ready", skills: ["frontend-dev"] },
+  ]);
+
+  const created = routeCoreAgent("POST", "/api/core-agent/goals", {
+    title: "撤销边界校验",
+    description: "验证撤销校验仅作用于满足能力的授权",
+    successCriteria: "撤销隔离正确",
+    tasks: [
+      { title: "开发任务", brief: "实现页面", doneWhen: "完成", requiredCapabilities: ["skill:frontend-dev"] },
+    ],
+  }, account.user, tables, t0);
+  const goal = created.body.goal;
+  const task = goal.tasks[0];
+  tables.coreTasks.get(task.id).requiredCapabilities = ["skill:frontend-dev"];
+
+  // Case A: Grant unqualified bot-writer and revoke it -> must NOT falsely return 403 revoked for bot-coder
+  const gWriter = await routeOrchestration("POST", "/api/core-agent/grants", {
+    capability: "bot:bot-writer",
+    action: "work",
+    resourceScope: `tasks/${task.id}.txt`,
+    decisionMode: "auto",
+  }, account, tables, t0 + 100);
+  await routeOrchestration("POST", `/api/core-agent/grants/${gWriter.body.grant.id}/revoke`, {}, account, tables, t0 + 200);
+
+  const resA = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/decide`, {}, account, tables, t0 + 300);
+  assert.equal(resA.status, 200);
+  assert.equal(resA.body.decided, "authorize");
+  assert.equal(resA.body.recommendedBotId, "bot-coder");
+
+  // Case B: Live unqualified grant on bot-writer + revoked qualifying grant on bot-coder -> MUST still return 403 revoked
+  await routeOrchestration("POST", "/api/core-agent/grants", {
+    capability: "bot:bot-writer",
+    action: "work",
+    resourceScope: `tasks/${task.id}.txt`,
+    decisionMode: "auto",
+  }, account, tables, t0 + 400);
+  const gCoder = await routeOrchestration("POST", "/api/core-agent/grants", {
+    capability: "bot:bot-coder",
+    action: "work",
+    resourceScope: `tasks/${task.id}.txt`,
+    decisionMode: "auto",
+  }, account, tables, t0 + 500);
+  await routeOrchestration("POST", `/api/core-agent/grants/${gCoder.body.grant.id}/revoke`, {}, account, tables, t0 + 600);
+
+  const resB = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/decide`, {}, account, tables, t0 + 700);
+  assert.equal(resB.status, 403);
+  assert.equal(resB.body.decided, "revoked");
+});
