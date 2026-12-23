@@ -802,27 +802,87 @@ test("loadAccountFollowUp, reconcileGoalFollowUp, and paintFollowUp render recor
   assert.ok(text.includes("desktop-runtime/work"));
 });
 
-test("paintAccountFollowUp renders account summary and goal items via pure DOM", async () => {
+test("paintAccountFollowUp renders account summary, goal items, and quick-action buttons via pure DOM", async () => {
   const { paintAccountFollowUp } = await import("../../site/public/app/goals.js");
   const created = [];
   const doc = {
     createElement(tag) {
-      const el = { tag, className: "", textContent: "", children: [], append(...n) { this.children.push(...n); }, replaceChildren(...n) { this.children = [...n]; } };
+      const el = { tag, className: "", textContent: "", dataset: {}, children: [], append(...n) { this.children.push(...n); }, replaceChildren(...n) { this.children = [...n]; } };
       created.push(el);
       return el;
     },
   };
   const box = doc.createElement("div");
   paintAccountFollowUp(doc, box, {
-    summary: { totalGoals: 2, needsAttentionCount: 1, decideableCount: 1, awaitingEvidenceCount: 0 },
+    summary: { totalGoals: 3, needsAttentionCount: 1, decideableCount: 1, awaitingEvidenceCount: 1 },
     goals: [
       { goalId: "g-1", title: "新品发布", attentionCount: 1, attention: [{ kind: "blocked", reason: "前置依赖任务尚未完成。" }], decideable: false },
       { goalId: "g-2", title: "周报整理", attentionCount: 0, attention: [], decideable: true },
+      { goalId: "g-3", title: "跑批校验", attentionCount: 0, attention: [], decideable: false, next: { kind: "await_evidence", reason: "等待执行结果。" } },
     ],
   });
   const text = created.map((e) => e.textContent).join(" ");
+  const actions = created.filter((e) => e.tag === "button").map((e) => `${e.dataset.id}:${e.dataset.action}`);
   assert.ok(text.includes("全部目标跟进汇总"));
-  assert.ok(text.includes("进行中目标：2"));
+  assert.ok(text.includes("进行中目标：3"));
   assert.ok(text.includes("新品发布"));
   assert.ok(text.includes("已授权，可推进下一步"));
+  assert.ok(actions.includes("g-1:follow-up"));
+  assert.ok(actions.includes("g-2:decide-next"));
+  assert.ok(actions.includes("g-3:reconcile-follow-up"));
+});
+
+test("paintGoals renders task planning metadata when present and omits it when absent", async () => {
+  const { paintGoals } = await import("../../site/public/app/goals.js");
+  const created = [];
+  const doc = {
+    createTextNode(text) {
+      const node = { tag: "#text", textContent: String(text) };
+      created.push(node);
+      return node;
+    },
+    createElement(tag) {
+      const el = { tag, className: "", textContent: "", dataset: {}, style: {}, attrs: {}, children: [], setAttribute(k, v) { this.attrs[k] = v; }, append(...n) { this.children.push(...n); }, replaceChildren(...n) { this.children = [...n]; } };
+      created.push(el);
+      return el;
+    },
+  };
+  const list = doc.createElement("div");
+  paintGoals(doc, list, {
+    displayName: "主助理",
+    goals: [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        title: "多 Bot 协同上线",
+        description: "按能力拆分任务",
+        successCriteria: "全部验收通过",
+        status: "active",
+        priority: "high",
+        milestones: [],
+        tasks: [
+          {
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "官网开发",
+            brief: "实现落地页",
+            doneWhen: "构建通过",
+            status: "ready",
+            requiredCapabilities: ["skill:frontend-dev"],
+            dependsOnTaskIds: ["33333333-3333-4333-8333-333333333333"],
+            planningRationale: "依赖调研结论后开发",
+          },
+          {
+            id: "33333333-3333-4333-8333-333333333333",
+            title: "基础调研",
+            brief: "收集资料",
+            doneWhen: "输出摘要",
+            status: "ready",
+          },
+        ],
+      },
+    ],
+  });
+  const text = created.map((e) => e.textContent).join(" ");
+  assert.ok(text.includes("所需能力：skill:frontend-dev"));
+  assert.ok(text.includes("前置依赖：1 项"));
+  assert.ok(text.includes("规划依据：依赖调研结论后开发"));
 });

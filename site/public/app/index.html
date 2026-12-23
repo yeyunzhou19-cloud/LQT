@@ -459,16 +459,68 @@
       document.querySelector("#goal-confirm-submit").addEventListener("click", (event) => {
         void holdWhile(event.currentTarget, () => confirmGoal())
       })
+      async function refreshAccountFollowUp(epoch, reqToken) {
+        const panel = document.querySelector("#account-follow-up-panel")
+        if (!panel || !token) return
+        const res = await loadAccountFollowUp({ fetchImpl: fetch, payOrigin: ends.pay, token })
+        if (epoch !== planEpoch || reqToken !== token) return
+        if (!res.ok) return sayGoal(res.message, true)
+        paintAccountFollowUp(document, panel, res)
+      }
       document.querySelector("#account-follow-up-btn")?.addEventListener("click", (event) => {
         if (!token) return sayGoal("请先登录。", true)
         const epoch = planEpoch
         const reqToken = token
-        void holdWhile(event.currentTarget, async () => {
-          const res = await loadAccountFollowUp({ fetchImpl: fetch, payOrigin: ends.pay, token })
-          if (epoch !== planEpoch || reqToken !== token) return
-          if (!res.ok) return sayGoal(res.message, true)
-          paintAccountFollowUp(document, document.querySelector("#account-follow-up-panel"), res)
-        })
+        void holdWhile(event.currentTarget, () => refreshAccountFollowUp(epoch, reqToken))
+      })
+      document.querySelector("#account-follow-up-panel")?.addEventListener("click", (event) => {
+        const button = event.target instanceof Element ? event.target.closest("button[data-action]") : null
+        if (!button || button.dataset.kind !== "goal") return
+        const action = button.dataset.action
+        const goalId = button.dataset.id
+        if (!goalId) return
+        if (!token) return sayGoal("请先登录。", true)
+        const epoch = planEpoch
+        const reqToken = token
+        const findCard = () => document.querySelector(`#goal-list [data-kind="goal"][data-item="${goalId}"]`)
+        if (action === "follow-up") {
+          void holdWhile(button, async () => {
+            const res = await loadGoalFollowUp({ fetchImpl: fetch, payOrigin: ends.pay, token, goalId })
+            if (epoch !== planEpoch || reqToken !== token) return
+            if (!res.ok) return sayGoal(res.message, true)
+            const card = findCard()
+            if (card) {
+              let slot = card.querySelector("[data-follow-up]")
+              if (!slot) {
+                slot = document.createElement("div")
+                slot.dataset.followUp = goalId
+                card.append(slot)
+              }
+              paintFollowUp(document, slot, res.followUp, goalId)
+              if (typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: "smooth", block: "nearest" })
+            }
+          })
+          return
+        }
+        if (action === "decide-next") {
+          void holdWhile(button, async () => {
+            const res = await decideGoalNextRequest({ fetchImpl: fetch, payOrigin: ends.pay, token, goalId })
+            if (epoch !== planEpoch || reqToken !== token) return
+            sayItem(goalId, res.message, !res.ok || res.decided === "revoked" || res.decided === "refused")
+            if (res.ok && res.decided === "allowed") await refreshGoals()
+            await refreshAccountFollowUp(epoch, reqToken)
+          })
+          return
+        }
+        if (action === "reconcile-follow-up") {
+          void holdWhile(button, async () => {
+            const res = await reconcileGoalFollowUp({ fetchImpl: fetch, payOrigin: ends.pay, token, goalId })
+            if (epoch !== planEpoch || reqToken !== token) return
+            if (!res.ok) return sayItem(goalId, res.message, true)
+            await refreshGoals()
+            await refreshAccountFollowUp(epoch, reqToken)
+          })
+        }
       })
       document.querySelector("#export-core").addEventListener("click", (event) => {
         void holdWhile(event.currentTarget, () => downloadCoreExport())

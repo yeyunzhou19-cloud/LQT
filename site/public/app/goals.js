@@ -370,6 +370,13 @@ function presentTask(row, depth) {
     step: stepReason(row),
     parentTaskId: typeof row.parentTaskId === "string" ? row.parentTaskId : "",
     stateVersion: Number.isInteger(row.stateVersion) && row.stateVersion >= 0 ? row.stateVersion : 0,
+    requiredCapabilities: Array.isArray(row.requiredCapabilities)
+      ? row.requiredCapabilities.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim())
+      : [],
+    dependsOnTaskIds: Array.isArray(row.dependsOnTaskIds)
+      ? row.dependsOnTaskIds.filter((d) => typeof d === "string" && d.trim()).map((d) => d.trim())
+      : [],
+    planningRationale: typeof row.planningRationale === "string" ? row.planningRationale.trim() : "",
   };
 }
 
@@ -734,6 +741,19 @@ function renderTask(document, task) {
     textBlock(document, "说明", task.brief),
     textBlock(document, "完成条件", task.doneWhen),
   );
+  const planHints = [];
+  if (Array.isArray(task.requiredCapabilities) && task.requiredCapabilities.length) {
+    planHints.push(`所需能力：${task.requiredCapabilities.join("、")}`);
+  }
+  if (Array.isArray(task.dependsOnTaskIds) && task.dependsOnTaskIds.length) {
+    planHints.push(`前置依赖：${task.dependsOnTaskIds.length} 项`);
+  }
+  if (planHints.length) {
+    box.append(element(document, "p", "quiet", planHints.join(" · ")));
+  }
+  if (task.planningRationale) {
+    box.append(element(document, "p", "quiet", `规划依据：${task.planningRationale}`));
+  }
   if (task.id) {
     const run = element(document, "div", "row");
     run.append(
@@ -1387,7 +1407,21 @@ export function paintAccountFollowUp(document, container, data) {
         : g.decideable
           ? "已授权，可推进下一步"
           : (g.next?.reason || "暂无待处理项");
-      li.textContent = `${g.title || g.goalId} — ${statusText}`;
+      const line = document.createElement("span");
+      line.textContent = `${g.title || g.goalId} — ${statusText}`;
+      li.append(line);
+      if (g.goalId) {
+        const actions = document.createElement("div");
+        actions.className = "row";
+        actions.append(actionButton(document, "goal", g.goalId, "follow-up", "查看跟进"));
+        if (g.decideable === true) {
+          actions.append(actionButton(document, "goal", g.goalId, "decide-next", "推进下一步"));
+        }
+        if (g.next?.kind === "await_evidence") {
+          actions.append(actionButton(document, "goal", g.goalId, "reconcile-follow-up", "对账运行状态"));
+        }
+        li.append(actions);
+      }
       ul.append(li);
     }
     box.append(ul);
