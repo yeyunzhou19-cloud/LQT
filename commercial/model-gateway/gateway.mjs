@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -15,15 +15,18 @@ const respond = (res, code, data) => {
   res.end(JSON.stringify(data));
 };
 
-export function gateway({ accounts, secret, database, send = fetch, timeout = 90000 }) {
+export function gateway({ serviceKey, accounts, secret, database, send = fetch, timeout = 90000 }) {
   if (!secret || !database || !Array.isArray(accounts) || !accounts.length)
     throw Error('Missing server configuration');
+  if (typeof serviceKey !== 'string' || !/^[a-f0-9]{64}$/.test(serviceKey) || serviceKey === secret)
+    throw Error('Invalid LQT service credential');
+  const expected = Buffer.from(serviceKey);
   const keys = new Map();
   const ids = new Set();
   for (const {id, key, daily} of accounts) {
     if (!/^[a-z0-9_-]{1,64}$/i.test(id ?? '') || typeof id !== 'string' ||
         typeof key !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(key) ||
-        key === secret || ids.has(id) || keys.has(digest(key)) ||
+        key === serviceKey || key === secret || ids.has(id) || keys.has(digest(key)) ||
         !Number.isSafeInteger(daily) || daily < 1) throw Error('Invalid gateway account');
     keys.set(digest(key), {id, daily});
     ids.add(id);
@@ -53,6 +56,10 @@ export function gateway({ accounts, secret, database, send = fetch, timeout = 90
       res.setHeader('connection','close');
       respond(res,code,{error:{message},request});
     };
+    const supplied = req.headersDistinct['x-lqt-service-key'];
+    if (supplied?.length !== 1 || !/^[a-f0-9]{64}$/.test(supplied[0]) ||
+        !timingSafeEqual(Buffer.from(supplied[0]),expected))
+      return fail(403,'internal_only');
     if (req.method === 'GET' && req.url === '/healthz') return respond(res,200,{ok:true});
     const token = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/i)?.[1];
     const alternate = req.headers['x-api-key'];
@@ -143,6 +150,6 @@ if (import.meta.main) {
   let accounts;
   try { accounts = JSON.parse(env.LQT_ACCOUNTS); }
   catch { throw Error('Invalid LQT_ACCOUNTS'); }
-  const server = gateway({accounts,secret:env.DEEPSEEK_API_KEY,database:env.LQT_DB});
+  const server = gateway({serviceKey:env.LQT_SERVICE_KEY,accounts,secret:env.DEEPSEEK_API_KEY,database:env.LQT_DB});
   server.listen(8787,'127.0.0.1',()=>console.log('LQT gateway listening on loopback:8787'));
 }
