@@ -1,16 +1,46 @@
-✔ fail closed without credentials (3.446099ms)
-✔ invalid requests never reach provider (97.828211ms)
-✔ chat forwards tools but drops client routing and cookies (11.003656ms)
-✔ messages supports SSE and server-managed credentials (6.182477ms)
-✔ concurrent limits persist across restart and isolate users (16.365503ms)
-✔ upstream errors are redacted (7.157502ms)
-✔ timeout and concurrency ceiling (158.883872ms)
-✔ direct clients cannot use any endpoint or spend quota (21.866169ms)
-ℹ tests 8
+✔ a missing company key does not fetch and reports converse unavailable (2.252393ms)
+✔ LK666_API_KEY is used only when LINGQITU_LK666_KEY is empty, and the prompt stays on lk666 (3.280243ms)
+✔ an empty model reply is not turned into evidence (1.174812ms)
+✔ op-5-5 is an anthropic POST /v1/messages call, and the catalog name is not Opus (19.440889ms)
+✔ a caller who omits the model gets op-5-5 on /v1/messages (3.812374ms)
+✔ an openai chat completion and a responses call use their catalog paths (2.205313ms)
+✔ a gemini model is POST /v1beta/models/{model}:generateContent (0.830372ms)
+✔ the key is read only from the environment (2.290684ms)
+✔ failures, the safe replay, and a returned reply do not contain the key (9.996469ms)
+✔ a chat base outside the lk666 model API is refused (2.841798ms)
+✔ the documented backup origin and a video URL on that host stay on lk666 (1.383724ms)
+✔ a failed call is sent once and the stand-in receives the anthropic body (4.390667ms)
+✔ openai, responses, and gemini replies are read without a second call (5.139704ms)
+✔ an unknown model needs a protocol, and a short key is not sent (0.529367ms)
+✔ op-5-5 tools, a picture, and a tool result stay on POST /v1/messages (4.200378ms)
+✔ an openai chat call can carry tools, an image_url, and stream (0.263603ms)
+✔ a tool_use reply and an anthropic stream are answers (1.250155ms)
+✔ auto-route starts at op-5-5 and the result has no model name (19.756645ms)
+✔ a failed op-5-5 call tries sn-5-5, then the later backups, and a later success is the turn (1.534856ms)
+✔ an empty reply is a failure, and the backup origin is used only after this origin's models fail (8.287885ms)
+✔ a network failure retries the same model on the next lk666 origin and never leaves those hosts (5.57179ms)
+✔ a caller-supplied key is ignored and secrets in replies or errors are redacted (4.546971ms)
+✔ every attempt failing reuses the public failure line and does not name a model (1.590268ms)
+✔ a named model is returned only on that path, and failover stays on its protocol (3.3296ms)
+✔ an explicit other protocol is not failed over onto Anthropic messages (2.675743ms)
+✔ loopback stays on loopback, and a US host in the environment is never called (5.546351ms)
+✔ tools are forwarded, a tool-only reply succeeds, and a 402 stays on the two domestic hosts (4.806534ms)
+✔ one LQT server secret suffices for a hosted task (8.961677ms)
+✔ explicit model and streamed messages use the selected protocol (1.930349ms)
+✔ never silently switch a requested model or retry at an old provider (0.867957ms)
+✔ fail closed without credentials (4.579607ms)
+✔ invalid requests never reach provider (100.87837ms)
+✔ chat forwards tools but drops client routing and cookies (17.218185ms)
+✔ messages supports SSE and server-managed credentials (7.11542ms)
+✔ concurrent limits persist across restart and isolate users (16.739106ms)
+✔ upstream errors are redacted (6.939935ms)
+✔ timeout and concurrency ceiling (159.952466ms)
+✔ direct clients cannot use any endpoint or spend quota (29.379532ms)
+ℹ tests 38
 ℹ suites 0
-ℹ pass 8
+ℹ pass 38
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 506.041068
+ℹ duration_ms 736.421618
