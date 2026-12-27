@@ -9,6 +9,7 @@
  * not counts, decide completion when a task has them; legacy no-criteria tasks keep the count path.
  * After a step, the next decision is another dispatch, a nod, or a blocked reason. */
 
+import { refreshBalance, TASK_HOLD } from "./quota.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1545,6 +1546,27 @@ export function recoverInterrupted(tables, now = Date.now()) {
   }
 }
 
+function withinBudget(work) {
+  return Number.isSafeInteger(work?.quotaLimit) && work.quotaLimit >= TASK_HOLD && work.quotaLimit <= 3
+    && Array.isArray(work.billingIds) && (work.billingIds.length + 1) * TASK_HOLD <= work.quotaLimit;
+}
+
+// A released hold can still receive a late usage report. Never recycle its budget slot.
+export function botBillingTarget(tables, user, ref, now) {
+  if (typeof ref?.taskId !== "string" || typeof ref.assignmentId !== "string" || !ref.assignmentId) return null;
+  const task = taskOf(tables, user.id, ref.taskId);
+  if (task?.status !== "verifying") return null;
+  const issued = latestDispatch(tables, task);
+  if (!issued?.botTurnClaimed || issued.runtimeAssignmentId !== ref.assignmentId) return null;
+  if (!issued.scheduled) return { issued };
+  const goal = goalOf(tables, task);
+  const work = goal?.botWork;
+  if (goal?.status !== "active" || !goal.progressCheck || !withinBudget(work) || work.id !== issued.scheduleId
+      || !(work.expiresAt > now) || issued.billingId || hasUnknownSideEffect(tables, task)
+      || !work.bindings?.[task.id] || botBinding(tables, task, registryFor(tables, user.id, now), now) !== work.bindings[task.id]) return null;
+  return { issued, work };
+}
+
 function noteDesktopTurn(account, tables, taskId, body, now) {
   if (account.surface !== "desktop") return fail(403, DESKTOP_ONLY);
   const event = body?.event === "opened" ? "turn_opened" : body?.event === "failed" ? "turn_failed" : "";
@@ -1567,7 +1589,8 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
       if (issued.scheduled) {
         const goal = goalOf(tables, task);
         const work = goal?.botWork;
-        if (goal?.status !== "active" || !work?.id || !(work.expiresAt > now) || work.id !== issued.scheduleId || !goal.progressCheck
+        if (body.quotaProtocol !== 1 || !withinBudget(work) || refreshBalance(account.user, now) < TASK_HOLD
+            || goal?.status !== "active" || !work?.id || !(work.expiresAt > now) || work.id !== issued.scheduleId || !goal.progressCheck
             || grant.decisionMode !== "auto" || !work.bindings?.[task.id] || hasUnknownSideEffect(tables, task)
             || dependencyStateOf(tables, task).blocked
             || botBinding(tables, task, registryFor(tables, account.user.id, now), now) !== work.bindings[task.id]) {
@@ -2088,7 +2111,11 @@ function configureBotWork(account, tables, id, input, now) {
     delete goal.botWork;
   } else {
     if (input.enabled !== true || input.confirm !== true || !goal.progressCheck || goal.status !== "active") return fail(409, NOT_NOW);
+    const quotaLimit = input.quotaLimit;
+    if (!Number.isSafeInteger(quotaLimit) || quotaLimit < TASK_HOLD || quotaLimit > 3) return fail(400, "请设置 1 至 3 个额度单位的预算。");
+    if (goal.botWork && goal.botWork.quotaLimit !== quotaLimit) return fail(409, "请先关闭当前自动推进，再确认新预算。");
     if (!goal.botWork) {
+      if (refreshBalance(account.user, now) < TASK_HOLD) return fail(409, "账户额度不足。");
       const list = registryFor(tables, account.user.id, now);
       const bindings = {};
       for (const task of tasks) {
@@ -2098,14 +2125,15 @@ function configureBotWork(account, tables, id, input, now) {
       }
       const count = Object.keys(bindings).length;
       if (!count) return fail(409, "请先为就绪任务授权在线本地 Bot 自动执行。");
-      goal.botWork = { id: crypto.randomUUID(), bindings, remaining: Math.min(3, count), nextAt: now + CHECK_HOUR, expiresAt: now + 24 * CHECK_HOUR };
+      goal.botWork = { id: crypto.randomUUID(), bindings, quotaLimit, billingIds: [], remaining: Math.min(3, count, Math.floor(quotaLimit / TASK_HOLD)), nextAt: now + CHECK_HOUR, expiresAt: now + 24 * CHECK_HOUR };
     }
   }
   return { status: 200, body: { ok: true, goal: decideGoalBody(tables, account, goal, now) } };
 }
 
 function stillBound(tables, goal, task, work, now) {
-  if (goal.botWork !== work || !(work.expiresAt > now) || !goal.progressCheck || goal.status !== "active" || goal.retainUntil
+  if (!withinBudget(work) || refreshBalance(tables.usersById.get(goal.ownerUserId), now) < TASK_HOLD
+      || goal.botWork !== work || !(work.expiresAt > now) || !goal.progressCheck || goal.status !== "active" || goal.retainUntil
       || !Number.isInteger(work.remaining) || work.remaining < 1 || work.remaining > 3
       || !task || task.status !== "ready" || task.retainUntil || task.ownerUserId !== goal.ownerUserId
       || !work.bindings?.[task.id] || latestDispatch(tables, task) || hasUnknownSideEffect(tables, task)) return false;
@@ -2126,6 +2154,12 @@ export async function tickBotWork(tables, save, clock = Date.now) {
     if (!(work.expiresAt > now)) {
       work.remaining = 0;
       work.reason = "自动推进已到期，请重新确认。";
+      await save();
+      return;
+    }
+    if (!withinBudget(work) || refreshBalance(user, now) < TASK_HOLD) {
+      work.remaining = 0;
+      work.reason = "预算无效、已用完或账户额度不足，已停止自动推进。";
       await save();
       return;
     }

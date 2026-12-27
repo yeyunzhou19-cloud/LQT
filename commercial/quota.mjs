@@ -3,6 +3,8 @@
  * A credit pack does not expire. A freeze takes monthly packs first, soonest expiry first.
  * Settle charges from that freeze and refunds the rest. A monthly refund at or after expiresAt is dropped. */
 
+export const TASK_HOLD = 1;
+
 export function ensurePacks(user) {
   if (Array.isArray(user.packs)) return user;
   const remaining = Number.isInteger(user.turns) && user.turns > 0 ? user.turns : 0;

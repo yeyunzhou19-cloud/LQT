@@ -1,10 +1,11 @@
 // The pay process is JavaScript. This test is its TypeScript runtime importer.
 // @ts-nocheck
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { removeTempDir } from "./testing/cleanup.ts";
 
 import { resetDesktopEvidence } from "../commercial/desktop-evidence.mjs";
 import { setCoreRuntimePort, setHostedCall, setRuntimeRoot, setRuntimeToolHost } from "../commercial/orchestration.mjs";
@@ -95,7 +96,10 @@ afterEach(async () => {
   }
   // Windows keeps the SQLite files locked until the dispatch stores close.
   coreDispatch.closeDispatchRuntimes();
-  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of roots.splice(0)) {
+    await removeTempDir(dir);
+    expect(existsSync(dir)).toBe(false);
+  }
 });
 
 function world(email) {
@@ -651,6 +655,8 @@ it.each(["direct", "http"])("runs two Bot assignments through the local driver a
     const turn = turns.find((row) => row.companyTask.taskId === task.id);
     expect(turn).toMatchObject({ botId: bot, threadId: `bot-${bot}-task-${task.id}` });
     expect(turn.companyTask.assignmentId).toBe(ids.get(task.id));
+    expect(seen.filter((entry) => entry.path === "/api/cloud/tasks" && entry.body.botTurn?.taskId === task.id).map((entry) => entry.body.botTurn))
+      .toEqual([{ taskId: task.id, assignmentId: ids.get(task.id) }]);
     expect(readFileSync(join(desk.root, "notes", `${bot}.txt`), "utf8")).toBe(bot);
     expect(evidence.find((row) => row.path.endsWith(`/${task.id}/evidence`)).body).toMatchObject({
       assignmentId: ids.get(task.id), filesChanged: [`notes/${bot}.txt`], okToolCalls: 1,

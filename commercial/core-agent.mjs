@@ -377,6 +377,19 @@ function taskView(tables, row) {
   return { ...view, execution };
 }
 
+function botWorkView(tables, goal) {
+  const { remaining, nextAt, reason, quotaLimit, billingIds } = goal.botWork;
+  let charged = 0;
+  let held = 0;
+  for (const id of Array.isArray(billingIds) ? billingIds : []) {
+    const bill = tables.tasks?.get(id);
+    if (bill?.userId !== goal.ownerUserId || bill.kind !== "turn") continue;
+    charged += bill.charged;
+    held += bill.hold;
+  }
+  return { remaining, nextAt, reason, quotaLimit, charged, held };
+}
+
 function goalView(tables, goal) {
   const milestones = [...tables.milestones.values()]
     .filter((row) => row && !isRetained(row) && row.goalId === goal.id && row.ownerUserId === goal.ownerUserId)
@@ -393,7 +406,7 @@ function goalView(tables, goal) {
     description: goal.description,
     successCriteria: goal.successCriteria,
     status: goal.status,
-    ...(goal.botWork ? { botWork: { remaining: goal.botWork.remaining, nextAt: goal.botWork.nextAt, reason: goal.botWork.reason } } : {}),
+    ...(goal.botWork ? { botWork: botWorkView(tables, goal) } : {}),
     ...(goal.progressCheck ? { progressCheck: { ...goal.progressCheck } } : {}),
     priority: goal.priority,
     dueAt: goal.dueAt,

@@ -811,12 +811,26 @@ function renderGoal(document, goal) {
     card.append(actionRow(document, "goal", goal.id), planRow);
     if (check) {
       const work = goal.botWork;
+      if (!work && goal.status === "active") {
+        const limit = element(document, "select");
+        limit.dataset.botBudget = "true";
+        for (const value of [1, 2, 3]) {
+          const option = element(document, "option", "", value + " 个额度单位");
+          option.value = String(value);
+          limit.append(option);
+        }
+        planRow.append(labeled(document, "本次自动推进预算", limit));
+      }
       if (work || goal.status === "active") {
         planRow.append(actionButton(document, "goal", goal.id, work ? "disable-bot-work" : "enable-bot-work",
           work ? "关闭自动推进" : "开启本地 Bot 自动推进（每小时一步，最多三步）"));
       }
       if (work) {
-        const schedule = work.remaining && goal.status === "active" ? "下次检查 " + new Date(work.nextAt).toLocaleString() : "";
+        const usage = work.quotaLimit
+          ? "本次预算 " + work.quotaLimit + " 个额度单位 · 已扣 " + work.charged + " · 冻结 " + work.held
+          : "旧计划缺少预算，请关闭后重新确认。";
+        card.append(element(document, "p", "quiet", usage));
+        const schedule = work.quotaLimit && work.remaining && goal.status === "active" ? "下次检查 " + new Date(work.nextAt).toLocaleString() : "";
         card.append(element(document, "p", "quiet", ["自动推进剩余 " + work.remaining + " 步", schedule, work.reason].filter(Boolean).join(" · ")));
       }
       if (check.unread && check.progressId && goal.status === "active") {
@@ -962,13 +976,13 @@ function itemPath(kind, id) {
   return "";
 }
 
-export function postCoreAction({ fetchImpl, payOrigin, token, kind, id, action, progressId }) {
+export function postCoreAction({ fetchImpl, payOrigin, token, kind, id, action, progressId, quotaLimit }) {
   let body = kind === "goal" && ["enable-progress-check", "disable-progress-check"].includes(action) ? { action } : statusBody(action);
   if (kind === "goal" && action === "read-progress-check" && progressId) body = { action, progressId };
   const path = itemPath(kind, id);
   if (path && kind === "goal" && (action === "enable-bot-work" || action === "disable-bot-work")) {
     const enabled = action === "enable-bot-work";
-    return callCore(fetchImpl, payOrigin, token, "POST", path + "/bot-work", { enabled, confirm: enabled });
+    return callCore(fetchImpl, payOrigin, token, "POST", path + "/bot-work", { enabled, confirm: enabled, ...(enabled ? { quotaLimit } : {}) });
   }
   if (!body || !path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
   return callCore(fetchImpl, payOrigin, token, "POST", path, body);

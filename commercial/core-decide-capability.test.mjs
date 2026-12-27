@@ -361,6 +361,7 @@ async function scheduledFixture(mode = "auto", count = 1) {
   }, recordAssignmentEvidence(_db, _uid, runtimeAssignmentId, evidence) {
     return { runtimeAssignmentId, location: "local", status: "completed", evidence };
   } });
+  user.turns = 5;
   tables.usersById = new Map([[user.id, user]]);
   let now = 1_000_000;
   const bots = [{ id: "worker", name: "研究", skills: ["research"] }];
@@ -383,7 +384,7 @@ async function scheduledFixture(mode = "auto", count = 1) {
   return {
     tables, dispatched, change, goal: tables.goals.get(goal.id),
     desktop: (route, body) => post(route, body, { user, surface: "desktop", desktopId: "desk-1" }),
-    configure: (enabled = true, as) => post(path + "/bot-work", { enabled, confirm: true }, as),
+    configure: (enabled = true, as, quotaLimit = 3) => post(path + "/bot-work", { enabled, confirm: true, quotaLimit }, as),
     advance(refresh = true) { now += 3600000; if (refresh) online(); },
     tick: (save = async () => {}) => tickBotWork(tables, save, () => now),
     revoke: () => post("/api/core-agent/grants/" + [...tables.coreGrants.keys()][0] + "/revoke", {}),
@@ -409,7 +410,7 @@ test("periodic checks alone never execute, scheduled bot work is bounded and one
     assert.equal(f.dispatched.at(-1).level, "auto");
     const path = "/api/core-agent/tasks/" + f.dispatched.at(-1).taskId;
     const assignmentId = "assign-" + i;
-    const opened = await f.desktop(path + "/desktop-turn", { event: "opened", assignmentId });
+    const opened = await f.desktop(path + "/desktop-turn", { event: "opened", assignmentId, quotaProtocol: 1 });
     assert.equal(opened.status, 200);
     const receipt = await f.desktop(path + "/evidence", {
       assignmentId, botId: "worker", okToolCalls: 1, toolCalls: 1, filesChanged: ["report.txt"],
@@ -468,7 +469,7 @@ test("the desktop must still have the original authorization when opening schedu
     assert.equal(f.dispatched.length, 1);
     await change(f);
     const opened = await f.desktop("/api/core-agent/tasks/" + f.dispatched[0].taskId + "/desktop-turn", {
-      event: "opened", assignmentId: "assign-1",
+      event: "opened", assignmentId: "assign-1", quotaProtocol: 1,
     });
     assert.equal(opened.status, 409);
     assert.notEqual([...f.tables.coreDispatches.values()][0].botTurnClaimed, true);
@@ -482,4 +483,81 @@ test("scheduled work expires even if the grant is still valid and the service mi
   await f.tick();
   assert.equal(f.dispatched.length, 0);
   assert.equal(f.goal.botWork.remaining, 0);
+});
+
+test("scheduled quota requires explicit bounds and stops on insufficient funds or legacy state", async () => {
+  for (const invalid of [null, 0, 1.5, "1", 4]) {
+    const f = await scheduledFixture();
+    assert.equal((await f.configure(true, undefined, invalid)).status, 400);
+    assert.equal(f.goal.botWork, undefined);
+  }
+  for (const legacy of [false, true]) {
+    const f = await scheduledFixture("auto", 3);
+    assert.equal((await f.configure(true, undefined, 1)).status, 200);
+    assert.equal(f.goal.botWork.remaining, 1);
+    assert.equal((await f.configure(true, undefined, 3)).status, 409);
+    if (legacy) delete f.goal.botWork.quotaLimit;
+    else f.tables.usersById.get(f.goal.ownerUserId).packs[0].remaining = 0;
+    f.advance();
+    await f.tick();
+    assert.equal(f.dispatched.length, 0);
+    assert.equal(f.goal.botWork.remaining, 0);
+  }
+});
+
+test("scheduled Bot billing binds one Pay turn, survives restart and shows actual holds and charges", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { keySettings } = await import("./keys.mjs");
+  const { handlePay, handlePayRequest, loadPayState, savePayState, startPayServer } = await import("./pay/server.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "lqt-quota-"));
+  const file = join(dir, "state.json");
+  const key = process.env.LINGQITU_PASS_SIGNING_KEY;
+  t.after(() => {
+    if (key === undefined) delete process.env.LINGQITU_PASS_SIGNING_KEY;
+    else process.env.LINGQITU_PASS_SIGNING_KEY = key;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.LINGQITU_PASS_SIGNING_KEY = keySettings().shenzhen.LINGQITU_PASS_SIGNING_KEY;
+  const f = await scheduledFixture("auto", 3);
+  await f.configure(true, undefined, 1);
+  f.advance();
+  const session = createHash("sha256").update("budget-test").digest("hex");
+  f.tables.sessions = new Map([[session, f.goal.ownerUserId]]);
+  const token = crypto.randomUUID();
+  f.tables.desktops.get("desk-1").tokenHash = createHash("sha256").update(token).digest("hex");
+  writeFileSync(file, JSON.stringify(Object.fromEntries(Object.entries(f.tables).map(([name, rows]) => [name, [...rows]]))));
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 4_570_000 });
+  const server = await startPayServer(0, { ...keySettings().shenzhen, LINGQITU_PAY_STATE: file });
+  t.mock.timers.tick(30_000);
+  server.close();
+  await server.writerClosed;
+  assert.equal(f.dispatched.length, 1);
+  const botTurn = { taskId: f.dispatched[0].taskId, assignmentId: "assign-1" };
+  const path = "/api/core-agent/tasks/" + botTurn.taskId + "/desktop-turn";
+  const claim = (data) => handlePayRequest("POST", path, data, "Bearer " + token, Date.now());
+  const body = { event: "opened", assignmentId: botTurn.assignmentId };
+  assert.equal((await claim(body)).status, 409);
+  assert.equal((await claim({ ...body, quotaProtocol: 1 })).status, 200);
+  const request = (method, route, data) => handlePay(method, route, data, "Bearer budget-test", 4_600_000);
+  const open = (ref) => request("POST", "/api/cloud/tasks", { botTurn: ref });
+  const view = () => request("GET", "/api/core-agent/goals/" + f.goal.id, {}).body.goal.botWork;
+  assert.equal(open({ ...botTurn, assignmentId: "wrong" }).status, 409);
+  const opened = open(botTurn);
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.turns, 4);
+  assert.equal(view().held, 1);
+  assert.equal(view().charged, 0);
+  savePayState(file);
+  loadPayState(file);
+  assert.equal(open(botTurn).status, 409);
+  const settle = () => request("POST", "/api/cloud/tasks/" + opened.body.task.id + "/settle", { reached: true });
+  assert.equal(settle().status, 200);
+  assert.equal(settle().status, 200);
+  assert.equal(view().held, 0);
+  assert.equal(view().charged, 1);
+  assert.equal(view().quotaLimit, 1);
+  assert.equal(open(botTurn).status, 409);
 });

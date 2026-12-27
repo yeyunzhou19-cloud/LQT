@@ -934,10 +934,10 @@ test("Bot authorization has an expiry and never implicitly enables scheduled wor
   assert.equal(requests.length, 1);
   assert.equal(requests[0].body.expiresAt, expiresAt);
   for (const enabled of [true, false]) {
-    await postCoreAction({ ...options, kind: "goal", id, action: enabled ? "enable-bot-work" : "disable-bot-work" });
+    await postCoreAction({ ...options, kind: "goal", id, quotaLimit: 2, action: enabled ? "enable-bot-work" : "disable-bot-work" });
     assert.deepEqual(requests.at(-1), {
       url: PAY + "/api/core-agent/goals/" + id + "/bot-work",
-      body: { enabled, confirm: enabled },
+      body: { enabled, confirm: enabled, ...(enabled ? { quotaLimit: 2 } : {}) },
     });
   }
 });

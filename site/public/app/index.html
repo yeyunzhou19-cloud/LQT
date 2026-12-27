@@ -653,7 +653,12 @@
           })
           return
         }
-        if (action === "enable-bot-work" && !window.confirm("仅推进当前已自动授权的本地 Bot 任务。24 小时内每小时最多派发一步，本次最多三步。关闭进度检查会停止后续派发。确认开启？")) return
+        let quotaLimit
+        if (action === "enable-bot-work") {
+          quotaLimit = Number(button.parentElement.querySelector("[data-bot-budget]")?.value)
+          if (![1, 2, 3].includes(quotaLimit)) return
+          if (!window.confirm("仅推进已自动授权的本地 Bot 任务。24 小时内每小时最多一步，本次最多 " + quotaLimit + " 步，最多扣 " + quotaLimit + " 个任务额度单位。每步冻结 1 个单位，退款不补派。关闭进度检查会停止后续派发。确认开启？")) return
+        }
         if (button.dataset.kind === "task" && (action === "grant-bot" || action === "revoke-bot")) {
           const taskId = button.dataset.id
           const request = { fetchImpl: fetch, payOrigin: ends.pay, token }
@@ -701,7 +706,7 @@
           return
         }
         void holdWhile(button, () => runCore(button.dataset.id, () => postCoreAction({
-          fetchImpl: fetch, payOrigin: ends.pay, token, kind: button.dataset.kind, id: button.dataset.id, action, progressId: button.dataset.progressId,
+          fetchImpl: fetch, payOrigin: ends.pay, token, kind: button.dataset.kind, id: button.dataset.id, action, quotaLimit, progressId: button.dataset.progressId,
         })))
       })
       document.querySelector("#goal-list").addEventListener("submit", (event) => {

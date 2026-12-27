@@ -210,7 +210,7 @@ export async function reportDesktopTurn(
         "content-type": "application/json",
         authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ event, ...(assignmentId ? { assignmentId } : {}) }),
+      body: JSON.stringify({ event, ...(assignmentId ? { assignmentId } : {}), ...(assignmentId && event === "opened" ? { quotaProtocol: 1 } : {}) }),
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });

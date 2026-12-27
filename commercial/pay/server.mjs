@@ -109,7 +109,7 @@ import { commitDomesticRoutine, createMockComputerProvider, DOMESTIC_COMPUTER_RE
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { accountComputer, canStartComputer, desktopOwned, desktopSession, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readAwake, readPass, readUsage, signPass } from "../pass.mjs";
-import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
+import { TASK_HOLD, awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent, storeGeneratedPlan } from "../core-agent.mjs";
@@ -117,7 +117,7 @@ import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
 import { memoryContext } from "../memory.mjs";
-import { checkDueGoals, tickBotWork, recoverInterrupted, registryFor, routeOrchestration, setHostedCall } from "../orchestration.mjs";
+import { botBillingTarget, checkDueGoals, tickBotWork, recoverInterrupted, registryFor, routeOrchestration, setHostedCall } from "../orchestration.mjs";
 import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
@@ -139,7 +139,6 @@ const PACKAGES = [
   { id: "p700", title: "灵启途套餐 700", amount: "700.00", currency: "CNY", quota: 700, kind: "credit" },
   { id: "p1400", title: "灵启途套餐 1400", amount: "1400.00", currency: "CNY", quota: 1400, kind: "credit" },
 ];
-const TASK_HOLD = 1;
 const REPORT_GRACE_MS = 10 * 60 * 1000;
 /** A video job is fetched after it is submitted, so its hold outlives a model call. */
 const VIDEO_HOLD_MS = 2 * 60 * 60 * 1000;
@@ -1462,6 +1461,8 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const key = payKeys().pass;
     if (!key) return { status: 503, body: { ok: false, message: "网络错误，稍后重试" } };
     const helper = body.kind === "helper";
+    const target = body.botTurn !== undefined ? botBillingTarget(TABLES, user, body.botTurn, now) : null;
+    if (body.botTurn !== undefined && (helper || !target)) return { status: 409, body: { ok: false, message: "任务授权或预算已失效。" } };
     if (helper && helpersToday(user.id, now) >= HELPER_DAILY) return { status: 429, body: { ok: false, message: "网络错误，稍后重试" } };
     const hold = helper ? 0 : TASK_HOLD;
     const frozen = freezeBalance(user, hold, now);
@@ -1484,6 +1485,10 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       holdParts: frozen.parts,
     };
     tasks.set(task.id, task);
+    if (target?.work) {
+      target.issued.billingId = task.id;
+      target.work.billingIds.push(task.id);
+    }
     if (!helper) domestic.wake(user.id, "task", now);
     const pass = signPass(key, { uid: user.id, tid: task.id, kind: task.kind }, now);
     return { status: 200, body: { ok: true, task: { id: task.id, title: task.title, body: task.body, status: task.status }, pass, turns: user.turns, total: user.total } };

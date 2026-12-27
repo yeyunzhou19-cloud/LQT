@@ -44,6 +44,7 @@ const ORIGINS = {
 } as const;
 
 interface TurnTask {
+  botTurn?: { taskId: string; assignmentId: string };
   taskId?: string;
   ended?: boolean;
   reached?: boolean;
@@ -101,7 +102,7 @@ export function createLingqituPasses(payOrigin: string, session: () => string, f
         return passOf(await post(lingqituTaskUrl(task.taskId, undefined, payOrigin) + "/pass", token, {}, fetchImpl));
       }
       const helper = !task || task.ended === true;
-      const opened = await post(`${payOrigin}/api/cloud/tasks`, token, { ...(helper ? { kind: "helper" } : {}), messages: [] }, fetchImpl);
+      const opened = await post(`${payOrigin}/api/cloud/tasks`, token, { ...(helper ? { kind: "helper" } : {}), ...(task?.botTurn && !helper ? { botTurn: task.botTurn } : {}), messages: [] }, fetchImpl);
       const pass = passOf(opened);
       const taskId = typeof opened.body.task?.id === "string" ? opened.body.task.id : "";
       if (!taskId) throw new Error(NETWORK);
@@ -253,6 +254,9 @@ export async function createLingqituRuntime(input: DriverCreateInput<unknown>, d
       ...adapter,
       async sendTurn(turn) {
         const task: TurnTask = {};
+        if (turn.companyTask?.assignmentId) {
+          task.botTurn = { taskId: turn.companyTask.taskId, assignmentId: turn.companyTask.assignmentId };
+        }
         const previous = byThread.get(turn.threadId);
         byThread.set(turn.threadId, task);
         if (turn.companyTask) {
