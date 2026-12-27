@@ -2029,6 +2029,15 @@ async function followUpGoal(account, tables, goalId, now) {
 
 const CHECK_HOUR = 3_600_000;
 
+function progressNotice(previous, kind, taskId, reason) {
+  if (kind === "await_evidence" || kind === "done") return {};
+  const subject = taskId || "";
+  if (previous.progressId && previous.kind === kind && previous.subject === subject && previous.reason === reason) {
+    return { kind, subject, progressId: previous.progressId, unread: previous.unread };
+  }
+  return { kind, subject, progressId: crypto.randomUUID(), unread: true };
+}
+
 // A check may be replayed after a crash. Never dispatch or reconcile from this clock.
 export function checkDueGoals(tables, now) {
   let changed = 0;
@@ -2043,15 +2052,17 @@ export function checkDueGoals(tables, now) {
       if (!context) continue;
       const { attention, decideable } = followUpAttention(tables, account, goal, context.tasks, now);
       const next = deriveFollowUpNext(goal, context.tasks, attention, decideable);
+      const reason = next ? next.reason || "请查看目标跟进。" : "有已授权的步骤可推进。";
       goal.progressCheck = {
-        checkedAt: now, nextAt: now + CHECK_HOUR,
-        reason: next?.reason || "有已授权的步骤可推进。",
+        checkedAt: now, nextAt: now + CHECK_HOUR, reason,
+        ...progressNotice(check, next?.kind ?? "ready", next?.taskId, reason),
       };
     } catch {
       const failures = (check.failures ?? 0) + 1;
+      const reason = failures >= 3 ? "连续检查失败，请关闭后重新开启。" : "检查失败，稍后重试。";
       goal.progressCheck = {
-        failures, nextAt: failures >= 3 ? null : now + 60_000 * 2 ** (failures - 1),
-        reason: failures >= 3 ? "连续检查失败，请关闭后重新开启。" : "检查失败，稍后重试。",
+        failures, nextAt: failures >= 3 ? null : now + 60_000 * 2 ** (failures - 1), reason,
+        ...(failures >= 3 ? progressNotice(check, "check_failed", "", reason) : {}),
       };
     }
     if (++changed >= 50) break;

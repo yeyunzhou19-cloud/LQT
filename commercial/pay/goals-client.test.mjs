@@ -866,7 +866,7 @@ test("paintGoals renders task planning metadata when present and omits it when a
       {
         id: "11111111-1111-4111-8111-111111111111",
         title: "多 Bot 协同上线",
-        progressCheck: { checkedAt: 1000, nextAt: 3601000, reason: "检查完成" },
+        progressCheck: { unread: true, progressId: "n1", checkedAt: 1000, nextAt: 3601000, reason: "检查完成" },
         description: "按能力拆分任务",
         successCriteria: "全部验收通过",
         status: "active",
@@ -895,9 +895,26 @@ test("paintGoals renders task planning metadata when present and omits it when a
     ],
   });
   const text = created.map((e) => e.textContent).join(" ");
+  assert.ok(text.includes("标为已读"));
   assert.ok(text.includes("检查完成"));
   assert.ok(text.includes("关闭每小时检查"));
   assert.ok(text.includes("所需能力：skill:frontend-dev"));
   assert.ok(text.includes("前置依赖：1 项"));
   assert.ok(text.includes("规划依据：依赖调研结论后开发"));
+});
+
+test("acknowledging a progress update sends only its id and action to the selected goal", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  let sent;
+  await postCoreAction({
+    payOrigin: PAY, token: "ab".repeat(32), kind: "goal", id, action: "read-progress-check", progressId: "update-1",
+    fetchImpl: async (url, options) => {
+      sent = { url, method: options.method, body: JSON.parse(options.body) };
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  assert.deepEqual(sent, {
+    url: PAY + "/api/core-agent/goals/" + id, method: "POST",
+    body: { action: "read-progress-check", progressId: "update-1" },
+  });
 });

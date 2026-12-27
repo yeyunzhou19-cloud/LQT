@@ -136,6 +136,14 @@ test("periodic checks require owner opt-in, survive reload, coalesce missed hour
   assert.equal(change("enable-progress-check", 2, { id: "other" }).status, 404);
   assert.equal(change("enable-progress-check", 2).status, 200);
   assert.equal(checkDueGoals(tables, 2), 1);
+  const read = (progressId, owner = user) => routeCoreAgent("POST", path, { action: "read-progress-check", progressId }, owner, tables, 3);
+  const first = tables.goals.get(goal.id).progressCheck;
+  assert.equal(first.unread, true);
+  assert.equal(read(first.progressId, { id: "other" }).status, 404);
+  assert.equal(read("wrong").status, 409);
+  assert.equal(first.unread, true);
+  assert.equal(read(first.progressId).body.goal.progressCheck.unread, false);
+  assert.equal(read(first.progressId).status, 200);
   assert.equal(change("enable-progress-check", 3).body.goal.progressCheck.nextAt, hour + 2);
   assert.equal(checkDueGoals(tables, 3), 0);
   tables.goals = new Map(JSON.parse(JSON.stringify([...tables.goals])));
@@ -146,6 +154,8 @@ test("periodic checks require owner opt-in, survive reload, coalesce missed hour
   assert.equal(checkDueGoals(tables, 3 * hour), 0);
   const check = routeCoreAgent("GET", path, {}, user, tables, 3 * hour).body.goal.progressCheck;
   assert.equal(check.nextAt, 4 * hour);
+  assert.equal(check.progressId, first.progressId);
+  assert.equal(check.unread, false);
   assert.ok(check.reason);
   const tasks = tables.coreTasks;
   tables.coreTasks = null;
@@ -154,6 +164,11 @@ test("periodic checks require owner opt-in, survive reload, coalesce missed hour
     assert.equal(checkDueGoals(tables, at), 0);
   }
   tables.coreTasks = tasks;
+  const failed = tables.goals.get(goal.id).progressCheck;
+  assert.equal(failed.unread, true);
+  assert.notEqual(failed.progressId, first.progressId);
+  assert.equal(read(first.progressId).status, 409);
+  assert.equal(failed.unread, true);
   assert.equal(checkDueGoals(tables, 5 * hour), 0);
   assert.equal(change("disable-progress-check", 5 * hour).status, 200);
   assert.equal(change("enable-progress-check", 6 * hour).status, 200);

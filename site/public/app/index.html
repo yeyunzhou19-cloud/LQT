@@ -690,7 +690,7 @@
           return
         }
         void holdWhile(button, () => runCore(button.dataset.id, () => postCoreAction({
-          fetchImpl: fetch, payOrigin: ends.pay, token, kind: button.dataset.kind, id: button.dataset.id, action,
+          fetchImpl: fetch, payOrigin: ends.pay, token, kind: button.dataset.kind, id: button.dataset.id, action, progressId: button.dataset.progressId,
         })))
       })
       document.querySelector("#goal-list").addEventListener("submit", (event) => {

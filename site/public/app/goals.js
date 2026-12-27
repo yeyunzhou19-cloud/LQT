@@ -809,6 +809,11 @@ function renderGoal(document, goal) {
     }
     card.append(actionRow(document, "goal", goal.id), planRow);
     if (check) {
+      if (check.unread && check.progressId && goal.status === "active") {
+        const read = actionButton(document, "goal", goal.id, "read-progress-check", "标为已读");
+        read.dataset.progressId = check.progressId;
+        card.append(element(document, "strong", "", "新跟进提醒"), read);
+      }
       const result = check.checkedAt ? `上次检查 ${new Date(check.checkedAt).toLocaleString()}：` : "";
       const next = goal.status === "paused" ? "检查已暂停" : check.nextAt ? `下次检查 ${new Date(check.nextAt).toLocaleString()}` : "";
       card.append(element(document, "p", "quiet", [result + (check.reason || ""), next].filter(Boolean).join(" · ")));
@@ -947,8 +952,9 @@ function itemPath(kind, id) {
   return "";
 }
 
-export function postCoreAction({ fetchImpl, payOrigin, token, kind, id, action }) {
-  const body = kind === "goal" && ["enable-progress-check", "disable-progress-check"].includes(action) ? { action } : statusBody(action);
+export function postCoreAction({ fetchImpl, payOrigin, token, kind, id, action, progressId }) {
+  let body = kind === "goal" && ["enable-progress-check", "disable-progress-check"].includes(action) ? { action } : statusBody(action);
+  if (kind === "goal" && action === "read-progress-check" && progressId) body = { action, progressId };
   const path = itemPath(kind, id);
   if (!body || !path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
   return callCore(fetchImpl, payOrigin, token, "POST", path, body);

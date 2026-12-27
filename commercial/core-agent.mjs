@@ -832,6 +832,12 @@ function postTaskAction(tables, userId, taskId, input, now) {
 function postGoalAction(tables, userId, goalId, input, now) {
   const opened = openGoal(tables, userId, goalId);
   if (opened.status) return opened;
+  if (input.action === "read-progress-check") {
+    const check = opened.goal.progressCheck;
+    if (!check?.progressId || input.progressId !== check.progressId) return fail(409, "提醒已变化，请刷新目标。");
+    check.unread = false;
+    return { status: 200, body: { ok: true, goal: goalView(tables, opened.goal) } };
+  }
   if (input.action === "enable-progress-check" || input.action === "disable-progress-check") {
     const goal = opened.goal;
     if (input.action === "enable-progress-check") {
