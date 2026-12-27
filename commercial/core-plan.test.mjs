@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { routeCoreAgent } from "./core-agent.mjs";
+import { routeCoreAgent, storeGeneratedPlan } from "./core-agent.mjs";
 import { newKeyPair } from "./pass.mjs";
 import { handlePay, loadPayState, savePayState } from "./pay/server.mjs";
 
@@ -217,54 +217,49 @@ test("a plan survives the pay snapshot round trip with its history", () => {
   assert.equal(other.status, 401);
 });
 
-test("deleting the first task remaps remaining task metadata and accepting persists requirements on real tasks", () => {
-  const { tables, user } = fresh();
-  const created = routeCoreAgent("POST", "/api/core-agent/plans", {
-    sourceText: "上线官网并调研竞品",
-    proposal: {
-      title: "新产品上线",
-      description: "调研并上线",
-      successCriteria: "完成调研与开发",
-      milestones: [{ title: "M1" }],
-      tasks: [
-        { title: "市场调研", brief: "调研行业", doneWhen: "报告完成" },
-        { title: "官网开发", brief: "开发页面", doneWhen: "页面上线", milestoneIndex: 0 },
-      ],
-    },
-    planningMeta: {
-      tasks: [
-        { index: 0, title: "市场调研", requiredCapabilities: ["bot:bot-research"], rationale: "先做调研" },
-        { index: 1, title: "官网开发", requiredCapabilities: ["bot:bot-dev"], dependsOn: [0], rationale: "依赖调研" },
-      ],
-    },
-  }, user, tables, NOW);
+test("generated drafts bind same-title tasks to stable keys across edits, persistence and acceptance", () => {
+  const tables = blankTables();
+  const user = { id: "user-a" };
+  const now = Date.now();
+  const task = { title: "官网开发", brief: "开发页面", doneWhen: "页面上线", milestoneIndex: 0 };
+  const goalInput = { ...proposal(), tasks: [task, task, task] };
+  const planningMeta = { tasks: [
+    { index: 0, title: task.title, requiredCapabilities: ["bot:research"] },
+    { index: 1, title: task.title, requiredCapabilities: ["bot:dev"], dependsOn: [0], rationale: "开发" },
+    { index: 2, title: task.title, requiredCapabilities: ["bot:qa"], dependsOn: [1] },
+  ] };
+  const post = (path, body) => routeCoreAgent("POST", path, body, user, tables, now);
+  assert.equal(post("/api/core-agent/plans", { sourceText: SENTENCE, proposal: goalInput, planningMeta }).status, 400);
+  assert.equal(tables.corePlans.size, 0);
+  const created = storeGeneratedPlan(tables, user, SENTENCE, { goalInput, planningMeta }, now);
   assert.equal(created.status, 200);
-  const planId = created.body.plan.id;
-
-  // Delete the first task (index 0); second task shifts to index 0 and retains its metadata without dangling dep.
-  const edited = routeCoreAgent("POST", `/api/core-agent/plans/${planId}`, {
-    action: "edit",
-    proposal: {
-      ...created.body.plan.proposal,
-      tasks: [
-        { title: "官网开发", brief: "开发页面", doneWhen: "页面上线", milestoneIndex: 0 },
-      ],
-    },
-  }, user, tables, NOW + 10);
+  const plan = created.body.plan;
+  const path = `/api/core-agent/plans/${plan.id}`;
+  const [, dev, qa] = plan.taskKeys;
+  const edit = { action: "edit", expectedRevision: 1, taskKeys: [dev, qa],
+    proposal: { tasks: [{ ...task, title: "开发新版" }, task] } };
+  for (const taskKeys of [undefined, [dev], [qa, qa], [dev, "foreign"]]) {
+    assert.equal(post(path, { ...edit, taskKeys }).status, 400);
+  }
+  assert.equal(post(path, { ...edit, planningMeta: { tasks: [] } }).status, 400);
+  assert.equal(post(path, { ...edit, expectedRevision: 0 }).status, 409);
+  assert.equal(tables.corePlans.get(plan.id).revision, 1);
+  const edited = post(path, edit);
   assert.equal(edited.status, 200);
-  assert.equal(edited.body.plan.revision, 2);
   assert.deepEqual(edited.body.plan.planningMeta.tasks, [
-    { index: 0, title: "官网开发", requiredCapabilities: ["bot:bot-dev"], rationale: "依赖调研" },
+    { index: 0, title: "开发新版", requiredCapabilities: ["bot:dev"], rationale: "开发" },
+    { index: 1, title: task.title, requiredCapabilities: ["bot:qa"], dependsOn: [0] },
   ]);
-
-  const accepted = routeCoreAgent("POST", `/api/core-agent/plans/${planId}`, {
-    action: "accept",
-    expectedRevision: 2,
-  }, user, tables, NOW + 20);
+  tables.corePlans = new Map(JSON.parse(JSON.stringify([...tables.corePlans])));
+  assert.deepEqual(routeCoreAgent("GET", path, {}, user, tables, now).body.plan.taskKeys, [dev, qa]);
+  assert.equal(post(path, edit).status, 409);
+  assert.equal(post(path, { action: "accept", expectedRevision: 1 }).status, 409);
+  const accepted = post(path, { action: "accept", expectedRevision: 2 });
   assert.equal(accepted.status, 200);
-  const formalTasks = accepted.body.goal.tasks;
-  assert.equal(formalTasks.length, 1);
-  assert.deepEqual(formalTasks[0].requiredCapabilities, ["bot:bot-dev"]);
-  assert.equal(formalTasks[0].planningRationale, "依赖调研");
-  assert.ok(formalTasks[0].milestoneId);
+  const formal = accepted.body.goal.tasks;
+  const developer = formal.find((t) => t.title === "开发新版");
+  assert.deepEqual(developer.requiredCapabilities, ["bot:dev"]);
+  assert.equal(developer.planningRationale, "开发");
+  assert.ok(developer.milestoneId);
+  assert.deepEqual(formal.find((t) => t.title === task.title).dependsOnTaskIds, [developer.id]);
 });

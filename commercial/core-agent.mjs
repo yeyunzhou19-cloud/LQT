@@ -12,7 +12,7 @@
  * through the same creation path, and a model reply cannot accept or edit a plan. */
 
 import { coreAgentExport, CORE_EXPORT_FILENAME } from "./core-export.mjs";
-import { routeCorePlan } from "./core-plan.mjs";
+import { createPlan, routeCorePlan } from "./core-plan.mjs";
 import { forgetMemories, routeMemory } from "./memory.mjs";
 import { listAccountActivity, publicStep, taskTurnRecords } from "./authorization.mjs";
 import { listNotices, recordSubjectOutcome } from "./notice.mjs";
@@ -840,6 +840,12 @@ function postGoalAction(tables, userId, goalId, input, now) {
   const notice = recordSubjectOutcome(tables, userId, "goal", opened.goal.id, opened.goal.status, now);
   if (notice?.notify) body.notify = notice.notify;
   return { status: 200, body };
+}
+
+export function storeGeneratedPlan(tables, user, sourceText, generated, now) {
+  return createPlan(tables, user, { sourceText, proposal: generated.goalInput }, now, {
+    readGoal: (value) => readGoalInput(tables, user.id, value),
+  }, generated.planningMeta);
 }
 
 /** Null when `path` is not a core-agent route. A missing session is rejected and no goal is returned. */

@@ -554,6 +554,18 @@ test("generateCorePlanRequest handles clarification, draft creation, and unavail
   assert.equal(down.ok, false);
   assert.equal(down.unavailable, true);
 
+  const edited = await planActionRequest({
+    payOrigin: "https://pay.example.com", token: "tok-1", planId: "p-1",
+    action: "edit", expectedRevision: 3, taskKeys: ["second"], proposal: { tasks: [{ title: "开发" }] },
+    fetchImpl: async (_, options) => {
+      assert.deepEqual(JSON.parse(options.body), {
+        action: "edit", expectedRevision: 3, taskKeys: ["second"], proposal: { tasks: [{ title: "开发" }] },
+      });
+      return { ok: true, status: 200, json: async () => ({ ok: true, plan: { revision: 4 } }) };
+    },
+  });
+  assert.equal(edited.plan.revision, 4);
+
   const accepted = await planActionRequest({
     payOrigin: "https://pay.example.com",
     token: "tok-1",

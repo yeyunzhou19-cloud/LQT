@@ -1580,12 +1580,13 @@
         const taskHeading = document.createElement("p")
         taskHeading.textContent = "拆分任务"
         const taskList = document.createElement("div")
-        const taskDraft = (Array.isArray(p.tasks) ? p.tasks : []).map((t) => ({
+        const taskDraft = (Array.isArray(p.tasks) ? p.tasks : []).map((t, index) => ({
+          key: plan.taskKeys?.[index],
           title: t?.title || "",
           brief: t?.brief || "",
           doneWhen: t?.doneWhen || "",
           ...(t?.parentIndex !== undefined ? { parentIndex: t.parentIndex } : {}),
-          ...(t?.milestoneIndex !== undefined ? { milestoneIndex: t.milestoneIndex } : {}),
+          milestone: msDraft[t?.milestoneIndex],
         }))
         const renderTaskRows = () => {
           taskList.replaceChildren()
@@ -1628,15 +1629,14 @@
         saveBtn.textContent = "保存修改"
         saveBtn.onclick = async () => {
           const statusEl = document.querySelector("#plan-status")
-          const milestones = msDraft
-            .map((m, idx) => ({ title: m.title.trim(), order: idx }))
-            .filter((m) => m.title)
+          const keptMilestones = msDraft.filter((m) => m.title.trim())
+          const milestones = keptMilestones.map((m, order) => ({ title: m.title.trim(), order }))
           const tasks = taskDraft.map((t, idx) => ({
             title: t.title.trim(),
             brief: t.brief.trim(),
             doneWhen: t.doneWhen.trim(),
             ...(Number.isInteger(t.parentIndex) && t.parentIndex >= 0 && t.parentIndex < taskDraft.length && t.parentIndex !== idx ? { parentIndex: t.parentIndex } : {}),
-            ...(Number.isInteger(t.milestoneIndex) && t.milestoneIndex >= 0 && t.milestoneIndex < milestones.length ? { milestoneIndex: t.milestoneIndex } : {}),
+            ...(keptMilestones.includes(t.milestone) ? { milestoneIndex: keptMilestones.indexOf(t.milestone) } : {}),
           }))
           if (!titleField.el.value.trim() || !descField.el.value.trim() || !critField.el.value.trim()) {
             if (statusEl) statusEl.textContent = "目标名称、描述和成功标准不能为空。"
@@ -1656,6 +1656,8 @@
               token,
               planId: plan.id,
               action: "edit",
+              expectedRevision: plan.revision,
+              taskKeys: plan.taskKeys ? taskDraft.map((t) => t.key) : undefined,
               proposal: {
                 ...p,
                 title: titleField.el.value.trim(),

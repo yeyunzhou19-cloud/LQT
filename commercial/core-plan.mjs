@@ -60,6 +60,10 @@ function byCreated(a, b) {
   return String(a.createdAt).localeCompare(String(b.createdAt)) || a.id.localeCompare(b.id);
 }
 
+function draftKeys(row) {
+  return row.taskKeys ?? row.proposal.tasks.map((_, i) => `${row.id}:${i}`);
+}
+
 function planView(row) {
   return {
     id: row.id,
@@ -67,7 +71,7 @@ function planView(row) {
     coreAgentId: row.coreAgentId,
     sourceText: row.sourceText,
     proposal: row.proposal,
-    ...(row.planningMeta ? { planningMeta: row.planningMeta } : {}),
+    ...(row.planningMeta ? { planningMeta: row.planningMeta, taskKeys: [...draftKeys(row)] } : {}),
     status: row.status,
     revision: row.revision,
     goalId: row.goalId,
@@ -95,7 +99,7 @@ function readSourceText(value) {
   return { value: text };
 }
 
-function createPlan(tables, user, input, now, hooks) {
+export function createPlan(tables, user, input, now, hooks, generatedMeta) {
   const sourceText = readSourceText(input.sourceText);
   if (sourceText.status) return sourceText;
   if (!input.proposal || typeof input.proposal !== "object" || Array.isArray(input.proposal)) return fail(400, "计划格式不对。");
@@ -112,7 +116,7 @@ function createPlan(tables, user, input, now, hooks) {
     coreAgentId: "",
     sourceText: sourceText.value,
     proposal: read.value,
-    ...(input.planningMeta && typeof input.planningMeta === "object" && !Array.isArray(input.planningMeta) ? { planningMeta: input.planningMeta } : {}),
+    ...(generatedMeta ? { planningMeta: generatedMeta, taskKeys: read.value.tasks.map(() => crypto.randomUUID()) } : {}),
     status: "draft",
     revision: 1,
     goalId: "",
@@ -131,6 +135,9 @@ function editPlan(tables, user, row, input, now, hooks) {
   if (input.proposal !== undefined && (!input.proposal || typeof input.proposal !== "object" || Array.isArray(input.proposal))) {
     return fail(400, "计划格式不对。");
   }
+  if ((row.planningMeta || Object.hasOwn(input, "expectedRevision")) && input.expectedRevision !== row.revision) {
+    return { status: 409, body: { ok: false, reason: "stale_revision", message: "计划已更新，请重新审阅。" } };
+  }
   const merged = { ...row.proposal, ...input.proposal };
   const read = hooks.readGoal(merged);
   if (read.status) return read;
@@ -141,52 +148,30 @@ function editPlan(tables, user, row, input, now, hooks) {
     sourceText = next.value;
   }
   const previous = row.proposal;
-  row.proposal = read.value;
-  if (input.planningMeta && typeof input.planningMeta === "object" && !Array.isArray(input.planningMeta)) {
-    row.planningMeta = input.planningMeta;
-  } else if (row.planningMeta?.tasks) {
-    // Reconcile metadata against edited tasks by real index or exact unique task signature when shifted by deletion.
-    const prevTasks = Array.isArray(previous?.tasks) ? previous.tasks : [];
-    const nextTasks = Array.isArray(read.value.tasks) ? read.value.tasks : [];
-    const oldToNew = new Map();
-    const usedNew = new Set();
-    for (const meta of row.planningMeta.tasks) {
-      const idx = meta?.index;
-      if (!Number.isInteger(idx) || idx < 0) continue;
-      if (idx < nextTasks.length && nextTasks[idx]?.title === meta.title && !usedNew.has(idx)) {
-        oldToNew.set(idx, idx);
-        usedNew.add(idx);
-        continue;
-      }
-      const prev = prevTasks[idx];
-      if (!prev) continue;
-      const matches = nextTasks
-        .map((t, ni) => ({ t, ni }))
-        .filter(({ t, ni }) => !usedNew.has(ni) && t?.title === prev.title && t?.brief === prev.brief && t?.doneWhen === prev.doneWhen);
-      if (matches.length === 1) {
-        oldToNew.set(idx, matches[0].ni);
-        usedNew.add(matches[0].ni);
-      }
+  if (row.planningMeta && Object.hasOwn(input.proposal ?? {}, "tasks")) {
+    const keys = input.taskKeys;
+    const previousKeys = draftKeys(row);
+    if (!Array.isArray(keys) || keys.length !== read.value.tasks.length || new Set(keys).size !== keys.length ||
+        keys.some((key) => !previousKeys.includes(key))) {
+      return fail(400, "任务标识无效，请重新打开计划。");
     }
-    const matched = [];
+    const newIndex = new Map(keys.map((key, index) => [key, index]));
+    const tasks = [];
     for (const meta of row.planningMeta.tasks) {
-      if (!oldToNew.has(meta?.index)) continue;
-      const nextIdx = oldToNew.get(meta.index);
-      const nextMeta = { ...meta, index: nextIdx };
+      const index = newIndex.get(previousKeys[meta.index]);
+      if (index === undefined) continue;
+      const next = { ...meta, index, title: read.value.tasks[index].title };
       if (Array.isArray(meta.dependsOn)) {
-        const dependsOn = meta.dependsOn
-          .map((dep) => oldToNew.get(dep))
-          .filter((dep) => Number.isInteger(dep) && dep >= 0 && dep < nextTasks.length && dep !== nextIdx);
-        if (dependsOn.length) nextMeta.dependsOn = [...new Set(dependsOn)];
-        else delete nextMeta.dependsOn;
+        const deps = meta.dependsOn.map((i) => newIndex.get(previousKeys[i])).filter((i) => i !== undefined);
+        if (deps.length) next.dependsOn = deps;
+        else delete next.dependsOn;
       }
-      matched.push(nextMeta);
+      tasks.push(next);
     }
-    row.planningMeta = {
-      ...(row.planningMeta.summary ? { summary: row.planningMeta.summary } : {}),
-      tasks: matched,
-    };
+    row.taskKeys = [...keys];
+    row.planningMeta = { ...row.planningMeta, tasks: tasks.sort((a, b) => a.index - b.index) };
   }
+  row.proposal = read.value;
   row.sourceText = sourceText;
   row.revision += 1;
   note(row, "edit", now, previous);
@@ -241,6 +226,7 @@ function revokePlan(tables, user, row, now) {
 /** Null when `path` is not a plan route. The caller has already rejected model replies. */
 export function routeCorePlan(method, path, input, user, tables, now, hooks) {
   if (path !== "/api/core-agent/plans" && !path.startsWith("/api/core-agent/plans/")) return null;
+  if (method === "POST" && Object.hasOwn(input, "planningMeta")) return fail(400, "规划信息由服务端生成。");
   if (method === "GET" && path === "/api/core-agent/plans") {
     const plans = [...plansTable(tables).values()]
       .filter((row) => row && !isRetained(row) && row.ownerUserId === user.id)

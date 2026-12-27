@@ -1057,13 +1057,14 @@ export async function generateCorePlanRequest({ fetchImpl = fetch, payOrigin, to
 }
 
 /** Edit, accept, reject, or revoke a stored Core Plan draft. */
-export async function planActionRequest({ fetchImpl = fetch, payOrigin, token, planId, action, proposal, sourceText, expectedRevision } = {}) {
+export async function planActionRequest({ fetchImpl = fetch, payOrigin, token, planId, action, proposal, sourceText, expectedRevision, taskKeys } = {}) {
   const origin = typeof payOrigin === "string" ? payOrigin.replace(/\/+$/, "") : "";
   if (!origin || !token) return { ok: false, status: 401, message: "请先登录。" };
   if (!planId || !action) return { ok: false, status: 400, message: "缺少计划或操作。" };
   const payload = { action };
   if (proposal && typeof proposal === "object") payload.proposal = proposal;
   if (typeof sourceText === "string") payload.sourceText = sourceText;
+  if (action === "edit" && Array.isArray(taskKeys)) payload.taskKeys = taskKeys;
   if (Number.isInteger(expectedRevision)) payload.expectedRevision = expectedRevision;
   let response;
   try {

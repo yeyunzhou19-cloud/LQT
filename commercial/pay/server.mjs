@@ -111,7 +111,7 @@ import { PASS_TTL_MS, privateKey, publicKey, readAwake, readPass, readUsage, sig
 import { awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
-import { clearTaskExecutors, routeCoreAgent } from "../core-agent.mjs";
+import { clearTaskExecutors, routeCoreAgent, storeGeneratedPlan } from "../core-agent.mjs";
 import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
@@ -548,11 +548,7 @@ export async function handlePayRequest(method, path, body, authorization, now = 
       response = { status: 200, body: { ok: true, kind: "clarification", questions: generated.questions } };
       if (reqKey) corePlanRequests.set(reqKey, { status: "done", sourceText, answersKey, httpStatus: 200, body: response.body });
     } else {
-      const created = routeCoreAgent("POST", "/api/core-agent/plans", {
-        sourceText,
-        proposal: generated.goalInput,
-        planningMeta: generated.planningMeta,
-      }, account.user, TABLES, now);
+      const created = storeGeneratedPlan(TABLES, account.user, sourceText, generated, now);
       if (created.status !== 200 || !created.body?.plan) {
         if (reqKey) corePlanRequests.delete(reqKey);
         return created;
