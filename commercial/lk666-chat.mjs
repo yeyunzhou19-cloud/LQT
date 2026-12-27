@@ -505,7 +505,35 @@ function answered(parts) {
  * A redirect is an error so the company key is not repeated at another host.
  * `stream: true` is parsed from SSE. A JSON body is still accepted. */
 export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch, signal) {
-  const request = lk666ChatRequest(input, env);
+  return sendPrepared(lk666ChatRequest(input, env), chatKey(env), fetchImpl, signal);
+}
+
+export function lqtDirectKey(env) {
+  const key = env?.LQT_DEEPSEEK_API_KEY;
+  if (key === undefined || key === "") return null;
+  return typeof key === "string" && /^[!-~]{8,512}$/.test(key) ? key : "";
+}
+
+export async function sendLqtDirect(input, env, fetchImpl, signal) {
+  const key = lqtDirectKey(env);
+  if (!key) return unavailable("LQT_DEEPSEEK_API_KEY");
+  const model = input?.model || "deepseek-flash";
+  if (!["deepseek-flash", "deepseek-v4-pro"].includes(model)) return unavailable("model");
+  const protocol = input?.protocol || "openai";
+  if (!["openai", "anthropic"].includes(protocol)) return unavailable("protocol");
+  const maxTokens = input?.maxTokens === undefined ? 2048 : maxTokensOf(input.maxTokens);
+  if (!maxTokens || maxTokens > 4096) return unavailable("maxTokens");
+  const built = bodyFor(protocol, model, { ...input, maxTokens }, messagesOf(input));
+  if (!built?.body) return unavailable("messages");
+  const body = { ...built.body, max_tokens: maxTokens };
+  if (Buffer.byteLength(JSON.stringify(body)) > 524288) return unavailable("messages");
+  const url = protocol === "openai"
+    ? "https://api.deepseek.com/chat/completions"
+    : "https://api.deepseek.com/anthropic/v1/messages";
+  return sendPrepared({ url, method: "POST", headers: headersFor(protocol, key), body, protocol }, key, fetchImpl, signal);
+}
+
+async function sendPrepared(request, key, fetchImpl, signal) {
   if (request.problem) return unavailable(request.problem);
   let response;
   const timeout = AbortSignal.timeout(120_000);
@@ -533,7 +561,7 @@ export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch,
     try { parsed = JSON.parse(raw); } catch { return unavailable("upstream", response.status); }
     parts = replyParts(request.protocol, parsed);
   }
-  const safe = redactLk666Secret(parts, chatKey(env));
+  const safe = redactLk666Secret(parts, key);
   if (!safe || typeof safe !== "object" || !answered(safe)) return unavailable("reply", response.status);
   return {
     ok: true,
