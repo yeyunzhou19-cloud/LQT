@@ -490,6 +490,7 @@ function presentGoal(goal) {
     description: typeof goal.description === "string" ? goal.description : "",
     successCriteria: typeof goal.successCriteria === "string" ? goal.successCriteria : "",
     status: goal.status || "active",
+    progressCheck: goal.progressCheck,
     statusLabel: goalStatusLabel(goal.status || "active"),
     priority: PRIORITIES.has(goal.priority) ? goal.priority : "normal",
     priorityLabel: priorityLabel(goal.priority),
@@ -801,7 +802,17 @@ function renderGoal(document, goal) {
       actionButton(document, "goal", goal.id, "follow-up", "查看跟进"),
     );
     if (goal.status === "active") planRow.append(actionButton(document, "goal", goal.id, "decide-next", "推进下一步"));
+    const check = goal.progressCheck;
+    if (check || goal.status === "active") {
+      planRow.append(actionButton(document, "goal", goal.id, check ? "disable-progress-check" : "enable-progress-check",
+        check ? "关闭每小时检查" : "开启每小时进度检查"));
+    }
     card.append(actionRow(document, "goal", goal.id), planRow);
+    if (check) {
+      const result = check.checkedAt ? `上次检查 ${new Date(check.checkedAt).toLocaleString()}：` : "";
+      const next = goal.status === "paused" ? "检查已暂停" : check.nextAt ? `下次检查 ${new Date(check.nextAt).toLocaleString()}` : "";
+      card.append(element(document, "p", "quiet", [result + (check.reason || ""), next].filter(Boolean).join(" · ")));
+    }
   }
   card.append(
     ...renderCollection(document, "里程碑", goal.milestones, (row) => renderMilestone(document, row), "还没有里程碑。", Boolean(goal.id)),
@@ -937,7 +948,7 @@ function itemPath(kind, id) {
 }
 
 export function postCoreAction({ fetchImpl, payOrigin, token, kind, id, action }) {
-  const body = statusBody(action);
+  const body = kind === "goal" && ["enable-progress-check", "disable-progress-check"].includes(action) ? { action } : statusBody(action);
   const path = itemPath(kind, id);
   if (!body || !path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
   return callCore(fetchImpl, payOrigin, token, "POST", path, body);

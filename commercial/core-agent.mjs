@@ -393,6 +393,7 @@ function goalView(tables, goal) {
     description: goal.description,
     successCriteria: goal.successCriteria,
     status: goal.status,
+    ...(goal.progressCheck ? { progressCheck: { ...goal.progressCheck } } : {}),
     priority: goal.priority,
     dueAt: goal.dueAt,
     sourceConversationId: goal.sourceConversationId || "",
@@ -831,11 +832,22 @@ function postTaskAction(tables, userId, taskId, input, now) {
 function postGoalAction(tables, userId, goalId, input, now) {
   const opened = openGoal(tables, userId, goalId);
   if (opened.status) return opened;
+  if (input.action === "enable-progress-check" || input.action === "disable-progress-check") {
+    const goal = opened.goal;
+    if (input.action === "enable-progress-check") {
+      if (goal.status !== "active") return fail(409, "请先恢复目标。");
+      goal.progressCheck ??= { nextAt: now };
+    } else {
+      delete goal.progressCheck;
+    }
+    return { status: 200, body: { ok: true, goal: goalView(tables, goal) } };
+  }
   const action = actionOf(input);
   if (action.status) return action;
   if (action.action === "edit") return editGoal(tables, opened.goal, input, now);
   const blocked = applyStatus(opened.goal, action.action, now);
   if (blocked) return blocked;
+  if (["completed", "archived"].includes(opened.goal.status)) delete opened.goal.progressCheck;
   const body = { ok: true, goal: goalView(tables, opened.goal) };
   const notice = recordSubjectOutcome(tables, userId, "goal", opened.goal.id, opened.goal.status, now);
   if (notice?.notify) body.notify = notice.notify;

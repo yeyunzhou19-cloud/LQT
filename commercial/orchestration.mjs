@@ -2027,6 +2027,38 @@ async function followUpGoal(account, tables, goalId, now) {
   return followUpView(account, tables, context.goal, context.tasks, now);
 }
 
+const CHECK_HOUR = 3_600_000;
+
+// A check may be replayed after a crash. Never dispatch or reconcile from this clock.
+export function checkDueGoals(tables, now) {
+  let changed = 0;
+  for (const goal of tables.goals.values()) {
+    const check = goal?.progressCheck;
+    if (!check || goal.status !== "active" || goal.retainUntil || !Number.isFinite(check.nextAt) || check.nextAt > now) continue;
+    const user = tables.usersById.get(goal.ownerUserId);
+    if (!user || user.id !== goal.ownerUserId || user.retainUntil) continue;
+    try {
+      const account = { user };
+      const context = followUpContext(account, tables, goal.id);
+      if (!context) continue;
+      const { attention, decideable } = followUpAttention(tables, account, goal, context.tasks, now);
+      const next = deriveFollowUpNext(goal, context.tasks, attention, decideable);
+      goal.progressCheck = {
+        checkedAt: now, nextAt: now + CHECK_HOUR,
+        reason: next?.reason || "有已授权的步骤可推进。",
+      };
+    } catch {
+      const failures = (check.failures ?? 0) + 1;
+      goal.progressCheck = {
+        failures, nextAt: failures >= 3 ? null : now + 60_000 * 2 ** (failures - 1),
+        reason: failures >= 3 ? "连续检查失败，请关闭后重新开启。" : "检查失败，稍后重试。",
+      };
+    }
+    if (++changed >= 50) break;
+  }
+  return changed;
+}
+
 /** POST follow-up/reconcile is the explicit state-reconciliation operation: it reads
  * the live runtime record for each open task and settles stored state against it.
  * The same ownership check, status transitions, evidence acceptance, and audit rules

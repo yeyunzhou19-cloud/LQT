@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { routeCoreAgent } from "./core-agent.mjs";
 import { coreAgentExport, CORE_EXPORT_SCHEMA_VERSION } from "./core-export.mjs";
-import { routeOrchestration } from "./orchestration.mjs";
+import { checkDueGoals, routeOrchestration } from "./orchestration.mjs";
 
 function makeTables() {
   return {
@@ -119,4 +119,46 @@ test("coreAgentExport additively includes sanitized planning metadata under sche
   assert.deepEqual(exportedTask1.requiredCapabilities, ["skill:copywriting"]);
   assert.deepEqual(exportedTask1.dependsOnTaskIds, [t0.id]);
   assert.equal(exportedTask1.planningRationale, "先调研后写文案");
+});
+
+test("periodic checks require owner opt-in, survive reload, coalesce missed hours and never dispatch", () => {
+  const user = { id: crypto.randomUUID() };
+  const tables = makeTables();
+  tables.usersById = new Map([[user.id, user]]);
+  const goal = routeCoreAgent("POST", "/api/core-agent/goals", {
+    title: "进度", description: "检查", successCriteria: "完成",
+    tasks: [{ title: "调研", brief: "整理资料", doneWhen: "生成报告" }],
+  }, user, tables, 1).body.goal;
+  const path = "/api/core-agent/goals/" + goal.id;
+  const change = (action, now, owner = user) => routeCoreAgent("POST", path, { action }, owner, tables, now);
+  const hour = 3600000;
+  assert.equal(checkDueGoals(tables, 1), 0);
+  assert.equal(change("enable-progress-check", 2, { id: "other" }).status, 404);
+  assert.equal(change("enable-progress-check", 2).status, 200);
+  assert.equal(checkDueGoals(tables, 2), 1);
+  assert.equal(change("enable-progress-check", 3).body.goal.progressCheck.nextAt, hour + 2);
+  assert.equal(checkDueGoals(tables, 3), 0);
+  tables.goals = new Map(JSON.parse(JSON.stringify([...tables.goals])));
+  assert.equal(change("pause", 4).status, 200);
+  assert.equal(checkDueGoals(tables, hour + 2), 0);
+  assert.equal(change("resume", 3 * hour).status, 200);
+  assert.equal(checkDueGoals(tables, 3 * hour), 1);
+  assert.equal(checkDueGoals(tables, 3 * hour), 0);
+  const check = routeCoreAgent("GET", path, {}, user, tables, 3 * hour).body.goal.progressCheck;
+  assert.equal(check.nextAt, 4 * hour);
+  assert.ok(check.reason);
+  const tasks = tables.coreTasks;
+  tables.coreTasks = null;
+  for (const at of [4 * hour, 4 * hour + 60000, 4 * hour + 180000]) {
+    assert.equal(checkDueGoals(tables, at), 1);
+    assert.equal(checkDueGoals(tables, at), 0);
+  }
+  tables.coreTasks = tasks;
+  assert.equal(checkDueGoals(tables, 5 * hour), 0);
+  assert.equal(change("disable-progress-check", 5 * hour).status, 200);
+  assert.equal(change("enable-progress-check", 6 * hour).status, 200);
+  assert.equal(change("disable-progress-check", 6 * hour).status, 200);
+  assert.equal(checkDueGoals(tables, 7 * hour), 0);
+  assert.equal(tables.coreDispatches.size, 0);
+  assert.equal(tables.coreAudit.size, 0);
 });

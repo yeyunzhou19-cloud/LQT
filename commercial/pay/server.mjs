@@ -116,7 +116,7 @@ import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
 import { memoryContext } from "../memory.mjs";
-import { recoverInterrupted, registryFor, routeOrchestration, setHostedCall } from "../orchestration.mjs";
+import { checkDueGoals, recoverInterrupted, registryFor, routeOrchestration, setHostedCall } from "../orchestration.mjs";
 import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
@@ -1704,7 +1704,20 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
   const testPhoneCodes = env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
   const mailer = payMail(env);
   applyPayState(await store.read());
+  let savingChecks = false;
+  let saveFailures = 0;
+  let retryAt = 0;
   const computerClock = setInterval(() => {
+    const now = Date.now();
+    if (!savingChecks && now >= retryAt && (checkDueGoals(TABLES, now) || saveFailures > 0)) {
+      savingChecks = true;
+      void store.write(paySnapshot()).then(() => { saveFailures = 0; }, () => {
+        saveFailures += 1;
+        retryAt = Date.now() + 60_000 * 2 ** (saveFailures - 1);
+        if (saveFailures >= 3) saveFailures = 0;
+        console.error("lingqitu-pay: unable to persist progress checks");
+      }).finally(() => { savingChecks = false; });
+    }
     void tickAccountComputers(Date.now(), idleWindow(env), { env }).catch((error) => {
       console.error(`lingqitu-pay: computer clock: ${error instanceof Error ? error.message : "unknown error"}`);
     });
