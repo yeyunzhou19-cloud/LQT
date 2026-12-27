@@ -349,7 +349,7 @@ test("decide enforces revoked replay protection strictly on qualifying capabilit
   assert.equal(resB.body.decided, "revoked");
 });
 
-async function scheduledFixture(mode = "auto", count = 1) {
+async function scheduledFixture(mode = "auto", count = 1, chain = []) {
   const tables = makeTables();
   const user = { id: crypto.randomUUID() };
   const account = { user, surface: "web" };
@@ -357,27 +357,35 @@ async function scheduledFixture(mode = "auto", count = 1) {
   const adapter = stubPort(dispatched);
   setCoreRuntimePort({ ...adapter, async dispatchAssignment(req) {
     const result = await adapter.dispatchAssignment(req);
-    return { ...result, status: "completed", runtimeAssignmentId: result.id };
+    return { ...result, status: "completed", location: "local", runtimeAssignmentId: chain.length ? crypto.randomUUID() : result.id };
   }, recordAssignmentEvidence(_db, _uid, runtimeAssignmentId, evidence) {
     return { runtimeAssignmentId, location: "local", status: "completed", evidence };
   } });
   user.turns = 5;
   tables.usersById = new Map([[user.id, user]]);
   let now = 1_000_000;
-  const bots = [{ id: "worker", name: "研究", skills: ["research"] }];
+  const bots = chain.length ? chain.map((id) => ({ id, name: id })) : [{ id: "worker", name: "研究", skills: ["research"] }];
   const online = () => setupDesktopAndBots(tables, user.id, now, bots);
   online();
   const goal = routeCoreAgent("POST", "/api/core-agent/goals", {
     title: "调研", description: "查资料", successCriteria: "报告",
-    tasks: Array.from({ length: count }, (_, i) => ({ title: "资料" + i, brief: "研究", doneWhen: "记录" })),
+    tasks: chain.length ? chain.map((id) => ({
+      title: id, brief: id, doneWhen: "提交文件",
+      criteria: { schemaVersion: 1, criteria: [{
+        id: "file-" + id, type: "file_output", required: true, description: "交付 " + id,
+        config: { path: "notes/" + id + ".txt", equals: id },
+      }] },
+    })) : Array.from({ length: count }, (_, i) => ({ title: "资料" + i, brief: "研究", doneWhen: "记录" })),
   }, user, tables, now).body.goal;
   const path = "/api/core-agent/goals/" + goal.id;
   const post = (route, data, as = account) => routeOrchestration("POST", route, data, as, tables, now);
   const change = (action) => routeCoreAgent("POST", path, { action }, user, tables, now);
   change("enable-progress-check");
   for (const task of goal.tasks) {
+    const index = chain.indexOf(task.title);
+    if (index > 0) tables.coreTasks.get(task.id).dependsOnTaskIds = [goal.tasks.find((row) => row.title === chain[index - 1]).id];
     const grant = await post("/api/core-agent/grants", {
-      capability: "bot:worker", action: "work", decisionMode: mode, resourceScope: "tasks/" + task.id + ".txt",
+      capability: "bot:" + (chain[index] ?? "worker"), action: "work", decisionMode: mode, resourceScope: "tasks/" + task.id + ".txt",
     });
     assert.equal(grant.status, 200);
   }
@@ -505,7 +513,7 @@ test("scheduled quota requires explicit bounds and stops on insufficient funds o
   }
 });
 
-test("scheduled Bot billing binds one Pay turn, survives restart and shows actual holds and charges", async (t) => {
+async function scheduledPay(t, f, limit) {
   const { createHash } = await import("node:crypto");
   const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -521,8 +529,7 @@ test("scheduled Bot billing binds one Pay turn, survives restart and shows actua
     rmSync(dir, { recursive: true, force: true });
   });
   process.env.LINGQITU_PASS_SIGNING_KEY = keySettings().shenzhen.LINGQITU_PASS_SIGNING_KEY;
-  const f = await scheduledFixture("auto", 3);
-  await f.configure(true, undefined, 1);
+  assert.equal((await f.configure(true, undefined, limit)).status, 200);
   f.advance();
   const session = createHash("sha256").update("budget-test").digest("hex");
   f.tables.sessions = new Map([[session, f.goal.ownerUserId]]);
@@ -530,28 +537,48 @@ test("scheduled Bot billing binds one Pay turn, survives restart and shows actua
   f.tables.desktops.get("desk-1").tokenHash = createHash("sha256").update(token).digest("hex");
   writeFileSync(file, JSON.stringify(Object.fromEntries(Object.entries(f.tables).map(([name, rows]) => [name, [...rows]]))));
   t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 4_570_000 });
-  const server = await startPayServer(0, { ...keySettings().shenzhen, LINGQITU_PAY_STATE: file });
-  t.mock.timers.tick(30_000);
-  server.close();
-  await server.writerClosed;
+  const env = { ...keySettings().shenzhen, LINGQITU_PAY_STATE: file };
+  const restartAndTick = async () => {
+    const server = await startPayServer(0, env);
+    try {
+      t.mock.timers.tick(30_000);
+    } finally {
+      server.close();
+      await server.writerClosed;
+    }
+  };
+  const desktop = (route, data) => handlePayRequest("POST", route, data, "Bearer " + token, Date.now());
+  const request = (method, route, data) => handlePay(method, route, data, "Bearer budget-test", Date.now());
+  const goal = () => request("GET", "/api/core-agent/goals/" + f.goal.id, {}).body.goal;
+  const nextHour = async (bots) => {
+    t.mock.timers.tick(3_570_000);
+    if (bots) assert.equal((await desktop("/api/core-agent/inventory", { bots })).status, 200);
+    savePayState(file);
+    await restartAndTick();
+  };
+  await restartAndTick();
+  return { desktop, request, goal, nextHour, reload() { savePayState(file); loadPayState(file); } };
+}
+
+test("scheduled Bot billing binds one Pay turn, survives restart and shows actual holds and charges", async (t) => {
+  const f = await scheduledFixture("auto", 3);
+  const { desktop, request, goal, reload } = await scheduledPay(t, f, 1);
   assert.equal(f.dispatched.length, 1);
   const botTurn = { taskId: f.dispatched[0].taskId, assignmentId: "assign-1" };
   const path = "/api/core-agent/tasks/" + botTurn.taskId + "/desktop-turn";
-  const claim = (data) => handlePayRequest("POST", path, data, "Bearer " + token, Date.now());
+  const claim = (data) => desktop(path, data);
   const body = { event: "opened", assignmentId: botTurn.assignmentId };
   assert.equal((await claim(body)).status, 409);
   assert.equal((await claim({ ...body, quotaProtocol: 1 })).status, 200);
-  const request = (method, route, data) => handlePay(method, route, data, "Bearer budget-test", 4_600_000);
   const open = (ref) => request("POST", "/api/cloud/tasks", { botTurn: ref });
-  const view = () => request("GET", "/api/core-agent/goals/" + f.goal.id, {}).body.goal.botWork;
+  const view = () => goal().botWork;
   assert.equal(open({ ...botTurn, assignmentId: "wrong" }).status, 409);
   const opened = open(botTurn);
   assert.equal(opened.status, 200);
   assert.equal(opened.body.turns, 4);
   assert.equal(view().held, 1);
   assert.equal(view().charged, 0);
-  savePayState(file);
-  loadPayState(file);
+  reload();
   assert.equal(open(botTurn).status, 409);
   const settle = () => request("POST", "/api/cloud/tasks/" + opened.body.task.id + "/settle", { reached: true });
   assert.equal(settle().status, 200);
@@ -560,4 +587,66 @@ test("scheduled Bot billing binds one Pay turn, survives restart and shows actua
   assert.equal(view().charged, 1);
   assert.equal(view().quotaLimit, 1);
   assert.equal(open(botTurn).status, 409);
+});
+
+test("S7 scheduled handoff survives Pay reload, offline inventory and duplicate receipts within two quota units", async (t) => {
+  const chain = ["research", "writer", "review"];
+  const f = await scheduledFixture("auto", chain.length, chain);
+  const { desktop, request, goal, nextHour } = await scheduledPay(t, f, 2);
+  const bots = chain.map((id) => ({ id, name: id }));
+  const task = (id) => goal().tasks.find((row) => row.title === id);
+  const finish = async (botId, step) => {
+    const taskId = task(botId).id;
+    const assignmentId = task(botId).runtimeAssignmentId;
+    assert.ok(assignmentId);
+    const path = "/api/core-agent/tasks/" + taskId;
+    assert.equal(f.dispatched.length, step);
+    assert.equal(f.dispatched.at(-1).capabilityId, "bot:" + botId);
+    assert.equal(f.dispatched.at(-1).taskId, taskId);
+    assert.equal((await desktop(path + "/desktop-turn", { event: "opened", assignmentId, quotaProtocol: 1 })).status, 200);
+    const bill = request("POST", "/api/cloud/tasks", { botTurn: { taskId, assignmentId } });
+    assert.equal(bill.status, 200);
+    assert.equal(request("POST", "/api/cloud/tasks/" + bill.body.task.id + "/settle", { reached: true }).status, 200);
+    const waitingVersion = task(botId).stateVersion;
+    assert.equal(task(botId).status, "verifying");
+    const file = "notes/" + botId + ".txt";
+    const evidence = {
+      observationId: crypto.randomUUID(), assignmentId, botId, threadId: "bot-" + botId + "-task-" + taskId,
+      toolCalls: 1, okToolCalls: 1, tools: [{ itemId: "write-" + step, name: "write", ok: true }],
+      filesChanged: [file], fileContents: [{ path: file, text: botId }],
+    };
+    const report = (data) => desktop(path + "/evidence", data);
+    assert.equal((await report({ ...evidence, botId: "other" })).status, 409);
+    const receipt = await report(evidence);
+    assert.equal(receipt.body.persisted, true);
+    assert.equal(receipt.body.execution.verified, true);
+    assert.equal(task(botId).acceptance.outcome, "completed");
+    assert.equal(task(botId).projection.completionBasis, "structured_acceptance");
+    assert.ok(task(botId).stateVersion > waitingVersion);
+    return () => report(evidence);
+  };
+  assert.deepEqual(task("writer").dependsOnTaskIds, [task("research").id]);
+  assert.deepEqual(task("review").dependsOnTaskIds, [task("writer").id]);
+  const replay = await finish("research", 1);
+  const version = task("research").stateVersion;
+  assert.ok(version > 0);
+  await nextHour();
+  assert.equal(task("research").stateVersion, version);
+  assert.equal(task("research").execution.verified, true);
+  assert.equal(task("research").acceptance.outcome, "completed");
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(goal().botWork.charged, 1);
+  assert.equal(task("writer").status, "ready");
+  await nextHour(bots);
+  assert.equal((await replay()).body.conflictKind, "duplicate_persisted");
+  assert.equal(task("research").stateVersion, version);
+  assert.equal(goal().botWork.charged, 1);
+  await finish("writer", 2);
+  await nextHour(bots);
+  assert.equal(f.dispatched.length, 2);
+  assert.equal(goal().botWork.remaining, 0);
+  assert.equal(goal().botWork.charged, 2);
+  assert.equal(goal().botWork.held, 0);
+  assert.equal(task("review").status, "ready");
+  assert.equal(goal().status, "active");
 });
