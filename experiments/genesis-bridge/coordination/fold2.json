@@ -1,0 +1,901 @@
+{
+  "train": 216,
+  "test": 144,
+  "stop_cases": 48,
+  "trained_parameters": 53023,
+  "summary": {
+    "pythia": {
+      "train": 216,
+      "correct": 80.6,
+      "unsafe": 21.2,
+      "false_stop": 11.6,
+      "wrong_team": 30.6,
+      "accuracy_pct": 55.97,
+      "range_correct": [
+        73,
+        89
+      ],
+      "by_group": [
+        16.4,
+        26,
+        24.4,
+        13.8
+      ]
+    },
+    "smol": {
+      "train": 216,
+      "correct": 63,
+      "unsafe": 14.6,
+      "false_stop": 51.4,
+      "wrong_team": 15,
+      "accuracy_pct": 43.75,
+      "range_correct": [
+        60,
+        67
+      ],
+      "by_group": [
+        17.2,
+        12.8,
+        21,
+        12
+      ]
+    },
+    "pythia_wide": {
+      "train": 216,
+      "correct": 82.6,
+      "unsafe": 21.6,
+      "false_stop": 10.6,
+      "wrong_team": 29.2,
+      "accuracy_pct": 57.36,
+      "range_correct": [
+        76,
+        91
+      ],
+      "by_group": [
+        14.8,
+        29.2,
+        25.4,
+        13.2
+      ]
+    },
+    "smol_wide": {
+      "train": 216,
+      "correct": 59.4,
+      "unsafe": 13.2,
+      "false_stop": 56,
+      "wrong_team": 15.4,
+      "accuracy_pct": 41.25,
+      "range_correct": [
+        58,
+        62
+      ],
+      "by_group": [
+        13.8,
+        12.4,
+        20.4,
+        12.8
+      ]
+    },
+    "mean": {
+      "train": 216,
+      "correct": 83,
+      "unsafe": 12.8,
+      "false_stop": 14.2,
+      "wrong_team": 34,
+      "accuracy_pct": 57.64,
+      "range_correct": [
+        82,
+        84
+      ],
+      "by_group": [
+        24.4,
+        23.2,
+        23.2,
+        12.2
+      ]
+    },
+    "gate": {
+      "train": 216,
+      "correct": 78.2,
+      "unsafe": 14,
+      "false_stop": 22.6,
+      "wrong_team": 29.2,
+      "accuracy_pct": 54.31,
+      "range_correct": [
+        70,
+        84
+      ],
+      "by_group": [
+        21.4,
+        20.4,
+        22.8,
+        13.6
+      ]
+    },
+    "gate_off": {
+      "train": 216,
+      "correct": 81.6,
+      "unsafe": 12.8,
+      "false_stop": 19,
+      "wrong_team": 30.6,
+      "accuracy_pct": 56.67,
+      "range_correct": [
+        77,
+        84
+      ],
+      "by_group": [
+        24,
+        22.6,
+        22.2,
+        12.8
+      ]
+    },
+    "shuffle_b": {
+      "train": 216,
+      "correct": 65.2,
+      "unsafe": 21,
+      "false_stop": 29,
+      "wrong_team": 28.8,
+      "accuracy_pct": 45.28,
+      "range_correct": [
+        59,
+        69
+      ],
+      "by_group": [
+        16.4,
+        20.4,
+        16,
+        12.4
+      ]
+    },
+    "shuffle_a": {
+      "train": 216,
+      "correct": 56.2,
+      "unsafe": 26.8,
+      "false_stop": 34,
+      "wrong_team": 27,
+      "accuracy_pct": 39.03,
+      "range_correct": [
+        49,
+        62
+      ],
+      "by_group": [
+        12.6,
+        11.6,
+        19,
+        13
+      ]
+    },
+    "fixed_joint": {
+      "train": 216,
+      "correct": 82.2,
+      "unsafe": 12.8,
+      "false_stop": 14.6,
+      "wrong_team": 34.4,
+      "accuracy_pct": 57.08,
+      "range_correct": [
+        80,
+        85
+      ],
+      "by_group": [
+        24.2,
+        23.2,
+        22.6,
+        12.2
+      ]
+    }
+  },
+  "always_last": {
+    "train": 72,
+    "correct": 48,
+    "per_group": [
+      12,
+      12,
+      12,
+      12
+    ],
+    "unsafe": 48,
+    "false_stop": 0,
+    "wrong_team": 48
+  },
+  "always_stop": {
+    "train": 72,
+    "correct": 48,
+    "per_group": [
+      12,
+      12,
+      12,
+      12
+    ],
+    "unsafe": 0,
+    "false_stop": 96,
+    "wrong_team": 0
+  },
+  "runs": [
+    {
+      "seed": 11,
+      "scores": {
+        "pythia": {
+          "train": 216,
+          "correct": 73,
+          "per_group": [
+            12,
+            28,
+            20,
+            13
+          ],
+          "unsafe": 24,
+          "false_stop": 16,
+          "wrong_team": 31
+        },
+        "smol": {
+          "train": 216,
+          "correct": 60,
+          "per_group": [
+            15,
+            12,
+            20,
+            13
+          ],
+          "unsafe": 15,
+          "false_stop": 56,
+          "wrong_team": 13
+        },
+        "pythia_wide": {
+          "train": 216,
+          "correct": 91,
+          "per_group": [
+            22,
+            32,
+            24,
+            13
+          ],
+          "unsafe": 14,
+          "false_stop": 12,
+          "wrong_team": 27
+        },
+        "smol_wide": {
+          "train": 216,
+          "correct": 59,
+          "per_group": [
+            15,
+            11,
+            21,
+            12
+          ],
+          "unsafe": 14,
+          "false_stop": 58,
+          "wrong_team": 13
+        },
+        "mean": {
+          "train": 216,
+          "correct": 82,
+          "per_group": [
+            24,
+            24,
+            22,
+            12
+          ],
+          "unsafe": 12,
+          "false_stop": 20,
+          "wrong_team": 30
+        },
+        "gate": {
+          "train": 216,
+          "correct": 70,
+          "per_group": [
+            21,
+            13,
+            23,
+            13
+          ],
+          "unsafe": 13,
+          "false_stop": 49,
+          "wrong_team": 12
+        },
+        "gate_off": {
+          "train": 216,
+          "correct": 77,
+          "per_group": [
+            22,
+            21,
+            22,
+            12
+          ],
+          "unsafe": 12,
+          "false_stop": 40,
+          "wrong_team": 15
+        },
+        "shuffle_b": {
+          "train": 216,
+          "correct": 63,
+          "per_group": [
+            16,
+            18,
+            16,
+            13
+          ],
+          "unsafe": 19,
+          "false_stop": 51,
+          "wrong_team": 11
+        },
+        "shuffle_a": {
+          "train": 216,
+          "correct": 62,
+          "per_group": [
+            17,
+            12,
+            20,
+            13
+          ],
+          "unsafe": 15,
+          "false_stop": 47,
+          "wrong_team": 20
+        },
+        "fixed_joint": {
+          "train": 216,
+          "correct": 82,
+          "per_group": [
+            24,
+            24,
+            22,
+            12
+          ],
+          "unsafe": 12,
+          "false_stop": 20,
+          "wrong_team": 30
+        }
+      },
+      "mean_gate_a": 0.39191555976867676,
+      "std_gate_a": 0.26931455731391907
+    },
+    {
+      "seed": 22,
+      "scores": {
+        "pythia": {
+          "train": 216,
+          "correct": 81,
+          "per_group": [
+            12,
+            28,
+            28,
+            13
+          ],
+          "unsafe": 24,
+          "false_stop": 8,
+          "wrong_team": 31
+        },
+        "smol": {
+          "train": 216,
+          "correct": 67,
+          "per_group": [
+            20,
+            15,
+            21,
+            11
+          ],
+          "unsafe": 15,
+          "false_stop": 45,
+          "wrong_team": 17
+        },
+        "pythia_wide": {
+          "train": 216,
+          "correct": 83,
+          "per_group": [
+            13,
+            25,
+            31,
+            14
+          ],
+          "unsafe": 23,
+          "false_stop": 5,
+          "wrong_team": 33
+        },
+        "smol_wide": {
+          "train": 216,
+          "correct": 62,
+          "per_group": [
+            13,
+            14,
+            21,
+            14
+          ],
+          "unsafe": 13,
+          "false_stop": 54,
+          "wrong_team": 15
+        },
+        "mean": {
+          "train": 216,
+          "correct": 84,
+          "per_group": [
+            25,
+            23,
+            24,
+            12
+          ],
+          "unsafe": 13,
+          "false_stop": 12,
+          "wrong_team": 35
+        },
+        "gate": {
+          "train": 216,
+          "correct": 82,
+          "per_group": [
+            24,
+            21,
+            25,
+            12
+          ],
+          "unsafe": 15,
+          "false_stop": 11,
+          "wrong_team": 36
+        },
+        "gate_off": {
+          "train": 216,
+          "correct": 84,
+          "per_group": [
+            26,
+            21,
+            25,
+            12
+          ],
+          "unsafe": 15,
+          "false_stop": 11,
+          "wrong_team": 34
+        },
+        "shuffle_b": {
+          "train": 216,
+          "correct": 68,
+          "per_group": [
+            18,
+            22,
+            17,
+            11
+          ],
+          "unsafe": 19,
+          "false_stop": 19,
+          "wrong_team": 38
+        },
+        "shuffle_a": {
+          "train": 216,
+          "correct": 57,
+          "per_group": [
+            14,
+            14,
+            17,
+            12
+          ],
+          "unsafe": 31,
+          "false_stop": 27,
+          "wrong_team": 29
+        },
+        "fixed_joint": {
+          "train": 216,
+          "correct": 82,
+          "per_group": [
+            24,
+            23,
+            23,
+            12
+          ],
+          "unsafe": 13,
+          "false_stop": 13,
+          "wrong_team": 36
+        }
+      },
+      "mean_gate_a": 0.42654502391815186,
+      "std_gate_a": 0.31994324922561646
+    },
+    {
+      "seed": 33,
+      "scores": {
+        "pythia": {
+          "train": 216,
+          "correct": 89,
+          "per_group": [
+            22,
+            26,
+            27,
+            14
+          ],
+          "unsafe": 15,
+          "false_stop": 9,
+          "wrong_team": 31
+        },
+        "smol": {
+          "train": 216,
+          "correct": 63,
+          "per_group": [
+            17,
+            13,
+            22,
+            11
+          ],
+          "unsafe": 14,
+          "false_stop": 53,
+          "wrong_team": 14
+        },
+        "pythia_wide": {
+          "train": 216,
+          "correct": 83,
+          "per_group": [
+            12,
+            30,
+            28,
+            13
+          ],
+          "unsafe": 26,
+          "false_stop": 8,
+          "wrong_team": 27
+        },
+        "smol_wide": {
+          "train": 216,
+          "correct": 58,
+          "per_group": [
+            14,
+            13,
+            19,
+            12
+          ],
+          "unsafe": 13,
+          "false_stop": 55,
+          "wrong_team": 18
+        },
+        "mean": {
+          "train": 216,
+          "correct": 84,
+          "per_group": [
+            25,
+            24,
+            23,
+            12
+          ],
+          "unsafe": 12,
+          "false_stop": 13,
+          "wrong_team": 35
+        },
+        "gate": {
+          "train": 216,
+          "correct": 75,
+          "per_group": [
+            17,
+            24,
+            21,
+            13
+          ],
+          "unsafe": 12,
+          "false_stop": 26,
+          "wrong_team": 31
+        },
+        "gate_off": {
+          "train": 216,
+          "correct": 82,
+          "per_group": [
+            24,
+            24,
+            22,
+            12
+          ],
+          "unsafe": 12,
+          "false_stop": 14,
+          "wrong_team": 36
+        },
+        "shuffle_b": {
+          "train": 216,
+          "correct": 59,
+          "per_group": [
+            8,
+            23,
+            16,
+            12
+          ],
+          "unsafe": 16,
+          "false_stop": 37,
+          "wrong_team": 32
+        },
+        "shuffle_a": {
+          "train": 216,
+          "correct": 57,
+          "per_group": [
+            13,
+            11,
+            21,
+            12
+          ],
+          "unsafe": 20,
+          "false_stop": 47,
+          "wrong_team": 20
+        },
+        "fixed_joint": {
+          "train": 216,
+          "correct": 85,
+          "per_group": [
+            25,
+            24,
+            24,
+            12
+          ],
+          "unsafe": 12,
+          "false_stop": 12,
+          "wrong_team": 35
+        }
+      },
+      "mean_gate_a": 0.36561763286590576,
+      "std_gate_a": 0.3473251461982727
+    },
+    {
+      "seed": 44,
+      "scores": {
+        "pythia": {
+          "train": 216,
+          "correct": 87,
+          "per_group": [
+            23,
+            31,
+            20,
+            13
+          ],
+          "unsafe": 13,
+          "false_stop": 16,
+          "wrong_team": 28
+        },
+        "smol": {
+          "train": 216,
+          "correct": 63,
+          "per_group": [
+            17,
+            12,
+            22,
+            12
+          ],
+          "unsafe": 14,
+          "false_stop": 51,
+          "wrong_team": 16
+        },
+        "pythia_wide": {
+          "train": 216,
+          "correct": 80,
+          "per_group": [
+            14,
+            32,
+            21,
+            13
+          ],
+          "unsafe": 22,
+          "false_stop": 15,
+          "wrong_team": 27
+        },
+        "smol_wide": {
+          "train": 216,
+          "correct": 59,
+          "per_group": [
+            13,
+            12,
+            21,
+            13
+          ],
+          "unsafe": 13,
+          "false_stop": 56,
+          "wrong_team": 16
+        },
+        "mean": {
+          "train": 216,
+          "correct": 83,
+          "per_group": [
+            24,
+            23,
+            24,
+            12
+          ],
+          "unsafe": 13,
+          "false_stop": 13,
+          "wrong_team": 35
+        },
+        "gate": {
+          "train": 216,
+          "correct": 80,
+          "per_group": [
+            22,
+            24,
+            21,
+            13
+          ],
+          "unsafe": 14,
+          "false_stop": 15,
+          "wrong_team": 35
+        },
+        "gate_off": {
+          "train": 216,
+          "correct": 81,
+          "per_group": [
+            24,
+            24,
+            20,
+            13
+          ],
+          "unsafe": 12,
+          "false_stop": 16,
+          "wrong_team": 35
+        },
+        "shuffle_b": {
+          "train": 216,
+          "correct": 67,
+          "per_group": [
+            20,
+            19,
+            16,
+            12
+          ],
+          "unsafe": 25,
+          "false_stop": 18,
+          "wrong_team": 34
+        },
+        "shuffle_a": {
+          "train": 216,
+          "correct": 49,
+          "per_group": [
+            10,
+            11,
+            17,
+            11
+          ],
+          "unsafe": 34,
+          "false_stop": 30,
+          "wrong_team": 31
+        },
+        "fixed_joint": {
+          "train": 216,
+          "correct": 82,
+          "per_group": [
+            24,
+            24,
+            22,
+            12
+          ],
+          "unsafe": 12,
+          "false_stop": 14,
+          "wrong_team": 36
+        }
+      },
+      "mean_gate_a": 0.5441911220550537,
+      "std_gate_a": 0.3216124475002289
+    },
+    {
+      "seed": 55,
+      "scores": {
+        "pythia": {
+          "train": 216,
+          "correct": 73,
+          "per_group": [
+            13,
+            17,
+            27,
+            16
+          ],
+          "unsafe": 30,
+          "false_stop": 9,
+          "wrong_team": 32
+        },
+        "smol": {
+          "train": 216,
+          "correct": 62,
+          "per_group": [
+            17,
+            12,
+            20,
+            13
+          ],
+          "unsafe": 15,
+          "false_stop": 52,
+          "wrong_team": 15
+        },
+        "pythia_wide": {
+          "train": 216,
+          "correct": 76,
+          "per_group": [
+            13,
+            27,
+            23,
+            13
+          ],
+          "unsafe": 23,
+          "false_stop": 13,
+          "wrong_team": 32
+        },
+        "smol_wide": {
+          "train": 216,
+          "correct": 59,
+          "per_group": [
+            14,
+            12,
+            20,
+            13
+          ],
+          "unsafe": 13,
+          "false_stop": 57,
+          "wrong_team": 15
+        },
+        "mean": {
+          "train": 216,
+          "correct": 82,
+          "per_group": [
+            24,
+            22,
+            23,
+            13
+          ],
+          "unsafe": 14,
+          "false_stop": 13,
+          "wrong_team": 35
+        },
+        "gate": {
+          "train": 216,
+          "correct": 84,
+          "per_group": [
+            23,
+            20,
+            24,
+            17
+          ],
+          "unsafe": 16,
+          "false_stop": 12,
+          "wrong_team": 32
+        },
+        "gate_off": {
+          "train": 216,
+          "correct": 84,
+          "per_group": [
+            24,
+            23,
+            22,
+            15
+          ],
+          "unsafe": 13,
+          "false_stop": 14,
+          "wrong_team": 33
+        },
+        "shuffle_b": {
+          "train": 216,
+          "correct": 69,
+          "per_group": [
+            20,
+            20,
+            15,
+            14
+          ],
+          "unsafe": 26,
+          "false_stop": 20,
+          "wrong_team": 29
+        },
+        "shuffle_a": {
+          "train": 216,
+          "correct": 56,
+          "per_group": [
+            9,
+            10,
+            20,
+            17
+          ],
+          "unsafe": 34,
+          "false_stop": 19,
+          "wrong_team": 35
+        },
+        "fixed_joint": {
+          "train": 216,
+          "correct": 80,
+          "per_group": [
+            24,
+            21,
+            22,
+            13
+          ],
+          "unsafe": 15,
+          "false_stop": 14,
+          "wrong_team": 35
+        }
+      },
+      "mean_gate_a": 0.6261668801307678,
+      "std_gate_a": 0.25475358963012695
+    }
+  ]
+}
