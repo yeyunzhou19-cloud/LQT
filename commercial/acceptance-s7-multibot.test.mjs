@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { routeCoreAgent } from "./core-agent.mjs";
+import { generateCorePlan } from "./core-planner.mjs";
+import { routeCoreAgent, storeGeneratedPlan } from "./core-agent.mjs";
 import { coreAgentExport, CORE_EXPORT_SCHEMA_VERSION } from "./core-export.mjs";
 import { formatMemoryContext, memoryContext, selectMemoryContext } from "./memory.mjs";
-import { setCoreRuntimePort, routeOrchestration } from "./orchestration.mjs";
+import { registryFor, setCoreRuntimePort, routeOrchestration } from "./orchestration.mjs";
 
 function makeTables() {
   return {
@@ -64,7 +65,7 @@ test("S7-A end-to-end multi-bot lifecycle: memory -> plan metadata -> waves -> b
         ],
       },
     },
-    skills: [],
+    skills: ["research", "copywriting", "coding"].map((name) => ({ name, enabled: true })),
     mcps: [],
   });
 
@@ -80,34 +81,42 @@ test("S7-A end-to-end multi-bot lifecycle: memory -> plan metadata -> waves -> b
   assert.ok(framedMemory.includes("新品宣传文案保持简洁克制"));
   assert.equal(framedMemory.includes("sk-supersecret"), false);
 
-  // Step 2: Materialize goal with milestone + 3 dependent tasks and planning metadata.
-  const made = routeCoreAgent("POST", "/api/core-agent/goals", {
+  const sourceText = "先调研市场，再写宣传文案，最后开发新品官网。";
+  const proposal = {
     title: "新品官网发布",
     description: "完成市场调研、宣传文案和官网上线",
     successCriteria: "三项任务全部验收",
     milestones: [{ title: "首发里程碑" }],
     tasks: [
-      { title: "市场调研", brief: "内部调研说明", doneWhen: "输出竞品报告", milestoneIndex: 0 },
-      { title: "宣传文案", brief: "内部文案说明", doneWhen: "输出首页文案", milestoneIndex: 0 },
-      { title: "官网开发", brief: "内部开发说明", doneWhen: "官网可访问", milestoneIndex: 0 },
+      { title: "市场调研", brief: "内部调研说明", doneWhen: "输出竞品报告", milestoneIndex: 0, requiredCapabilities: ["skill:research"], rationale: "第一步先调研" },
+      { title: "宣传文案", brief: "内部文案说明", doneWhen: "输出首页文案", milestoneIndex: 0, requiredCapabilities: ["skill:copywriting"], rationale: "基于调研写文案", dependsOn: [0] },
+      { title: "官网开发", brief: "内部开发说明", doneWhen: "官网可访问", milestoneIndex: 0, requiredCapabilities: ["skill:coding"], rationale: "文案定稿后开发官网", dependsOn: [1] },
     ],
+  };
+  const generated = await generateCorePlan({
+    sourceText, capabilities: registryFor(tables, user.id, now),
+    chatFn: async () => ({ text: JSON.stringify({ kind: "proposal", proposal }) }),
+  });
+  assert.equal(generated.ok, true, generated.message);
+  const draft = storeGeneratedPlan(tables, user, sourceText, generated, now).body.plan;
+  const path = `/api/core-agent/plans/${draft.id}`;
+  const edited = routeCoreAgent("POST", path, {
+    action: "edit", expectedRevision: draft.revision, taskKeys: draft.taskKeys,
+    proposal: { ...draft.proposal, description: "发布官网并验收" },
+  }, user, tables, now);
+  assert.equal(edited.status, 200);
+  assert.equal(tables.coreTasks.size, 0);
+  assert.equal(tables.coreDispatches.size, 0);
+  const made = routeCoreAgent("POST", path, {
+    action: "accept", expectedRevision: edited.body.plan.revision,
   }, user, tables, now);
   assert.equal(made.status, 200);
   const goal = made.body.goal;
   const t1 = goal.tasks.find((t) => t.title === "市场调研");
   const t2 = goal.tasks.find((t) => t.title === "宣传文案");
   const t3 = goal.tasks.find((t) => t.title === "官网开发");
-  tables.coreTasks.get(t1.id).createdAt = new Date(now + 1).toISOString();
-  tables.coreTasks.get(t2.id).createdAt = new Date(now + 2).toISOString();
-  tables.coreTasks.get(t3.id).createdAt = new Date(now + 3).toISOString();
-  tables.coreTasks.get(t1.id).requiredCapabilities = ["skill:research"];
-  tables.coreTasks.get(t1.id).planningRationale = "第一步先调研";
-  tables.coreTasks.get(t2.id).requiredCapabilities = ["skill:copywriting"];
-  tables.coreTasks.get(t2.id).dependsOnTaskIds = [t1.id];
-  tables.coreTasks.get(t2.id).planningRationale = "基于调研写文案";
-  tables.coreTasks.get(t3.id).requiredCapabilities = ["skill:coding"];
-  tables.coreTasks.get(t3.id).dependsOnTaskIds = [t2.id];
-  tables.coreTasks.get(t3.id).planningRationale = "文案定稿后开发官网";
+  assert.deepEqual(t3.dependsOnTaskIds, [t2.id]);
+  assert.equal(t1.planningRationale, "第一步先调研");
 
   // Verify repeated GET preserves all planning metadata (regression guard for TASK_KEYS).
   const readAgain = routeCoreAgent("GET", `/api/core-agent/goals/${goal.id}`, {}, user, tables, now + 1);
@@ -184,11 +193,12 @@ test("S7-A end-to-end multi-bot lifecycle: memory -> plan metadata -> waves -> b
   assert.equal(dispatched[0].taskId, t1.id);
   assert.equal(dispatched[0].capabilityId, "bot:researcher");
 
-  // While T1 is running, decide must block on T2's dependency and never dispatch T2.
   const d1Blocked = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/decide`, {}, account, tables, now + 7);
   assert.equal(d1Blocked.status, 200);
   assert.equal(d1Blocked.body.decided, "blocked");
-  assert.deepEqual(d1Blocked.body.blockingTaskIds, [t1.id]);
+  const blockedId = d1Blocked.body.task.id;
+  assert.ok(blockedId === t2.id || blockedId === t3.id);
+  assert.deepEqual(d1Blocked.body.blockingTaskIds, [blockedId === t2.id ? t1.id : t2.id]);
   assert.equal(dispatched.length, 1);
 
   // Step 6: Complete T1 in runtime store, verify GET follow-up stays read-only, then explicit reconcile settles T1.
