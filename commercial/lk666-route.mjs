@@ -25,6 +25,7 @@
 import {
   LK666_CHAT_UNAVAILABLE, LK666_DEFAULT_CHAT_MODEL, lk666ImpliedProtocol, lk666PublicChatOrigins, sendLk666Chat,
 } from "./lk666-chat.mjs";
+import { lqtDirectKey, sendLqtDirect } from "./lk666-chat.mjs";
 import { lk666Key, redactLk666Secret } from "./lk666.mjs";
 
 const BACKUPS = ["sn-5-5", "fb-5-2", "hk-5-5"];
@@ -107,6 +108,13 @@ function finish(result, env) {
 
 /** One routed chat. `fetchImpl` is the network; tests pass a stand-in. */
 export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch, signal) {
+  if (lqtDirectKey(env) !== null) {
+    const model = namedModel(input);
+    if (model === null) return failed({ problem: "model" });
+    const result = await sendLqtDirect({ ...input, model }, env, fetchImpl, signal);
+    if (!result.ok) return failed(result);
+    return finish({ ...result, model: model || "deepseek-flash" }, env);
+  }
   const plan = planOf(input);
   if (!plan.models.length) return finish(failed({ problem: plan.problem || "protocol" }), env);
   const origins = originsOf(env);
