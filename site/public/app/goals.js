@@ -491,6 +491,7 @@ function presentGoal(goal) {
     successCriteria: typeof goal.successCriteria === "string" ? goal.successCriteria : "",
     status: goal.status || "active",
     progressCheck: goal.progressCheck,
+    botWork: goal.botWork,
     statusLabel: goalStatusLabel(goal.status || "active"),
     priority: PRIORITIES.has(goal.priority) ? goal.priority : "normal",
     priorityLabel: priorityLabel(goal.priority),
@@ -809,6 +810,15 @@ function renderGoal(document, goal) {
     }
     card.append(actionRow(document, "goal", goal.id), planRow);
     if (check) {
+      const work = goal.botWork;
+      if (work || goal.status === "active") {
+        planRow.append(actionButton(document, "goal", goal.id, work ? "disable-bot-work" : "enable-bot-work",
+          work ? "关闭自动推进" : "开启本地 Bot 自动推进（每小时一步，最多三步）"));
+      }
+      if (work) {
+        const schedule = work.remaining && goal.status === "active" ? "下次检查 " + new Date(work.nextAt).toLocaleString() : "";
+        card.append(element(document, "p", "quiet", ["自动推进剩余 " + work.remaining + " 步", schedule, work.reason].filter(Boolean).join(" · ")));
+      }
       if (check.unread && check.progressId && goal.status === "active") {
         const read = actionButton(document, "goal", goal.id, "read-progress-check", "标为已读");
         read.dataset.progressId = check.progressId;
@@ -956,6 +966,10 @@ export function postCoreAction({ fetchImpl, payOrigin, token, kind, id, action, 
   let body = kind === "goal" && ["enable-progress-check", "disable-progress-check"].includes(action) ? { action } : statusBody(action);
   if (kind === "goal" && action === "read-progress-check" && progressId) body = { action, progressId };
   const path = itemPath(kind, id);
+  if (path && kind === "goal" && (action === "enable-bot-work" || action === "disable-bot-work")) {
+    const enabled = action === "enable-bot-work";
+    return callCore(fetchImpl, payOrigin, token, "POST", path + "/bot-work", { enabled, confirm: enabled });
+  }
   if (!body || !path) return Promise.resolve({ ok: false, message: "没有这项操作。", status: 0 });
   return callCore(fetchImpl, payOrigin, token, "POST", path, body);
 }
@@ -975,7 +989,7 @@ function taskRunPath(id, leaf) {
 
 const NOD_ACTIONS = new Set(["spend", "send", "delete", "pay", "outbound", "publish", "remove"]);
 
-export function authorizeTask({ fetchImpl, payOrigin, token, capability, action, resourceScope, decisionMode }) {
+export function authorizeTask({ fetchImpl, payOrigin, token, capability, action, resourceScope, decisionMode, expiresAt }) {
   if (typeof capability !== "string" || !capability || typeof action !== "string" || !action || NOD_ACTIONS.has(action)) {
     return Promise.resolve({ ok: false, message: "这一步要单独点头。", status: 0 });
   }
@@ -986,8 +1000,15 @@ export function authorizeTask({ fetchImpl, payOrigin, token, capability, action,
     capability,
     action,
     resourceScope,
+    ...(expiresAt ? { expiresAt } : {}),
     decisionMode: decisionMode === "edits" || decisionMode === "auto" || decisionMode === "full" ? decisionMode : "ask",
   });
+}
+
+export function revokeBotGrant({ fetchImpl, payOrigin, token, grantId }) {
+  const key = uuidOf(grantId);
+  if (!key) return Promise.resolve({ ok: false, message: "授权无效。" });
+  return callCore(fetchImpl, payOrigin, token, "POST", "/api/core-agent/grants/" + key + "/revoke", {});
 }
 
 export function dispatchTask({ fetchImpl, payOrigin, token, taskId, capabilityId, action }) {
@@ -1193,6 +1214,14 @@ export function paintBotMatch(document, container, match) {
     const auth = document.createElement("p");
     auth.textContent = chosen.authorization === "granted" ? "执行权限：已授权" : "执行权限：需要确认";
     box.append(auth);
+  }
+  for (const candidate of candidates) {
+    if (!candidate.autoGrantId && !candidate.eligible) continue;
+    const button = actionButton(document, "task", match.taskId, candidate.autoGrantId ? "revoke-bot" : "grant-bot",
+      candidate.autoGrantId ? "撤销 " + candidate.name + " 的自动授权" : "授权 " + candidate.name + " 自动执行此任务（24 小时）");
+    button.dataset.capability = candidate.capabilityId;
+    if (candidate.autoGrantId) button.dataset.grantId = candidate.autoGrantId;
+    box.append(button);
   }
   container.append(box);
 }

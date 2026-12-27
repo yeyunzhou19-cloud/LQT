@@ -360,7 +360,7 @@
       import { accountPaid, chatAllowed, endpoints, packageTurns, paymentsOpen, publicNote, quotaLine, quotaOf, readPayment, safeId, showPurchaseGuidance, startCheckout, userIdOf } from "./pay.js"
       import { cancelDomesticVideo, clientSurface, companyCatalogChoice, continueDomesticThread, loadDomesticThread, mountCompanyCatalog, openDomesticComputer, readDomesticVideo, submitDomesticVideo } from "./client.js"
       import { approveTask, authorizeTask, cancelTask, dispatchTask, loadExecution } from "./dispatch.js"
-      import { buildEditForm, corePackageFile, createGoal, decideGoalNextRequest, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadAccountFollowUp, loadCoreAgent, loadGoalExecutionPlan, loadGoalFollowUp, loadTaskBotMatches, mergeMonotonicTree, paintAccountFollowUp, paintBotMatch, paintDraft, paintExecutionPlan, paintFollowUp, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, reconcileGoalFollowUp, tasksFromRows } from "./goals.js"
+      import { revokeBotGrant, buildEditForm, corePackageFile, createGoal, decideGoalNextRequest, exportCoreAgent, findOwned, generateCorePlanRequest, goalCreateBody, listPlansRequest, loadAccountFollowUp, loadCoreAgent, loadGoalExecutionPlan, loadGoalFollowUp, loadTaskBotMatches, mergeMonotonicTree, paintAccountFollowUp, paintBotMatch, paintDraft, paintExecutionPlan, paintFollowUp, paintGoals, planActionRequest, postCoreAction, postCoreCreateChild, postCoreEdit, reconcileGoalFollowUp, tasksFromRows } from "./goals.js"
       import { createMemory, fillMemoryGoals, loadMemories, memoryCreateBody, memoryEditBody, paintMemories, postMemoryAction } from "./memory.js"
       import { loadActivity, paintActivity } from "./activity.js"
       const SESSION_KEY = "lingqitu.session"
@@ -651,6 +651,17 @@
             paintFollowUp(document, slot, res.followUp, goalId)
             await refreshGoals()
           })
+          return
+        }
+        if (action === "enable-bot-work" && !window.confirm("仅推进当前已自动授权的本地 Bot 任务。24 小时内每小时最多派发一步，本次最多三步。关闭进度检查会停止后续派发。确认开启？")) return
+        if (button.dataset.kind === "task" && (action === "grant-bot" || action === "revoke-bot")) {
+          const taskId = button.dataset.id
+          const request = { fetchImpl: fetch, payOrigin: ends.pay, token }
+          if (action === "grant-bot" && !window.confirm(button.textContent + "？授权后可在目标中单独开启自动推进。")) return
+          void holdWhile(button, () => runCore(taskId, () => action === "revoke-bot"
+            ? revokeBotGrant({ ...request, grantId: button.dataset.grantId })
+            : authorizeTask({ ...request, capability: button.dataset.capability, action: "work", resourceScope: "tasks/" + taskId + ".txt",
+                decisionMode: "auto", expiresAt: new Date(Date.now() + 86400000).toISOString() })))
           return
         }
         if (button.dataset.kind === "task" && action === "bot-matches") {

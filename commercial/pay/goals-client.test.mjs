@@ -918,3 +918,26 @@ test("acknowledging a progress update sends only its id and action to the select
     body: { action: "read-progress-check", progressId: "update-1" },
   });
 });
+
+test("Bot authorization has an expiry and never implicitly enables scheduled work", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const requests = [];
+  const options = {
+    payOrigin: PAY, token: "ab".repeat(32),
+    fetchImpl: async (url, request) => {
+      requests.push({ url, body: JSON.parse(request.body) });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  };
+  const expiresAt = new Date(Date.now() + 86400000).toISOString();
+  await authorizeTask({ ...options, capability: "bot:research", resourceScope: "tasks/" + id + ".txt", action: "work", decisionMode: "auto", expiresAt });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].body.expiresAt, expiresAt);
+  for (const enabled of [true, false]) {
+    await postCoreAction({ ...options, kind: "goal", id, action: enabled ? "enable-bot-work" : "disable-bot-work" });
+    assert.deepEqual(requests.at(-1), {
+      url: PAY + "/api/core-agent/goals/" + id + "/bot-work",
+      body: { enabled, confirm: enabled },
+    });
+  }
+});
