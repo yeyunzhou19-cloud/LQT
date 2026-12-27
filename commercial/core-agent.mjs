@@ -393,6 +393,7 @@ function goalView(tables, goal) {
     description: goal.description,
     successCriteria: goal.successCriteria,
     status: goal.status,
+    ...(goal.botWork ? { botWork: { remaining: goal.botWork.remaining, nextAt: goal.botWork.nextAt, reason: goal.botWork.reason } } : {}),
     ...(goal.progressCheck ? { progressCheck: { ...goal.progressCheck } } : {}),
     priority: goal.priority,
     dueAt: goal.dueAt,
@@ -845,6 +846,7 @@ function postGoalAction(tables, userId, goalId, input, now) {
       goal.progressCheck ??= { nextAt: now };
     } else {
       delete goal.progressCheck;
+      delete goal.botWork;
     }
     return { status: 200, body: { ok: true, goal: goalView(tables, goal) } };
   }
@@ -853,7 +855,10 @@ function postGoalAction(tables, userId, goalId, input, now) {
   if (action.action === "edit") return editGoal(tables, opened.goal, input, now);
   const blocked = applyStatus(opened.goal, action.action, now);
   if (blocked) return blocked;
-  if (["completed", "archived"].includes(opened.goal.status)) delete opened.goal.progressCheck;
+  if (["completed", "archived"].includes(opened.goal.status)) {
+    delete opened.goal.progressCheck;
+    delete opened.goal.botWork;
+  }
   const body = { ok: true, goal: goalView(tables, opened.goal) };
   const notice = recordSubjectOutcome(tables, userId, "goal", opened.goal.id, opened.goal.status, now);
   if (notice?.notify) body.notify = notice.notify;

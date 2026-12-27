@@ -116,7 +116,7 @@ import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
 import { memoryContext } from "../memory.mjs";
-import { checkDueGoals, recoverInterrupted, registryFor, routeOrchestration, setHostedCall } from "../orchestration.mjs";
+import { checkDueGoals, tickBotWork, recoverInterrupted, registryFor, routeOrchestration, setHostedCall } from "../orchestration.mjs";
 import { purgeRetained } from "../retention.mjs";
 import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domestic-video.mjs";
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
@@ -1704,11 +1704,18 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
   const testPhoneCodes = env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
   const mailer = payMail(env);
   applyPayState(await store.read());
+  let advancingBots = false;
   let savingChecks = false;
   let saveFailures = 0;
   let retryAt = 0;
   const computerClock = setInterval(() => {
     const now = Date.now();
+    if (!advancingBots) {
+      advancingBots = true;
+      void tickBotWork(TABLES, () => store.write(paySnapshot())).catch(() => {
+        console.error("lingqitu-pay: scheduled work interrupted, check persisted claims");
+      }).finally(() => { advancingBots = false; });
+    }
     if (!savingChecks && now >= retryAt && (checkDueGoals(TABLES, now) || saveFailures > 0)) {
       savingChecks = true;
       void store.write(paySnapshot()).then(() => { saveFailures = 0; }, () => {

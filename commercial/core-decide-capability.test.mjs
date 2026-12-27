@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { routeCoreAgent } from "./core-agent.mjs";
-import { setCoreRuntimePort, routeOrchestration } from "./orchestration.mjs";
+import { setCoreRuntimePort, routeOrchestration, tickBotWork, recoverInterrupted } from "./orchestration.mjs";
 
 function makeTables() {
   return {
@@ -347,4 +347,139 @@ test("decide enforces revoked replay protection strictly on qualifying capabilit
   const resB = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/decide`, {}, account, tables, t0 + 700);
   assert.equal(resB.status, 403);
   assert.equal(resB.body.decided, "revoked");
+});
+
+async function scheduledFixture(mode = "auto", count = 1) {
+  const tables = makeTables();
+  const user = { id: crypto.randomUUID() };
+  const account = { user, surface: "web" };
+  const dispatched = [];
+  const adapter = stubPort(dispatched);
+  setCoreRuntimePort({ ...adapter, async dispatchAssignment(req) {
+    const result = await adapter.dispatchAssignment(req);
+    return { ...result, status: "completed", runtimeAssignmentId: result.id };
+  }, recordAssignmentEvidence(_db, _uid, runtimeAssignmentId, evidence) {
+    return { runtimeAssignmentId, location: "local", status: "completed", evidence };
+  } });
+  tables.usersById = new Map([[user.id, user]]);
+  let now = 1_000_000;
+  const bots = [{ id: "worker", name: "研究", skills: ["research"] }];
+  const online = () => setupDesktopAndBots(tables, user.id, now, bots);
+  online();
+  const goal = routeCoreAgent("POST", "/api/core-agent/goals", {
+    title: "调研", description: "查资料", successCriteria: "报告",
+    tasks: Array.from({ length: count }, (_, i) => ({ title: "资料" + i, brief: "研究", doneWhen: "记录" })),
+  }, user, tables, now).body.goal;
+  const path = "/api/core-agent/goals/" + goal.id;
+  const post = (route, data, as = account) => routeOrchestration("POST", route, data, as, tables, now);
+  const change = (action) => routeCoreAgent("POST", path, { action }, user, tables, now);
+  change("enable-progress-check");
+  for (const task of goal.tasks) {
+    const grant = await post("/api/core-agent/grants", {
+      capability: "bot:worker", action: "work", decisionMode: mode, resourceScope: "tasks/" + task.id + ".txt",
+    });
+    assert.equal(grant.status, 200);
+  }
+  return {
+    tables, dispatched, change, goal: tables.goals.get(goal.id),
+    desktop: (route, body) => post(route, body, { user, surface: "desktop", desktopId: "desk-1" }),
+    configure: (enabled = true, as) => post(path + "/bot-work", { enabled, confirm: true }, as),
+    advance(refresh = true) { now += 3600000; if (refresh) online(); },
+    tick: (save = async () => {}) => tickBotWork(tables, save, () => now),
+    revoke: () => post("/api/core-agent/grants/" + [...tables.coreGrants.keys()][0] + "/revoke", {}),
+  };
+}
+
+test("periodic checks alone never execute, scheduled bot work is bounded and one-shot", async () => {
+  const f = await scheduledFixture("auto", 4);
+  f.advance();
+  await f.tick();
+  assert.equal(f.dispatched.length, 0);
+  assert.equal((await f.configure(true, { surface: "web", user: { id: "other" } })).status, 404);
+  assert.equal((await f.configure()).status, 200);
+  assert.equal(f.goal.botWork.remaining, 3);
+  await f.tick();
+  assert.equal(f.dispatched.length, 0);
+  for (let i = 1; i <= 3; i++) {
+    f.advance();
+    await Promise.all([f.tick(), f.tick()]);
+    assert.equal(f.dispatched.length, i);
+    assert.equal(f.goal.botWork.remaining, 3 - i);
+    assert.equal(f.dispatched.at(-1).capabilityId, "bot:worker");
+    assert.equal(f.dispatched.at(-1).level, "auto");
+    const path = "/api/core-agent/tasks/" + f.dispatched.at(-1).taskId;
+    const assignmentId = "assign-" + i;
+    const opened = await f.desktop(path + "/desktop-turn", { event: "opened", assignmentId });
+    assert.equal(opened.status, 200);
+    const receipt = await f.desktop(path + "/evidence", {
+      assignmentId, botId: "worker", okToolCalls: 1, toolCalls: 1, filesChanged: ["report.txt"],
+    });
+    assert.equal(receipt.status, 200);
+    assert.equal(receipt.body.task.status, "completed");
+    assert.equal(receipt.body.task.acceptance.outcome, "no_criteria");
+    assert.equal(receipt.body.execution.verified, false);
+    assert.equal(f.dispatched.length, i);
+  }
+  f.advance();
+  await f.configure();
+  await f.tick();
+  assert.equal(f.dispatched.length, 3);
+});
+
+test("scheduling never widens authorization or races a pause, disable, edit or revocation", async () => {
+  for (const mode of ["ask", "full"]) assert.equal((await (await scheduledFixture(mode)).configure()).status, 409);
+  for (const stop of [f => f.change("pause"), f => f.configure(false), f => f.revoke(),
+    f => { [...f.tables.coreTasks.values()][0].brief = "改动"; }]) {
+    const f = await scheduledFixture();
+    await f.configure();
+    f.advance();
+    let saved = false;
+    await f.tick(async () => { if (!saved) { saved = true; await stop(f); } });
+    assert.equal(saved, true);
+    assert.equal(f.dispatched.length, 0);
+  }
+});
+
+test("offline, failed persistence and interrupted scheduled dispatch fail closed", async () => {
+  const f = await scheduledFixture();
+  await f.configure();
+  f.advance(false);
+  await f.tick();
+  assert.equal(f.dispatched.length, 0);
+  f.advance();
+  let snapshot;
+  await assert.rejects(f.tick(async () => {
+    snapshot = structuredClone(f.tables);
+    throw new Error("lost acknowledgement");
+  }), /lost acknowledgement/);
+  assert.equal(f.dispatched.length, 0);
+  recoverInterrupted(snapshot);
+  assert.equal([...snapshot.coreTasks.values()][0].blockingReason, "side_effect_unknown");
+  await tickBotWork(snapshot, async () => {}, () => 20_000_000);
+  assert.equal(f.dispatched.length, 0);
+});
+
+test("the desktop must still have the original authorization when opening scheduled work", async () => {
+  for (const change of [f => f.change("pause"), f => f.configure(false), f => f.revoke(), f => f.change("disable-progress-check")]) {
+    const f = await scheduledFixture();
+    await f.configure();
+    f.advance();
+    await f.tick();
+    assert.equal(f.dispatched.length, 1);
+    await change(f);
+    const opened = await f.desktop("/api/core-agent/tasks/" + f.dispatched[0].taskId + "/desktop-turn", {
+      event: "opened", assignmentId: "assign-1",
+    });
+    assert.equal(opened.status, 409);
+    assert.notEqual([...f.tables.coreDispatches.values()][0].botTurnClaimed, true);
+  }
+});
+
+test("scheduled work expires even if the grant is still valid and the service missed every tick", async () => {
+  const f = await scheduledFixture();
+  await f.configure();
+  for (let i = 0; i < 24; i++) f.advance();
+  await f.tick();
+  assert.equal(f.dispatched.length, 0);
+  assert.equal(f.goal.botWork.remaining, 0);
 });

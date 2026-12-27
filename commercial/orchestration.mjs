@@ -22,7 +22,7 @@ import { matchTaskBots } from "./core-bot-matcher.mjs";
 import { buildExecutionPlan } from "./core-dependency-plan.mjs";
 import { attachObservations, cleanCommandResults, cleanRelativePaths, combineEvidence, criteriaSnapshot, desktopObservation, storedCriteria } from "./task-criteria.mjs";
 import { taskAcceptance } from "./task-acceptance.mjs";
-import { aggregateSideEffectStatus, claimOnce, applyTaskTransition, confirmObservation, currentStateVersion, recordSideEffect, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
+import { aggregateSideEffectStatus, claimOnce, computeContentDigest, computeIdempotencyKey, applyTaskTransition, confirmObservation, currentStateVersion, recordSideEffect, markObservationUnknown, releaseObservation, reserveObservation } from "./task-ledger.mjs";
 import { memoryContext, rememberVerifiedResult } from "./memory.mjs";
 import { retainOwned } from "./retention.mjs";
 
@@ -521,9 +521,14 @@ function effectFailed(account, tables, task, capability, action, scope, reason, 
   };
 }
 
+function botClaim(task) {
+  return { ownerUserId: task.ownerUserId, taskId: task.id, kind: "dispatch", payload: { source: "scheduled-bot" } };
+}
+
 function hasUnknownSideEffect(tables, task) {
   if (!task) return false;
   if (task.blockingReason === "side_effect_unknown") return true;
+  if (tables.coreIdempotency?.get(computeIdempotencyKey(botClaim(task)))?.interrupted) return true;
   if (!tables?.coreDispatches || typeof tables.coreDispatches.values !== "function") return false;
   for (const row of tables.coreDispatches.values()) {
     if (!row || row.retainUntil || row.taskId !== task.id || row.ownerUserId !== task.ownerUserId) continue;
@@ -555,6 +560,8 @@ function unknownSideEffectRefusal(account, tables, task, now) {
 
 async function runDispatch(account, tables, task, capability, action, scope, level, now, correlationId, options = {}) {
   if (goalOf(tables, task)?.status !== "active") return dispatchBlocked(goalOf(tables, task));
+  const initialStatus = task.status;
+  if (!options.scheduled && tables.coreIdempotency?.get(computeIdempotencyKey(botClaim(task)))?.pending) return fail(409, NOT_NOW);
   const executor = options.executor;
   if (executor === "hosted" && !hostedReadyNow()) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
   if (hasUnknownSideEffect(tables, task)) {
@@ -574,6 +581,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   const home = homeOf(account.user.id);
   const adapter = await runtimePort();
   if (goalOf(tables, task)?.status !== "active") return dispatchBlocked(goalOf(tables, task));
+  if (task.status !== initialStatus || (options.scheduled && !options.scheduled.valid())) return fail(409, NOT_NOW);
   if (!home || !adapter || !accountPath(runtimeRoot(), account.user.id, scope)) return fail(503, NETWORK);
   task.status = "running";
   task.updatedAt = stamp(now);
@@ -590,6 +598,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
     taskId: task.id,
     ownerUserId: account.user.id,
     capabilityId: capability.id,
+    ...(options.scheduled ? { scheduled: true, scheduleId: options.scheduled.scheduleId } : {}),
     ...(capability.desktopId ? { botDesktopId: capability.desktopId } : {}),
     action,
     resourceScope: scope,
@@ -1397,7 +1406,7 @@ async function reportEvidence(account, tables, taskId, body, now) {
       }, now);
       if (memClaim.claimed) rememberVerifiedResult(tables, task, clean, now);
     }
-    issued.next = await followSame(account, tables, task, capability, issued.action, now, {});
+    issued.next = issued.scheduled ? null : await followSame(account, tables, task, capability, issued.action, now, {});
     return resultBody(account, tables, task, { ...view, evidence: clean }, true, now, correlationId, capability, issued.action, issued.resourceScope, issued.next, true);
   }
   const prevBlockedStatus = task.status;
@@ -1456,6 +1465,21 @@ function adoptLegacyCompleted(task, issued, evidence) {
 export function recoverInterrupted(tables, now = Date.now()) {
   if (!tables?.coreTasks || typeof tables.coreTasks.values !== "function") return;
   ensureMaps(tables);
+  for (const record of tables.coreIdempotency?.values() ?? []) {
+    if (record.kind !== "dispatch" || !record.pending) continue;
+    const task = tables.coreTasks.get(record.taskId);
+    if (!task || task.ownerUserId !== record.ownerUserId || task.retainUntil || record.key !== computeIdempotencyKey(botClaim(task))) continue;
+    const goal = goalOf(tables, task);
+    if (goal?.botWork) goal.botWork.remaining = 0;
+    if (!latestDispatch(tables, task)?.runtimeAssignmentId) {
+      record.interrupted = true;
+      task.blockingReason = "side_effect_unknown";
+      if (task.status === "ready") {
+        task.status = "blocked";
+        task.stateVersion = currentStateVersion(task) + 1;
+      }
+    }
+  }
   for (const task of tables.coreTasks.values()) {
     if (!task || task.retainUntil || (task.status !== "running" && task.status !== "verifying")) continue;
     const issued = latestDispatch(tables, task);
@@ -1540,6 +1564,16 @@ function noteDesktopTurn(account, tables, taskId, body, now) {
     if (event === "turn_opened") {
       const grant = matchingGrant(tables.coreGrants, account.user.id, issued.capabilityId, issued.action, issued.resourceScope, now);
       if (issued.botTurnClaimed || capability.availability !== "available" || !grant) return fail(409, NOT_NOW);
+      if (issued.scheduled) {
+        const goal = goalOf(tables, task);
+        const work = goal?.botWork;
+        if (goal?.status !== "active" || !work?.id || !(work.expiresAt > now) || work.id !== issued.scheduleId || !goal.progressCheck
+            || grant.decisionMode !== "auto" || !work.bindings?.[task.id] || hasUnknownSideEffect(tables, task)
+            || dependencyStateOf(tables, task).blocked
+            || botBinding(tables, task, registryFor(tables, account.user.id, now), now) !== work.bindings[task.id]) {
+          return fail(409, NOT_NOW);
+        }
+      }
       issued.botTurnClaimed = true;
       approvalMode = grant.decisionMode;
     }
@@ -1737,7 +1771,7 @@ function decideStop(tables, account, agentId, goal, task, pick, decision, decide
  * missing capabilities stop cleanly, and a missing grant asks for authorization.
  * The decision itself is audited as the Core Agent; the approval mode it
  * hands to the runtime is tightened, never widened. */
-async function decideGoalNext(account, tables, goalId, body, now) {
+async function decideGoalNext(account, tables, goalId, body, now, scheduled) {
   if (modelReply(body)) return fail(400, MODEL_REFUSAL);
   const id = UUID.test(goalId) ? goalId.toLowerCase() : "";
   const goal = id ? tables.goals?.get(id) : null;
@@ -1819,6 +1853,7 @@ async function decideGoalNext(account, tables, goalId, body, now) {
       policy.reason || NOT_NOW, 403, now);
   }
   if (goal.status !== "active") return dispatchBlocked(goal);
+  if (scheduled && (scheduled.task !== task || policy.approvalMode !== "auto" || !scheduled.valid())) return fail(409, NOT_NOW);
   const correlationId = crypto.randomUUID();
   decideAudit(tables, account, agentId, {
     targetRef: `task:${task.id}`,
@@ -1828,7 +1863,7 @@ async function decideGoalNext(account, tables, goalId, body, now) {
     decision: "allowed",
     correlationId,
   }, now);
-  const ran = await runDispatch(account, tables, task, live.capability, live.grant.action, scope, policy.approvalMode, now, correlationId, { executor: live.declared.executor, follow: false });
+  const ran = await runDispatch(account, tables, task, live.capability, live.grant.action, scope, policy.approvalMode, now, correlationId, { executor: live.declared.executor, follow: false, scheduled });
   if (ran?.body && typeof ran.body === "object" && !Array.isArray(ran.body)) {
     ran.body.decided = ran.status === 200 && ran.body.ok === true ? "allowed" : "blocked";
   }
@@ -2029,6 +2064,129 @@ async function followUpGoal(account, tables, goalId, now) {
 
 const CHECK_HOUR = 3_600_000;
 
+function botBinding(tables, task, list, now) {
+  const { live } = pickGrantedAction(tables, task.ownerUserId, task, list, now);
+  if (!live || live.risk.nod || live.risk.risk !== "R1" || live.declared.executor !== "runtime"
+      || live.grant.decisionMode !== "auto" || live.grant.action !== "work"
+      || live.capability.kind !== "bot" || live.capability.environment !== "local" || !live.capability.desktopId
+      || live.capability.availability !== "available" || live.declared.availability !== "available"
+      || live.grant.subjectRef !== agentFor(tables, task.ownerUserId)?.id
+      || matchingGrant(tables.coreGrants, task.ownerUserId, live.capability.id, "work", ownFile(task), now)?.id !== live.grant.id) return null;
+  return computeContentDigest({
+    taskId: task.id, title: task.title, brief: task.brief, doneWhen: task.doneWhen, criteria: task.criteria ?? null,
+    dependencies: task.dependsOnTaskIds ?? [], requirements: task.requiredCapabilities ?? [],
+    grant: live.grant.id, bot: live.capability.id, desktop: live.capability.desktopId,
+  });
+}
+
+function configureBotWork(account, tables, id, input, now) {
+  const context = followUpContext(account, tables, id);
+  if (!context) return fail(404, "没有这个目标。");
+  if (account.surface !== "web" || modelReply(input)) return fail(403, NOT_NOW);
+  const { goal, tasks } = context;
+  if (input.enabled === false) {
+    delete goal.botWork;
+  } else {
+    if (input.enabled !== true || input.confirm !== true || !goal.progressCheck || goal.status !== "active") return fail(409, NOT_NOW);
+    if (!goal.botWork) {
+      const list = registryFor(tables, account.user.id, now);
+      const bindings = {};
+      for (const task of tasks) {
+        if (task.status !== "ready" || latestDispatch(tables, task) || hasUnknownSideEffect(tables, task)) continue;
+        const key = botBinding(tables, task, list, now);
+        if (key) bindings[task.id] = key;
+      }
+      const count = Object.keys(bindings).length;
+      if (!count) return fail(409, "请先为就绪任务授权在线本地 Bot 自动执行。");
+      goal.botWork = { id: crypto.randomUUID(), bindings, remaining: Math.min(3, count), nextAt: now + CHECK_HOUR, expiresAt: now + 24 * CHECK_HOUR };
+    }
+  }
+  return { status: 200, body: { ok: true, goal: decideGoalBody(tables, account, goal, now) } };
+}
+
+function stillBound(tables, goal, task, work, now) {
+  if (goal.botWork !== work || !(work.expiresAt > now) || !goal.progressCheck || goal.status !== "active" || goal.retainUntil
+      || !Number.isInteger(work.remaining) || work.remaining < 1 || work.remaining > 3
+      || !task || task.status !== "ready" || task.retainUntil || task.ownerUserId !== goal.ownerUserId
+      || !work.bindings?.[task.id] || latestDispatch(tables, task) || hasUnknownSideEffect(tables, task)) return false;
+  const dep = dependencyStateOf(tables, task);
+  if (dep.blocked || dep.unknownSideEffect) return false;
+  return botBinding(tables, task, registryFor(tables, goal.ownerUserId, now), now) === work.bindings[task.id];
+}
+
+// A persisted pending claim can outlive Runtime's reply. Never reclaim it on a timeout.
+export async function tickBotWork(tables, save, clock = Date.now) {
+  const now = clock();
+  for (const goal of tables.goals.values()) {
+    const work = goal?.botWork;
+    if (!work || goal.retainUntil || goal.status !== "active" || !goal.progressCheck
+        || !Number.isFinite(work.nextAt) || work.nextAt > now || !work.remaining) continue;
+    const user = tables.usersById.get(goal.ownerUserId);
+    if (!user || user.id !== goal.ownerUserId || user.retainUntil) continue;
+    if (!(work.expiresAt > now)) {
+      work.remaining = 0;
+      work.reason = "自动推进已到期，请重新确认。";
+      await save();
+      return;
+    }
+    work.nextAt = now + CHECK_HOUR;
+    const account = { user, surface: "web" };
+    const { tasks } = followUpContext(account, tables, goal.id);
+    const { task } = nextDecideableTask(tables, goal);
+    const waiting = () => tasks.some((row) => ["running", "verifying", "waiting_approval"].includes(row.status) || hasUnknownSideEffect(tables, row));
+    if (waiting() || !stillBound(tables, goal, task, work, now)) {
+      work.reason = "等待任务、依赖或原授权的本地 Bot 就绪。";
+      await save();
+      return;
+    }
+    const claim = claimOnce(tables, botClaim(task), now);
+    if (!claim.claimed) {
+      work.reason = "此任务已有派发记录，请人工核对。";
+      work.remaining = 0;
+      await save();
+      return;
+    }
+    claim.record.pending = true;
+    work.reason = "派发结果待核对，不自动重试。";
+    try {
+      await save();
+    } catch (error) {
+      work.remaining = 0;
+      work.reason = "无法保存派发记录，未启动任务。";
+      tables.coreIdempotency.delete(claim.key);
+      throw error;
+    }
+    const valid = () => tables.usersById.get(user.id) === user && !user.retainUntil
+      && tables.goals.get(goal.id) === goal
+      && !waiting()
+      && tables.coreTasks.get(task.id) === task && nextDecideableTask(tables, goal).task === task
+      && stillBound(tables, goal, task, work, clock());
+    if (valid()) {
+      const result = await decideGoalNext(account, tables, goal.id, {}, clock(), { valid, task, scheduleId: work.id });
+      const issued = latestDispatch(tables, task);
+      if (issued?.scheduled) {
+        work.remaining -= 1;
+        if (result.status !== 200 || !issued.runtimeAssignmentId) {
+          issued.sideEffectStatus = "unknown";
+          work.remaining = 0;
+        } else {
+          claim.record.pending = false;
+          work.reason = "已派发一步，等待核验结果。";
+        }
+        await save();
+        return;
+      }
+    }
+    work.reason = "派发条件已变化，已停止自动推进。";
+    work.remaining = 0;
+    tables.coreIdempotency.delete(claim.key);
+    await save();
+    return;
+  }
+}
+
+
+
 function progressNotice(previous, kind, taskId, reason) {
   if (kind === "await_evidence" || kind === "done") return {};
   const subject = taskId || "";
@@ -2140,6 +2298,10 @@ function botMatchesOf(account, tables, taskId, now) {
   const grants = [...(tables.coreGrants?.values?.() ?? [])].filter((g) => g?.ownerUserId === account.user.id);
   const dependencyState = dependencyStateOf(tables, task);
   const match = matchTaskBots({ task, capabilities, grants, dependencyState, now });
+  for (const candidate of match.candidates) {
+    const grant = matchingGrant(tables.coreGrants, account.user.id, candidate.capabilityId, "work", ownFile(task), now);
+    if (grant?.decisionMode === "auto") candidate.autoGrantId = grant.id;
+  }
   return { status: 200, body: { ok: true, match } };
 }
 
@@ -2148,7 +2310,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
   const handled = path === "/api/core-agent/capabilities" || path === "/api/core-agent/inventory" || path === "/api/core-agent/grants"
     || path === "/api/core-agent/decisions" || path === "/api/core-agent/follow-up"
     || /^\/api\/core-agent\/grants\/[^/]+\/revoke$/.test(path)
-    || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up|execution-plan)$/.test(path)
+    || /^\/api\/core-agent\/goals\/[^/]+\/(decide|follow-up|execution-plan|bot-work)$/.test(path)
     || /^\/api\/core-agent\/goals\/[^/]+\/follow-up\/reconcile$/.test(path)
     || /^\/api\/core-agent\/tasks\/[^/]+\/(dispatch|execution|cancel|approve|evidence|desktop-turn|bot-matches)$/.test(path);
   if (!handled) return null;
@@ -2193,6 +2355,8 @@ export async function routeOrchestration(method, path, body, account, tables, no
   if (method === "GET" && path === "/api/core-agent/follow-up") {
     return accountFollowUp(account, tables, now);
   }
+  const botWork = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/bot-work$/);
+  if (method === "POST" && botWork) return configureBotWork(account, tables, pathId(botWork[1]), input, now);
   const decide = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/decide$/);
   if (method === "POST" && decide) return decideGoalNext(account, tables, pathId(decide[1]), input, now);
   const followUpReconcile = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up\/reconcile$/);
