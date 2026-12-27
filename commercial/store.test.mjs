@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import test from "node:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,4 +69,47 @@ test("concurrent file snapshot writes and reads keep whole documents", async () 
   await store.close();
   await store.write({ n: 41, name: "after close", city: "深圳" });
   assert.deepEqual(await store.read(), { n: 41, name: "after close", city: "深圳" });
+});
+
+const payWriter = (env) => openSnapshot(env, "pay", { exclusivePay: true });
+
+test("a killed Pay writer leaves its last claim and releases the file lock", { timeout: 15000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lingqitu-pay-writer-"));
+  const env = { LINGQITU_PAY_STATE: join(dir, "data", "pay.json") };
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { openSnapshot } from ${JSON.stringify(new URL("./store.mjs", import.meta.url).href)};
+    const store = await openSnapshot(${JSON.stringify(env)}, "pay", { exclusivePay: true });
+    await store.write({ coreIdempotency: [["task", { pending: true }]] });
+    process.once("disconnect", () => void store.close());
+    process.channel.ref();
+    process.send("ready");
+  `], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  t.after(() => { if (!child.killed) child.kill("SIGKILL"); });
+  const exited = once(child, "exit");
+  const [message] = await Promise.race([once(child, "message"), exited]);
+  assert.equal(message, "ready");
+  await assert.rejects(payWriter(env), { code: "PAY_WRITER_BUSY" });
+  const independent = await payWriter({ LINGQITU_PAY_STATE: join(dir, "other.json") });
+  await independent.close();
+  assert.equal(child.kill("SIGKILL"), true);
+  await exited;
+  const next = await payWriter(env);
+  try {
+    assert.deepEqual(await next.read(), { coreIdempotency: [["task", { pending: true }]] });
+  } finally {
+    await next.close();
+  }
+  await assert.rejects(next.write({}), /writer closed/);
+});
+
+test("only one dedicated PostgreSQL session can own the Pay snapshot", async () => {
+  const env = { LINGQITU_PAY_DATABASE_URL: url };
+  const first = await payWriter(env);
+  try {
+    await assert.rejects(payWriter(env), { code: "PAY_WRITER_BUSY" });
+  } finally {
+    await first.close();
+  }
+  const next = await payWriter(env);
+  await next.close();
 });

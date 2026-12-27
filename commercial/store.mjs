@@ -5,7 +5,8 @@
  * A database host that is not loopback uses TLS and checks the server certificate unless the URL sets sslmode.
  * The password stays in the URL and is not copied into an error. */
 
-import { basename } from "node:path";
+import { mkdirSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { connectPg, quoteLiteral } from "./pg.mjs";
 import { readState, writeState } from "./state.mjs";
 
@@ -40,28 +41,65 @@ export function refusedStateFile(file) {
   return basename(String(file ?? "")) === "accounts.json";
 }
 
-function sequenced() {
+function writerBusy() {
+  return Object.assign(new Error("Another Pay instance owns this snapshot"), { code: "PAY_WRITER_BUSY" });
+}
+
+// Atomic rename replaces the JSON inode. Keep the lock on a stable sibling and
+// let the OS release it on process death. Never unlink it during takeover.
+async function lockFile(file) {
+  const { DatabaseSync } = await import("node:sqlite");
+  mkdirSync(dirname(file), { recursive: true });
+  const lock = new DatabaseSync(`${file}.writer.sqlite`);
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+    return lock;
+  } catch (error) {
+    lock.close();
+    if (error.errcode === 5) throw writerBusy();
+    throw error;
+  }
+}
+
+function sequenced(exclusive) {
+  let closing;
   let tail = Promise.resolve();
   return {
     run(task) {
+      if (closing && exclusive) return Promise.reject(new Error("Pay snapshot writer closed"));
       const result = tail.then(task);
       tail = result.then(() => {}, () => {});
       return result;
     },
     close(task) {
-      return tail.then(() => {}, () => {}).then(task);
+      if (!exclusive) return tail.then(task);
+      return closing ??= tail.then(task);
     },
   };
 }
 
 /** A snapshot store. `read` returns null when nothing has been written.
  * Reads and writes on one store run one at a time, in call order, on the file and on the database.
- * A write replaces the whole snapshot. */
-export async function openSnapshot(env, side) {
+ * A write replaces the whole snapshot. Pay servers must all use exclusivePay.
+ * File mode requires a local filesystem with SQLite locking. Keep the sibling
+ * .writer.sqlite in place. PostgreSQL requires a dedicated session (no
+ * transaction pooling). Stop writers before offline migration or rollback. */
+export async function openSnapshot(env, side, { exclusivePay = false } = {}) {
+  if (exclusivePay && side !== "pay") throw new Error("Expected a Pay snapshot");
   const url = env[DATABASE[side]];
   if (url) {
     const db = await connectPg(url);
-    const gate = sequenced();
+    const gate = sequenced(exclusivePay);
+    if (exclusivePay) {
+      try {
+        // Session lock on the same dedicated connection that persists dispatch claims.
+        const [row] = await db.query("select pg_try_advisory_lock(1280398336, 1) as acquired");
+        if (row?.acquired !== "t") throw writerBusy();
+      } catch (error) {
+        await db.close();
+        throw error;
+      }
+    }
     const id = quoteLiteral(side);
     return {
       read() {
@@ -80,10 +118,11 @@ export async function openSnapshot(env, side) {
     };
   }
   const file = env[FILE[side]];
-  const gate = sequenced();
+  const lock = exclusivePay ? await lockFile(file) : null;
+  const gate = sequenced(exclusivePay);
   return {
     read: () => gate.run(async () => readState(file)),
     write: (data) => gate.run(async () => { writeState(file, data); }),
-    close: () => gate.close(async () => {}),
+    close: () => gate.close(() => lock?.close()),
   };
 }

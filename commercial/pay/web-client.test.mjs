@@ -185,3 +185,18 @@ test("a local browser can open the client on the pay process and a foreign origi
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("Pay refuses a second server on the same snapshot and releases on bind failure", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lingqitu-pay-bind-"));
+  const env = { ...keySettings().shenzhen, LINGQITU_PAY_STATE: join(dir, "pay.json") };
+  const other = { ...env, LINGQITU_PAY_STATE: join(dir, "other.json") };
+  const server = await startPayServer(0, env);
+  try {
+    await assert.rejects(startPayServer(0, env), { code: "PAY_WRITER_BUSY" });
+    await assert.rejects(startPayServer(server.address().port, other), { code: "EADDRINUSE" });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  const next = await startPayServer(0, other);
+  await new Promise((resolve) => next.close(resolve));
+});

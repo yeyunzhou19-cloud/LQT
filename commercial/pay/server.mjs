@@ -99,6 +99,7 @@
  * for seven days. */
 
 import { createHash, createPublicKey, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { alipayCredentials, alipayPublicKey, alipayTradePagePayUrl, notifyFields, recurringNotify, verifyAlipayNotify } from "../alipay.mjs";
 import { deleteShenzhenAccount } from "../account-delete.mjs";
@@ -1699,22 +1700,27 @@ export function useCompanyHostedCall(env = process.env, fetchImpl = fetch) {
 export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT || 8787), env = process.env) {
   const problems = payConfigProblems(env);
   if (problems.length) throw new Error(`Shenzhen pay server is missing or has unusable settings: ${problems.join(", ")}`);
-  useCompanyHostedCall(env);
-  const store = await openSnapshot(env, "pay");
+
   const testPhoneCodes = env.LINGQITU_PAY_TEST_PHONE_CODES === "1";
   const mailer = payMail(env);
-  applyPayState(await store.read());
-  let advancingBots = false;
+  const store = await openSnapshot(env, "pay", { exclusivePay: true });
+  try {
+    applyPayState(await store.read());
+    useCompanyHostedCall(env);
+  } catch (error) {
+    await store.close();
+    throw error;
+  }
+  let advancingBots;
   let savingChecks = false;
   let saveFailures = 0;
   let retryAt = 0;
   const computerClock = setInterval(() => {
     const now = Date.now();
     if (!advancingBots) {
-      advancingBots = true;
-      void tickBotWork(TABLES, () => store.write(paySnapshot())).catch(() => {
+      advancingBots = tickBotWork(TABLES, () => store.write(paySnapshot())).catch(() => {
         console.error("lingqitu-pay: scheduled work interrupted, check persisted claims");
-      }).finally(() => { advancingBots = false; });
+      }).finally(() => { advancingBots = undefined; });
     }
     if (!savingChecks && now >= retryAt && (checkDueGoals(TABLES, now) || saveFailures > 0)) {
       savingChecks = true;
@@ -1903,8 +1909,19 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     });
     response.end(bytes || html || text ? String(result.body ?? "") : JSON.stringify(result.body));
   });
-  server.on("close", () => { clearInterval(computerClock); void store.close(); });
-  server.listen(port, "127.0.0.1");
+  const shutdown = async () => {
+    clearInterval(computerClock);
+    await advancingBots;
+    await store.close();
+  };
+  try {
+    server.listen(port, "127.0.0.1");
+    await once(server, "listening");
+  } catch (error) {
+    await shutdown();
+    throw error;
+  }
+  server.once("close", shutdown);
   return server;
 }
 
