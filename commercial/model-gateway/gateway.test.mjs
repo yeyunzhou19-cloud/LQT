@@ -10,13 +10,15 @@ const key = 'a'.repeat(40);
 const second = 'b'.repeat(40);
 const accounts = [{id:'u1',key,daily:1},{id:'u2',key:second,daily:2}];
 const body = {model:'deepseek-v4-pro',messages:[{role:'user',content:'hello'}]};
-const config = {accounts,secret:'fixture',database:':memory:'};
+const serviceKey = 'c'.repeat(64);
+const internal = {'x-lqt-service-key':serviceKey};
+const config = {serviceKey,accounts,secret:'fixture',database:':memory:'};
 async function start(t, opts={}) {
   const calls = [];
   const server = gateway({...config,send:async(url,options)=>{
     calls.push({url,...options});
     return JSON.parse(options.body).stream ?
-      new Response('data: ok\n\n',{headers:{'content-type':'text/event-stream'}}) :
+      new Response('data: ok\n\n',{headers:{...internal,'content-type':'text/event-stream'}}) :
       Response.json({choices:[{message:{content:'ok'}}]});
   },...opts});
   server.listen(0,'127.0.0.1');
@@ -28,14 +30,18 @@ async function start(t, opts={}) {
   };
   t.after(close);
   const root = 'http://127.0.0.1:'+server.address().port;
-  const get = (path,k=key)=>fetch(root+path,{headers:{authorization:'Bearer '+k}});
+  const get = (path,k=key)=>fetch(root+path,{headers:{...internal,authorization:'Bearer '+k}});
   const post = (data=body,path='/v1/chat/completions',headers={authorization:'Bearer '+key})=>
-    fetch(root+path,{method:'POST',headers:{'content-type':'application/json',...headers},
+    fetch(root+path,{method:'POST',headers:{...internal,'content-type':'application/json',...headers},
       body:typeof data === 'string'?data:JSON.stringify(data)});
-  return {calls,get,post,close};
+  return {calls,get,post,close,root};
 }
 test('fail closed without credentials',()=>{
   assert.throws(()=>gateway({...config,secret:''}));
+  for (const serviceKey of [undefined,'','short',key.padEnd(64,'a')]) {
+    const duplicate = {...accounts[0],key:'a'.repeat(64)};
+    assert.throws(()=>gateway({...config,accounts:[duplicate],serviceKey}));
+  }
   assert.throws(()=>gateway({...config,accounts:[accounts[0],accounts[0]]}));
 });
 test('invalid requests never reach provider',async t=>{
@@ -60,6 +66,7 @@ test('chat forwards tools but drops client routing and cookies',async t=>{
   assert.equal(calls[0].url,'https://api.deepseek.com/chat/completions');
   assert.equal(calls[0].headers.authorization,'Bearer fixture');
   assert.equal(calls[0].headers.cookie,undefined);
+  assert.equal(calls[0].headers['x-lqt-service-key'],undefined);
   assert.equal(calls[0].redirect,'error');
   assert.deepEqual(JSON.parse(calls[0].body),{...body,tools,max_tokens:2048});
 });
@@ -96,4 +103,21 @@ test('timeout and concurrency ceiling',async t=>{
     opts.signal.addEventListener('abort',()=>reject(Error('timeout'))))});
   const responses=await Promise.all(Array.from({length:3},()=>post(body,'/v1/messages',{'x-api-key':second})));
   assert.deepEqual(responses.map(r=>r.status).sort(),[429,504,504]);
+});
+
+test('direct clients cannot use any endpoint or spend quota',async t=>{
+  const {root,get,calls}=await start(t);
+  for (const path of ['/healthz','/v1/models','/v1/usage','/v1/messages','/v1/chat/completions']) {
+    const write = path.endsWith('messages') || path.endsWith('completions');
+    for (const extra of [{},{'x-lqt-service-key':'d'.repeat(64)}]) {
+      const r=await fetch(root+path,{
+        method:write?'POST':'GET',
+        headers:{...extra,authorization:'Bearer '+key,'content-type':'application/json'},
+        body:write?JSON.stringify(body):undefined
+      });
+      assert.equal(r.status,403);
+    }
+  }
+  assert.equal(calls.length,0);
+  assert.equal((await (await get('/v1/usage')).json()).used,0);
 });
