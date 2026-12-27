@@ -1,6 +1,6 @@
 // Teardown primitives for suites that spawn a real process against a throwaway home.
 import type { ChildProcess } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 
 export interface WaitForExitOptions {
   /** Sent immediately. Omit for a child the caller has already signalled. */
@@ -59,4 +59,27 @@ export async function removeTempDir(dir: string): Promise<void> {
   console.warn(
     `test cleanup could not remove ${dir}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
   );
+}
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Linux retains an exited orphan's PID until its adopter reaps it.
+// Treat stopped and sleeping helpers as live, and surface unexpected read errors.
+export function helperRunning(pid: number): boolean {
+  if (process.platform !== "linux") return alive(pid);
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+    return state !== "Z" && state !== "X";
+  } catch (error) {
+    if (["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    throw error;
+  }
 }

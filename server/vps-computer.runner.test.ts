@@ -15,6 +15,7 @@ vi.mock("./procs.ts", async () => ({
 }));
 
 import { defaultRunner, dockerCliInstallCommand } from "./vps-computer.ts";
+import { helperRunning } from "./testing/cleanup.ts";
 import { resolveCliSpawn } from "./env-path.ts";
 
 type FakeChild = EventEmitter & {
@@ -118,24 +119,23 @@ describe("default VPS command runner", () => {
     const master = realSpawn(process.execPath, ["-e", idle], { detached: true, stdio: "ignore" });
     const masterClosed = new Promise<void>((resolve) => master.once("close", () => resolve()));
     let helper = 0;
-    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     const result = defaultRunner(["info"], { timeoutMs: failure === "timeout" ? 1_000 : 20_000 });
     const rejected = expect(result).rejects.toThrow(failure === "timeout" ? "command timed out" : "stdin failed");
     try {
       helper = Number(await new Promise<string>((resolve) => docker.stdout!.once("data", (chunk) => resolve(String(chunk).trim()))));
-      expect(alive(helper)).toBe(true);
+      expect(helperRunning(helper)).toBe(true);
       if (failure === "stdin") docker.stdin!.emit("error", new Error("write EPIPE"));
       await rejected;
-      expect(alive(helper)).toBe(false);
+      expect(helperRunning(helper)).toBe(false);
       expect(docker.exitCode !== null || docker.signalCode !== null).toBe(true);
       expect(docker.stdin!.destroyed && docker.stdout!.destroyed && docker.stderr!.destroyed).toBe(true);
-      expect(alive(master.pid!)).toBe(true);
+      expect(helperRunning(master.pid!)).toBe(true);
       spawnMock.mockImplementation((_command, _args, options) => realSpawn(process.execPath, ["-e", "console.log('recovered')"], options));
       await expect(defaultRunner(["info"], { timeoutMs: 2_000 })).resolves.toMatchObject({ stdout: "recovered\n" });
     } finally {
       await realStop(docker, 0);
-      if (helper && alive(helper)) process.kill(helper, "SIGKILL");
-      if (master.pid && alive(master.pid)) master.kill("SIGKILL");
+      if (helper && helperRunning(helper)) process.kill(helper, "SIGKILL");
+      if (master.pid && helperRunning(master.pid)) master.kill("SIGKILL");
       await masterClosed;
     }
   }, 15_000);
