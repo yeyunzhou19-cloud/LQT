@@ -236,6 +236,12 @@ function goalOf(tables, task) {
   return goal;
 }
 
+const PAUSED_GOAL = "目标已暂停，恢复后才能继续派发。";
+
+function dispatchBlocked(goal) {
+  return fail(409, goal?.status === "paused" ? PAUSED_GOAL : NOT_NOW);
+}
+
 function mutableGoal(goal) {
   return goal.status === "active" || goal.status === "paused";
 }
@@ -548,6 +554,7 @@ function unknownSideEffectRefusal(account, tables, task, now) {
 }
 
 async function runDispatch(account, tables, task, capability, action, scope, level, now, correlationId, options = {}) {
+  if (goalOf(tables, task)?.status !== "active") return dispatchBlocked(goalOf(tables, task));
   const executor = options.executor;
   if (executor === "hosted" && !hostedReadyNow()) return unavailableResult(account, tables, task, capability, action, scope, "unavailable", now);
   if (hasUnknownSideEffect(tables, task)) {
@@ -566,6 +573,7 @@ async function runDispatch(account, tables, task, capability, action, scope, lev
   }
   const home = homeOf(account.user.id);
   const adapter = await runtimePort();
+  if (goalOf(tables, task)?.status !== "active") return dispatchBlocked(goalOf(tables, task));
   if (!home || !adapter || !accountPath(runtimeRoot(), account.user.id, scope)) return fail(503, NETWORK);
   task.status = "running";
   task.updatedAt = stamp(now);
@@ -743,6 +751,7 @@ function resultBody(account, tables, task, view, performed, now, correlationId, 
 
 async function followSame(account, tables, task, capability, action, now, options) {
   const goal = goalOf(tables, task);
+  if (goal?.status === "paused") return { kind: "blocked", reason: PAUSED_GOAL, taskId: task.id };
   if (!goal || !mutableGoal(goal)) return { kind: "done", reason: "这一步已经完成。", taskId: task.id };
   const next = nextReadyTask(tables, task);
   if (!next) return { kind: "done", reason: "这一步已经完成。", taskId: task.id };
@@ -864,7 +873,7 @@ async function dispatchTask(account, tables, taskId, body, now) {
   const task = taskOf(tables, account.user.id, taskId);
   if (!task) return fail(404, "没有这个任务。");
   const goal = goalOf(tables, task);
-  if (!goal || !mutableGoal(goal)) return fail(409, NOT_NOW);
+  if (goal?.status !== "active") return dispatchBlocked(goal);
   if (["completed", "archived", "cancelled", "failed", "running", "verifying"].includes(task.status)) return fail(409, NOT_NOW);
   if (hasUnknownSideEffect(tables, task)) return unknownSideEffectRefusal(account, tables, task, now);
   const list = registryFor(tables, account.user.id, now);
@@ -971,6 +980,7 @@ async function approveTask(account, tables, taskId, body, now, options = {}) {
     }, now);
     return { status: 200, body: { ok: true, performed: false, message: NOT_CONFIRMED, task: taskBody(tables, account, task, now), ...(row.notify ? { notify: row.notify } : {}) } };
   }
+  if (goalOf(tables, task)?.status !== "active") return dispatchBlocked(goalOf(tables, task));
   if (hold.confirmation === true) {
     tables.coreHolds.delete(task.id);
     task.status = "blocked";
@@ -1024,6 +1034,7 @@ async function approveTask(account, tables, taskId, body, now, options = {}) {
     now,
   }, adapter.tightenHandoff);
   if (!policy.allowed) return { status: 403, body: { ok: false, performed: false, message: policy.reason || NOT_NOW, task: taskBody(tables, account, task, now) } };
+  if (goalOf(tables, task)?.status !== "active") return dispatchBlocked(goalOf(tables, task));
   tables.coreHolds.delete(task.id);
   return runDispatch(account, tables, task, capability, hold.action, hold.resourceScope, policy.approvalMode, now, crypto.randomUUID(), { ...options, executor: declared.executor });
 }
@@ -1731,7 +1742,7 @@ async function decideGoalNext(account, tables, goalId, body, now) {
   const id = UUID.test(goalId) ? goalId.toLowerCase() : "";
   const goal = id ? tables.goals?.get(id) : null;
   if (!goal || goal.retainUntil || goal.ownerUserId !== account.user.id) return fail(404, "没有这个目标。");
-  if (!mutableGoal(goal)) return fail(409, NOT_NOW);
+  if (goal.status !== "active") return dispatchBlocked(goal);
   const agentId = agentFor(tables, account.user.id)?.id || "";
   const picked = nextDecideableTask(tables, goal);
   if (!picked.task && picked.blockedTask) {
@@ -1807,6 +1818,7 @@ async function decideGoalNext(account, tables, goalId, body, now) {
       { kind: "authorize", reason: policy.reason || NOT_NOW, taskId: task.id, capability: live.capability.id, action: live.grant.action, resourceScope: scope },
       policy.reason || NOT_NOW, 403, now);
   }
+  if (goal.status !== "active") return dispatchBlocked(goal);
   const correlationId = crypto.randomUUID();
   decideAudit(tables, account, agentId, {
     targetRef: `task:${task.id}`,
@@ -1828,7 +1840,7 @@ async function decideGoalNext(account, tables, goalId, body, now) {
  * capability-matched, non-nod grant. */
 function followUpAttention(tables, account, goal, tasks, now) {
   const list = registryFor(tables, account.user.id, now);
-  const attention = [];
+  const attention = goal.status === "paused" ? [{ kind: "paused", reason: PAUSED_GOAL, at: goal.updatedAt }] : [];
   let decideable = false;
   for (const task of tasks) {
     const step = publicStep(latestDispatch(tables, task)?.next);
@@ -1848,7 +1860,7 @@ function followUpAttention(tables, account, goal, tasks, now) {
       attention.push({ taskId: task.id, kind: "paused", reason: step?.reason || "已暂停。", at: task.updatedAt });
       continue;
     }
-    if (task.status !== "ready") continue;
+    if (task.status !== "ready" || goal.status === "paused") continue;
     const dep = dependencyStateOf(tables, task);
     if (dep.unknownSideEffect) {
       attention.push({ taskId: task.id, kind: "blocked", reason: "任务存在未知副作用状态，需人工核对后才能继续。", at: task.updatedAt });
@@ -1917,6 +1929,7 @@ function followUpView(account, tables, goal, tasks, now) {
  * anything. Polling or refreshing a page must not change business state; runtime
  * reconciliation is the explicit POST follow-up/reconcile operation below. */
 function deriveFollowUpNext(goal, tasks, attention, decideable) {
+  if (goal.status === "paused") return publicStep({ kind: "blocked", reason: PAUSED_GOAL });
   if (!mutableGoal(goal)) {
     return publicStep({ kind: "done", reason: "这个目标已经关闭。" });
   }
@@ -2151,7 +2164,7 @@ export async function routeOrchestration(method, path, body, account, tables, no
     for (const row of tables.coreSideEffects?.values?.() ?? []) {
       if (row?.ownerUserId === account.user.id && row?.status === "unknown" && row?.taskId) unknownIds.add(row.taskId);
     }
-    return { status: 200, body: { ok: true, goalId: goal.id, plan: buildExecutionPlan(tasks, { unknownSideEffectTaskIds: unknownIds }) } };
+    return { status: 200, body: { ok: true, goalId: goal.id, plan: buildExecutionPlan(tasks, { unknownSideEffectTaskIds: unknownIds, active: goal.status === "active" }) } };
   }
   const followUp = path.match(/^\/api\/core-agent\/goals\/([^/]+)\/follow-up$/);
   if (method === "GET" && followUp) return followUpGoal(account, tables, pathId(followUp[1]), now);

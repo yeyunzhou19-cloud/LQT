@@ -2,7 +2,7 @@
  * Computes topological waves, ready-to-dispatch tasks, blocked dependencies, and cycle detection
  * without auto-dispatching, mutating state, or bypassing authorization/evidence checks. */
 
-export function buildExecutionPlan(tasks = [], { unknownSideEffectTaskIds = new Set() } = {}) {
+export function buildExecutionPlan(tasks = [], { unknownSideEffectTaskIds = new Set(), active = true } = {}) {
   const rows = (Array.isArray(tasks) ? tasks : []).filter((t) => t && typeof t.id === "string" && t.id);
   const byId = new Map(rows.map((t) => [t.id, t]));
   const unknownSet = unknownSideEffectTaskIds instanceof Set
@@ -43,7 +43,7 @@ export function buildExecutionPlan(tasks = [], { unknownSideEffectTaskIds = new 
         blockingTaskIds,
         blockingTitles: blockingTaskIds.map((id) => byId.get(id)?.title || id),
       });
-    } else if (task.status === "ready") {
+    } else if (active && task.status === "ready") {
       readyTaskIds.push(task.id);
     }
   }

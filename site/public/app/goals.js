@@ -799,8 +799,8 @@ function renderGoal(document, goal) {
     planRow.append(
       actionButton(document, "goal", goal.id, "execution-plan", "查看执行顺序"),
       actionButton(document, "goal", goal.id, "follow-up", "查看跟进"),
-      actionButton(document, "goal", goal.id, "decide-next", "推进下一步"),
     );
+    if (goal.status === "active") planRow.append(actionButton(document, "goal", goal.id, "decide-next", "推进下一步"));
     card.append(actionRow(document, "goal", goal.id), planRow);
   }
   card.append(

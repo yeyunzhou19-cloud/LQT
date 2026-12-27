@@ -530,6 +530,14 @@ test("real evidence completes a task, thin evidence does not, and a reply still 
     }, desktop, tables, 19);
     assert.equal(forged.status, 409);
     assert.equal(tables.coreTasks.get(spendTask.id).status, "waiting_approval");
+    const spendGoal = tables.goals.get(tables.coreTasks.get(spendTask.id).goalId);
+    spendGoal.status = "paused";
+    const heldApproval = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, {
+      confirm: true,
+    }, account, tables, 19);
+    assert.equal(heldApproval.status, 409);
+    assert.ok(tables.coreHolds.has(spendTask.id));
+    spendGoal.status = "active";
     const spent = await routeOrchestration("POST", `/api/core-agent/tasks/${spendTask.id}/approve`, {
       confirm: true,
     }, account, tables, 20);

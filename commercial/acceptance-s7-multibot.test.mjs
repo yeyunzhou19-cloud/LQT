@@ -186,6 +186,23 @@ test("S7-A end-to-end multi-bot lifecycle: memory -> plan metadata -> waves -> b
     capability: "bot:writer", action: "work", resourceScope: `tasks/${t1.id}.txt`, decisionMode: "auto",
   }, account, tables, now + 5);
 
+  const goalPath = `/api/core-agent/goals/${goal.id}`;
+  const change = (action) => routeCoreAgent("POST", goalPath, { action }, user, tables, now + 5);
+  const step = (method, path, body = {}) => routeOrchestration(method, path, body, account, tables, now + 5);
+  assert.equal(change("pause").body.goal.status, "paused");
+  const beforePauseChecks = snapshot(tables);
+  assert.equal((await step("POST", goalPath + "/decide")).status, 409);
+  assert.equal((await step("POST", `/api/core-agent/tasks/${t1.id}/dispatch`, {
+    capabilityId: "bot:researcher", action: "work",
+  })).status, 409);
+  assert.deepEqual((await step("GET", goalPath + "/execution-plan")).body.plan.readyTaskIds, []);
+  const paused = (await step("GET", goalPath + "/follow-up")).body.followUp;
+  assert.equal(paused.decideable, false);
+  assert.match(paused.next.reason, /暂停/);
+  assert.equal((await step("GET", "/api/core-agent/follow-up")).body.goals[0].decideable, false);
+  assert.deepEqual(snapshot(tables), beforePauseChecks);
+  assert.equal(dispatched.length, 0);
+  assert.equal(change("resume").body.goal.status, "active");
   const d1 = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/decide`, {}, account, tables, now + 6);
   assert.equal(d1.status, 200);
   assert.equal(d1.body.decided, "allowed");
@@ -217,9 +234,13 @@ test("S7-A end-to-end multi-bot lifecycle: memory -> plan metadata -> waves -> b
   assert.deepEqual(snapshot(tables), snapBeforeGet);
   assert.equal(tables.coreTasks.get(t1.id).status, "running");
 
+  assert.equal(change("pause").status, 200);
   const rec1 = await routeOrchestration("POST", `/api/core-agent/goals/${goal.id}/follow-up/reconcile`, {}, account, tables, now + 9);
   assert.equal(rec1.status, 200);
   assert.equal(tables.coreTasks.get(t1.id).status, "completed");
+
+  assert.equal(dispatched.length, 1);
+  assert.equal(change("resume").status, 200);
 
   // Now T2 is unblocked in Wave 2; without a grant, decide recommends writer.
   const execPlan2 = await routeOrchestration("GET", `/api/core-agent/goals/${goal.id}/execution-plan`, {}, account, tables, now + 10);
