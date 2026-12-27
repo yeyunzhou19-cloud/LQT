@@ -1,15 +1,16 @@
-✔ fail closed without credentials (1.699417ms)
-✔ invalid requests never reach provider (63.075715ms)
-✔ chat forwards tools but drops client routing and cookies (7.48395ms)
-✔ messages supports SSE and server-managed credentials (3.955099ms)
-✔ concurrent limits persist across restart and isolate users (9.595255ms)
-✔ upstream errors are redacted (3.471575ms)
-✔ timeout and concurrency ceiling (155.159529ms)
-ℹ tests 7
+✔ fail closed without credentials (3.446099ms)
+✔ invalid requests never reach provider (97.828211ms)
+✔ chat forwards tools but drops client routing and cookies (11.003656ms)
+✔ messages supports SSE and server-managed credentials (6.182477ms)
+✔ concurrent limits persist across restart and isolate users (16.365503ms)
+✔ upstream errors are redacted (7.157502ms)
+✔ timeout and concurrency ceiling (158.883872ms)
+✔ direct clients cannot use any endpoint or spend quota (21.866169ms)
+ℹ tests 8
 ℹ suites 0
-ℹ pass 7
+ℹ pass 8
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 359.677668
+ℹ duration_ms 506.041068
