@@ -1,0 +1,109 @@
+{
+  "models": {
+    "sender/model.safetensors": "ebfa4e2f18696ebd83716a0d39fe2c025f2ff8483f72a83ca59c475692fc9d15",
+    "model.safetensors": "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c"
+  },
+  "train_n": 96,
+  "test_n": 96,
+  "labels": [
+    "sales",
+    "finance",
+    "support",
+    "code"
+  ],
+  "dimensions": [
+    512,
+    576
+  ],
+  "predicted_text": {
+    "train": 96,
+    "test": 60,
+    "by_template": [
+      24,
+      24,
+      24,
+      24,
+      20,
+      11,
+      22,
+      7
+    ]
+  },
+  "last_mention": {
+    "train": 96,
+    "test": 72,
+    "by_template": [
+      24,
+      24,
+      24,
+      24,
+      24,
+      24,
+      24,
+      0
+    ]
+  },
+  "no_signal": {
+    "train": 24,
+    "test": 24,
+    "by_template": [
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6
+    ]
+  },
+  "explicit_text": {
+    "train": 96,
+    "test": 96,
+    "by_template": [
+      24,
+      24,
+      24,
+      24,
+      24,
+      24,
+      24,
+      24
+    ]
+  },
+  "projected": {
+    "train": 96,
+    "test": 57,
+    "by_template": [
+      24,
+      24,
+      24,
+      24,
+      20,
+      6,
+      24,
+      7
+    ]
+  },
+  "shuffled": {
+    "train": 16,
+    "test": 16,
+    "by_template": [
+      4,
+      4,
+      4,
+      4,
+      2,
+      6,
+      4,
+      4
+    ]
+  },
+  "sender_vector_bytes": 2048,
+  "text_bytes": [
+    5,
+    7,
+    7,
+    4
+  ]
+}
