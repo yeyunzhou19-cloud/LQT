@@ -999,7 +999,7 @@ export async function handleDomesticChat(method, path, body, authorization, now 
   if (userText.length > CONVERSATION_TEXT_MAX) return { status: 400, body: { ok: false, message: "这句话太长了。" } };
   const opened = openConversation(conversations, signed.user.id, record.conversationId);
   if (opened.error) return { status: 404, body: { ok: false, message: "没有这组对话。" } };
-  if (!lk666Key(env)) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
+  if (!companyConverse(env, fetchImpl).ready()) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
   const frozen = freezeBalance(signed.user, TASK_HOLD, now);
   if (!frozen.ok) return chatRefusal(signed.user);
   const task = {
