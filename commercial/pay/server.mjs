@@ -1921,8 +1921,10 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     await shutdown();
     throw error;
   }
-  server.once("close", shutdown);
-  return server;
+  const writerClosed = new Promise((resolve, reject) => {
+    server.once("close", () => { shutdown().then(resolve, reject); });
+  });
+  return Object.assign(server, { writerClosed });
 }
 
 if (process.argv[1] && process.argv[1].endsWith("server.mjs")) {

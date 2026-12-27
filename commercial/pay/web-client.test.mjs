@@ -197,6 +197,10 @@ test("Pay refuses a second server on the same snapshot and releases on bind fail
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+  await server.writerClosed;
+  const restarted = await startPayServer(0, env);
+  restarted.close();
+  await restarted.writerClosed;
   const next = await startPayServer(0, other);
   await new Promise((resolve) => next.close(resolve));
 });

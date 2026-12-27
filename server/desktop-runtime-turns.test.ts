@@ -89,7 +89,10 @@ afterEach(async () => {
     started.stop();
     await started.instance.dispose();
   }
-  for (const server of payServers.splice(0)) await new Promise(resolve => server.close(resolve));
+  for (const server of payServers.splice(0)) {
+    server.close();
+    await server.writerClosed;
+  }
   // Windows keeps the SQLite files locked until the dispatch stores close.
   coreDispatch.closeDispatchRuntimes();
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
