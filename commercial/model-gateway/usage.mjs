@@ -4,8 +4,8 @@ const context = new AsyncLocalStorage();
 const active = new Map();
 let total = 0;
 
-export function withUsage(ledger, identity, call) {
-  return context.run({ ledger, identity }, call);
+export function withUsage(ledger, identity, call, persist) {
+  return context.run({ ledger, identity, persist }, call);
 }
 
 function count(value) {
@@ -87,6 +87,13 @@ export async function metered(config, protocol, env, signal, send) {
   total++;
   active.set(userId, running + 1);
   try {
+    if (scope.persist) {
+      try { await scope.persist(); }
+      catch {
+        row.status = "storage_unavailable";
+        return { ok: false, status: 503, problem: row.status };
+      }
+    }
     const result = await send(chunk => observe(row, protocol, chunk));
     row.status = signal?.aborted ? "cancelled" : result.ok ? "completed" : result.problem;
     if (row.tokens && result.ok && (!row.reportedModel || row.reportedModel === config.model)) {

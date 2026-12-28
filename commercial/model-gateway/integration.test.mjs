@@ -1,3 +1,4 @@
+import { checkGateway } from "./check.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -8,14 +9,14 @@ import { generateCorePlan } from "../core-planner.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
 import { domesticHarnessCall } from "../lk666-desktop.mjs";
 import { companyConverse } from "../hosted-converse.mjs";
-import { credit, handlePay, handlePayRequest, startPayServer } from "../pay/server.mjs";
+import { credit, handleDomesticChat, loadPayState, savePayState, handlePay, handlePayRequest, startPayServer } from "../pay/server.mjs";
 import { continueDomesticThread } from "../../site/public/app/client.js";
 
 const models = [
   { id: "gpt-fixture", provider: "openai", keys: ["LQT_OPENAI_API_KEY_A", "LQT_OPENAI_API_KEY_B"] },
   { id: "claude-fixture", provider: "anthropic" },
   { id: "deepseek-flash", provider: "deepseek" },
-].map(row => ({ ...row, enabled: true, approved: true }));
+].map(row => ({ ...row, enabled: true, approved: true, selectable: row.provider !== "deepseek" }));
 function settings(overrides = {}) {
   return {
     LQT_OPENAI_API_KEY_A: "fake-primary", LQT_OPENAI_API_KEY_B: "fake-secondary",
@@ -113,29 +114,39 @@ test("web client consumes Pay HTTP deltas, final archive and original-session re
   const blocked = await handlePayRequest("POST", "/api/core-agent/plans/generate", { sourceText: "hi" }, "Bearer " + token, Date.now(), { env });
   assert.equal(blocked.status, 403);
   credit(user.id, 1);
+  const board = await network(local + "/api/board", { headers: { authorization: "Bearer " + token } }).then(r => r.json());
+  assert.deepEqual(board.models.map(row => row.id), ["gpt-fixture", "claude-fixture"]);
+  assert.doesNotMatch(JSON.stringify(board), /API_KEY|fake-primary|fake-secondary|deepseek-fixture/);
   let pipe, calls = 0;
   globalThis.fetch = async (url, init) => {
     assert.equal(url, "https://api.openai.com/v1/chat/completions");
     assert.equal(JSON.parse(init.body).stream, true);
+    assert.equal(JSON.parse(init.body).model, "gpt-fixture");
     calls++;
     return sse(new ReadableStream({ start(controller) {
       pipe = controller;
-      pipe.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "第一段" } }] })));
+      pipe.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "  第一段" } }] })));
     } }));
   };
   const parts = [];
   const options = {
-    token, payOrigin: "http://127.0.0.1:8787", requestId: "test-http", message: "hello",
+    token, models: board.models, model: "gpt-fixture", payOrigin: "http://127.0.0.1:8787", requestId: "test-http", message: "hello",
     fetchImpl: async (url, init) => {
       const response = await network(local + new URL(url).pathname, init);
       return new Response(response.body, { status: response.status, headers: response.headers });
     },
     onDelta(part) {
       parts.push(part);
-      if (parts.length === 1) pipe.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "\n```js\n1\n```" } }] }) + end));
+      if (parts.length === 1) pipe.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "\n```js\n1\n```\n" } }] }) + end));
     },
   };
+  assert.equal((await continueDomesticThread({ ...options, model: "claude-removed" })).ok, false);
+  const denied = await network(local + "/api/chat", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ model: "deepseek-flash", message: "hi" }) });
+  assert.equal(denied.status, 400);
+  assert.equal(calls, 0);
   const reply = await continueDomesticThread(options);
+  assert.equal(reply.model, "gpt-fixture");
   assert.ok(reply.ok);
   assert.equal(parts.length, 2);
   assert.equal(reply.text, parts.join(""));
@@ -152,4 +163,43 @@ test("web client consumes Pay HTTP deltas, final archive and original-session re
   assert.equal(usage.estimate, null);
   assert.equal(state.usersById[0][1].turns, 0);
   assert.doesNotMatch(JSON.stringify(state), /fake-primary|fake-secondary/);
+});
+
+test("restoring a pre-response snapshot releases the hold and never resends an uncertain chat", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "lqt-recovery-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "pay.json");
+  const now = Date.now();
+  const email = "interrupted@example.invalid";
+  const mail = handlePay("POST", "/api/auth/email-code", { email, purpose: "register" }, "", now, { mail: true });
+  const code = mail.mail.text.match(/验证码：(\d{6})/)[1];
+  const { user, token } = handlePay("POST", "/api/auth/register", { email, code, agreed: true, password: "fixture-only" }, "", now).body;
+  credit(user.id, 1);
+  const auth = "Bearer " + token;
+  let calls = 0;
+  const chat = () => handleDomesticChat("POST", "/api/chat", { message: "hi", requestId: "restore" }, auth, now, {
+    env: settings(), persist: () => savePayState(file),
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({ choices: [{ message: { content: "lost" } }] });
+    },
+  });
+  assert.equal((await chat()).status, 200);
+  loadPayState(file);
+  assert.equal(handlePay("GET", "/api/board", {}, auth).body.turns, 1);
+  assert.equal((await chat()).body.reason, "interrupted");
+  assert.equal(calls, 1);
+  savePayState(file);
+  const state = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(state.modelUsage.find(([, row]) => row.userId === user.id)[1].status, "interrupted");
+});
+
+test("offline preflight rejects missing lock, invalid route or revoked key without printing secrets", () => {
+  assert.deepEqual(checkGateway(settings()), { ok: true, issues: [], selectable: 2 });
+  for (const env of [settings({ bots: { writer: "private-unknown" } }), { ...settings(), LQT_GATEWAY_ONLY: undefined },
+    { ...settings(), LQT_MODEL_DAILY: "0" }, { ...settings(), LQT_ANTHROPIC_API_KEY: "" }]) {
+    const check = checkGateway(env);
+    assert.equal(check.ok, false);
+    assert.doesNotMatch(JSON.stringify(check), /fake-|private-|API_KEY/);
+  }
 });

@@ -816,6 +816,7 @@
         try { localStorage.removeItem("lingqitu.ownEngine") } catch { /* a private window may refuse the store */ }
         token = ""
         userId = ""
+        document.querySelector("#company-catalog").value = ""
         board = null
         clearQuota()
         clearChat()
@@ -948,7 +949,9 @@
       }
 
       async function refreshQuota() {
+        const session = token
         const result = await getJson(ends.pay + "/api/board", token)
+        if (session !== token) return
         if (!result || result.ok !== true) {
           if (result && result.ok === false) chatNote.textContent = messageOf(result)
           paintQuotaError(result && result.ok === false ? messageOf(result) : "")
@@ -1031,7 +1034,7 @@
       function paintCompanyCatalog() {
         const field = document.querySelector("#company-catalog-field")
         const show = chatAllowed(board)
-        if (show) mountCompanyCatalog(document.querySelector("#company-catalog"))
+        if (show) mountCompanyCatalog(document.querySelector("#company-catalog"), board.models)
         field.hidden = !show
       }
 
@@ -1129,7 +1132,7 @@
         appendTurn("我", text, true)
         const catalogField = document.querySelector("#company-catalog-field")
         const picked = catalogField && !catalogField.hidden
-          ? companyCatalogChoice(document.querySelector("#company-catalog").value)
+          ? companyCatalogChoice(document.querySelector("#company-catalog").value, board.models)
           : null
         const node = appendTurn(picked ? picked.label : "灵启途", "", false)
         const controller = new AbortController()
@@ -1137,7 +1140,7 @@
         chatController = controller
         cancelChat.hidden = false
         const result = await continueDomesticThread({
-          fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId, model: picked ? picked.id : "",
+          fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId, models: board.models, model: document.querySelector("#company-catalog").value,
           requestId: crypto.randomUUID(), signal: controller.signal,
           onDelta: part => {
             if (controller === chatController && token === session) node.textContent += part

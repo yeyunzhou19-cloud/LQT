@@ -75,3 +75,15 @@ test("limits isolate users, free capacity on cancellation and block legacy keys"
   assert.equal(ledger.size, 3);
   assert.equal(lk666Key({ LQT_GATEWAY_ONLY: "1", LK666_API_KEY: "fixture-value" }), "");
 });
+
+test("failed durable reservation blocks supplier access", async () => {
+  const ledger = new Map();
+  let sent = false;
+  const result = await withUsage(ledger, { userId: "storage" }, () => routeLk666Chat({ messages }, setup("openai"), () => {
+    sent = true;
+    return json();
+  }), () => { throw new Error("storage unavailable"); });
+  assert.equal(result.status, 503);
+  assert.equal(sent, false);
+  assert.equal([...ledger.values()][0].status, "storage_unavailable");
+});

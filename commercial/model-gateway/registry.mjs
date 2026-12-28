@@ -53,3 +53,13 @@ export function lqtDirectKey(env, route) {
   if (config === null) return null;
   return validKey(config.key) ? config.key : "";
 }
+
+// Public IDs are opt-in. Never serialize registry rows, credentials or private Bot routes.
+export function selectableModels(env) {
+  if (env?.LQT_MODEL_REGISTRY === undefined) return lqtDirectKey(env) === null ? undefined : [];
+  let spec;
+  try { spec = JSON.parse(env.LQT_MODEL_REGISTRY); } catch { return []; }
+  if (!Array.isArray(spec?.models) || spec.models.length > 64) return [];
+  return spec.models.flatMap(row => row?.selectable === true && validModel(row.provider, row.id)
+    && lqtDirectKey(env, { model: row.id }) ? [{ id: row.id, label: row.id }] : []);
+}

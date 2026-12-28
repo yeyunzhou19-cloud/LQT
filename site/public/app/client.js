@@ -163,10 +163,10 @@ export async function cancelDomesticVideo({ fetchImpl, payOrigin, token, id }) {
 }
 
 /** Auto-route omits `model`. A company catalog id is the only model this body carries. */
-export function domesticChatBody(message, conversationId, model) {
+export function domesticChatBody(message, conversationId, model, models) {
   const text = typeof message === "string" ? message.trim() : "";
   const kept = conversationIdOf(conversationId);
-  const picked = companyCatalogId(model);
+  const picked = companyCatalogId(model, models);
   const body = { message: text };
   if (kept) body.conversationId = kept;
   if (picked) body.model = picked;
@@ -194,7 +194,7 @@ async function readHostedStream(response, onDelta, signal) {
         if (!data?.startsWith("data: ")) return null;
         const row = JSON.parse(data.slice(6));
         if (event === "event: result") {
-          if (shown && row?.body?.ok && shown.trim() !== row.body.choices?.[0]?.message?.content) return null;
+          if (shown && row?.body?.ok && shown !== row.body.choices?.[0]?.message?.content) return null;
           return row;
         }
         if (event !== "event: delta" || typeof row?.text !== "string") return null;
@@ -213,15 +213,16 @@ async function readHostedStream(response, onDelta, signal) {
 
 /** One hosted turn. The body is the sentence and, when continuing, the thread id.
  * A catalog pick also sends that id. The reply's model is that catalog's display name. */
-export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId, model, requestId, signal, onDelta }) {
+export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId, model, models, requestId, signal, onDelta }) {
   const origin = payOriginOf(payOrigin);
   const session = sessionToken(token);
   const text = typeof message === "string" ? message.trim() : "";
   const url = chatUrl(payOrigin);
   if (!origin || !session || !text || !url || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
-  const picked = companyCatalogChoice(model);
+  const picked = companyCatalogChoice(model, models);
+  if (model && !picked) return { ok: false, message: "所选模型不可用，请重新选择。" };
   const stream = typeof onDelta === "function";
-  const body = domesticChatBody(text, conversationId, model);
+  const body = domesticChatBody(text, conversationId, model, models);
   if (requestId) body.requestId = requestId;
   let sent;
   try {
@@ -243,7 +244,7 @@ export async function continueDomesticThread({ fetchImpl, payOrigin, token, mess
   if (signal?.aborted) return { ok: false, message: "已停止接收回复。" };
   const payload = sent?.body;
   const spoken = payload?.choices?.[0]?.message?.content;
-  const reply = typeof spoken === "string" ? spoken.trim() : "";
+  const reply = typeof spoken === "string" && spoken.trim() ? spoken : "";
   if (!sent || payload?.ok !== true || !reply) return { ok: false, message: publicNote(payload?.message) };
   const shown = picked && payload.model === picked.label ? picked.label : "";
   return { ok: true, text: reply, conversationId: conversationIdOf(payload.conversationId), ...(shown ? { model: shown } : {}) };
