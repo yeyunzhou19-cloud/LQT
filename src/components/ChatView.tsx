@@ -204,12 +204,12 @@ export function ErrorRow({
   const usageUrl = action ? null : message.includes("subscription_sharing_usage_limit_exceeded") ? CHATGPT_USAGE_URL : codexUsageLimitReached(message) ? CODEX_USAGE_URL : null;
   return (
     <div className="flex justify-start">
-      <div className="w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-[14px] text-danger">
+      <div data-chat-error="" className="min-w-0 max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-2xl border border-danger/20 bg-composer px-4 py-3 text-[14px] leading-relaxed text-ink">
         <div className="flex items-start gap-2">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-          <span className="min-w-0 break-words">{headline}</span>
+          <AlertTriangle size={16} aria-hidden="true" className="mt-1 shrink-0 text-danger" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{headline}</span>
         </div>
-        {headline !== message && <details className="mt-2 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{macCuaReason ? t("computer.mac.permission.driverDetail") : t("chat.error.details")}</summary><p className="mt-1 break-words">{message}</p></details>}
+        {headline !== message && <details className="mt-2 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{macCuaReason ? t("computer.mac.permission.driverDetail") : t("chat.error.details")}</summary><p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-2 [overflow-wrap:anywhere]">{message}</p></details>}
         {macCuaReason &&
           <MacCuaRecoveryActions reason={message} />}
         {usageUrl ? (
@@ -229,7 +229,7 @@ export function ErrorRow({
             <button
               type="button"
               onClick={action.onClick}
-              className="ui-button ui-button-md mt-1.5 rounded-full border-danger/30 bg-transparent text-danger hover:bg-danger/15"
+              className="ui-button ui-button-md mt-3 rounded-lg border-accent/20 bg-accent/10 text-accent-text hover:bg-accent/15"
             >
               {action.label}
             </button>
@@ -238,9 +238,9 @@ export function ErrorRow({
           onRetry && (
             <button
               onClick={onRetry}
-              className="ui-button ui-button-md mt-1.5 rounded-full border-danger/30 bg-transparent text-danger hover:bg-danger/15"
+              className="ui-button ui-button-md mt-3 rounded-lg border-accent/20 bg-accent/10 text-accent-text hover:bg-accent/15"
             >
-              <RefreshCw size={12} /> {t("chat.retry")}
+              <RefreshCw size={14} aria-hidden="true" /> {t("chat.retry")}
             </button>
           )
         )}

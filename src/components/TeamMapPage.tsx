@@ -383,7 +383,7 @@ export function TeamMapPage() {
   }, []);
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-app text-ink">
+    <main className="animate-workspace-in flex min-w-0 flex-1 flex-col overflow-hidden bg-app text-ink">
       <header {...dragProps} className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline/40 px-6 py-4 max-md:pl-12">
         <div>
           <div className="flex items-center gap-2.5">

@@ -63,6 +63,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
       role={renaming ? undefined : "button"}
       tabIndex={renaming ? undefined : 0}
       data-sidebar-bot-row={bot.id}
+      data-working={working && !waiting && !deleting ? "" : undefined}
       data-sidebar-tile={primary ? "primary" : "pinned"}
       draggable={Boolean(drag) && !renaming}
       aria-label={renaming ? undefined : label}

@@ -10,7 +10,7 @@
     <style>
       :root {
         color-scheme: light;
-        --indigo-600: #615fda;
+        --indigo-600: #5448d8;
         --indigo-700: #4b49c4;
         --indigo-100: #e4e3fa;
         --indigo-50: #f3f3fd;
@@ -144,6 +144,51 @@
         .surface-mobile { display: block; }
         .computer-frame { height: 70vh; min-height: 320px; }
       }
+      body { background: linear-gradient(180deg, #efeffd 0, var(--bg-soft) 360px); }
+      .card { box-shadow: 0 7px 22px -14px rgb(33 31 89 / .19); }
+      .gate { border-radius: 22px; box-shadow: 0 18px 52px -24px rgb(48 45 119 / .22); }
+      .tabs, .tabs button, .btn, .ghost { border-radius: 11px; }
+      .tabs { border-radius: 14px; }
+      .gate-head .quiet { font-size: 14px; }
+      .note.error:not(:empty) { padding: 8px 12px; border-radius: 10px; background: #fff2f3; }
+      .note, .block, .piece, .meta, .goal, .bubble { overflow-wrap: anywhere; }
+      .turn.mine .bubble { border-bottom-right-radius: 5px; }
+      .turn:not(.mine) .bubble { border-bottom-left-radius: 5px; }
+      .composer:focus-within { border-color: var(--indigo-100); background: #fafaff; }
+      .piece, .draft-row, .goal { min-width: 0; }
+      .goal:focus-within { border-color: var(--indigo-600); }
+      .with-button input { min-width: 0; }
+      @media (max-width: 480px) {
+        .with-button button { min-width: 0; padding-inline: 10px; font-size: 14px; }
+        .log, .composer { padding: 14px; }
+        .row > * { max-width: 100%; }
+        .bubble { max-width: 95%; }
+        .computer-frame { height: min(480px, 60dvh); }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        @keyframes reveal { from { opacity: .45; translate: 0 5px; } }
+        .gate, #desk, .note.error:not(:empty) { animation: reveal .18s ease-out; }
+        input, textarea, select, .composer, .goal { transition: border-color .16s, box-shadow .16s, background-color .16s; }
+      }
+      #purchase-guidance { scroll-margin-top: 78px; }
+      @media (min-width: 900px) {
+        .column:has(> #gate:not([hidden])) {
+          display: grid;
+          width: min(960px, calc(100% - 64px));
+          grid-template-columns: 1fr 1fr;
+          gap: 32px;
+          align-items: start;
+          padding-top: clamp(32px, 9vh, 100px);
+        }
+        .column:has(> #gate:not([hidden])) #package-list { grid-template-columns: repeat(2, 1fr); }
+        #gate { width: 100%; margin: 0; justify-self: end; }
+      }
+      @media (max-width: 899px) {
+        #purchase-guidance:has(+ #gate:not([hidden])) { padding: 16px; }
+        #purchase-guidance:has(+ #gate:not([hidden])) h1 { margin: 0; font-size: 19px; }
+        #purchase-guidance:has(+ #gate:not([hidden])) .quiet { font-size: 14px; }
+        #purchase-guidance:has(+ #gate:not([hidden])) .plan { padding: 10px; }
+      }
     </style>
   </head>
   <body>
@@ -216,7 +261,7 @@
         <h2 id="memories-title">记忆</h2>
         <p class="quiet" id="memories-progress">还没有用户级记忆。写下一句明确的事实，它只存在这个账号的云端。</p>
         <label for="memory-filter" class="quiet" style="display:block;margin-bottom:6px">筛选记忆
-          <input id="memory-filter" type="search" placeholder="输入关键词筛选已保存记忆..." style="display:block;width:100%;margin-top:4px" />
+          <input id="memory-filter" type="search" placeholder="搜索已保存的记忆…" style="display:block;width:100%;margin-top:4px" />
         </label>
         <div id="memory-list"></div>
         <form id="memory-form" novalidate>
@@ -260,8 +305,8 @@
 
       <section class="card" id="purchase-guidance" aria-labelledby="purchase-title">
         <h1 id="purchase-title">购买后才能开始对话</h1>
-        <p class="quiet" id="purchase-lead">注册和登录不收费。还没购买时，不能开始对话，也不能提交视频。对话使用公司提供的模型。购买尚未开放：这里只展示套餐，不会打开支付宝，也不会自动扣款。</p>
-        <p class="quiet surface-mobile">手机浏览器和网页用的是同一个账号。对话和云电脑都直接发给国内。</p>
+        <p class="quiet" id="purchase-lead">注册和登录免费。未购买套餐时，不能开始对话，也不能提交视频。对话使用公司提供的模型。购买尚未开放，不会打开支付宝，也不会自动扣款。</p>
+        <p class="quiet surface-mobile">手机浏览器和网页用的是同一个账号。你可以在手机上继续对话，也可以查看云电脑。</p>
         <div id="package-list" aria-label="套餐">
           <div class="plan" aria-label="购买尚未开放，70 元，70 点额度"><b>70 元</b><span>70 点额度</span></div>
           <div class="plan" aria-label="购买尚未开放，140 元，140 点额度"><b>140 元</b><span>140 点额度</span></div>
@@ -275,7 +320,7 @@
         <div class="gate-head">
           <img src="/brand-128.png" alt="" width="56" height="56" />
           <h1 id="gate-title">灵启途网页端</h1>
-          <p class="quiet">和桌面应用是同一个账号。</p>
+          <p class="quiet">使用桌面端账号即可登录。</p>
         </div>
         <div class="tabs" role="tablist" aria-label="登录或注册" id="tabs">
           <button type="button" role="tab" id="tab-login" aria-selected="true" data-stage="login">登录</button>
@@ -283,10 +328,10 @@
         </div>
         <h2 class="stage-title" id="reset-title" hidden>重设密码</h2>
         <form id="auth" novalidate>
-          <label>邮箱<input name="email" type="email" autocomplete="username" required /></label>
-          <label id="code-field" hidden>邮件验证码
+          <label>邮箱<input name="email" placeholder="请输入邮箱地址" type="email" autocomplete="username" required /></label>
+          <label id="code-field" hidden>邮箱验证码
             <span class="with-button">
-              <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" />
+              <input name="code" placeholder="6 位验证码" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" />
               <button class="ghost" id="send-code" type="button">发送验证码</button>
             </span>
           </label>
@@ -501,7 +546,7 @@
                 card.append(slot)
               }
               paintFollowUp(document, slot, res.followUp, goalId)
-              if (typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: "smooth", block: "nearest" })
+              if (typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth", block: "nearest" })
             } else {
               sayGoal(res.followUp?.next?.reason || "已获取该目标最新跟进状态。")
             }
@@ -1025,7 +1070,7 @@
         const note = document.querySelector("#computer-note")
         if (!chatAllowed(board)) {
           note.textContent = "还没有购买套餐，这次没有开始对话。"
-          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
+          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth", block: "start" })
           return
         }
         note.textContent = ""
@@ -1099,7 +1144,7 @@
         if (!chatAllowed(board)) {
           note.textContent = accountPaid(board) ? "额度用完了，这次没有扣额度。" : "还没有购买套餐，这次没有提交视频。"
           note.classList.add("error")
-          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
+          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth", block: "start" })
           return
         }
         note.classList.remove("error")
@@ -1132,7 +1177,7 @@
         if (!text || !token || chatController) return
         if (!chatAllowed(board)) {
           chatNote.textContent = accountPaid(board) ? "额度用完了，这次没有扣额度。购买尚未开放。" : "还没有购买套餐，这次没有开始对话。"
-          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
+          document.querySelector("#purchase-guidance").scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth", block: "start" })
           return
         }
         chatNote.textContent = ""

@@ -111,9 +111,9 @@
 @media (pointer: fine) { .table-plate .table-action { width: 24px; height: 24px; min-width: 24px; min-height: 24px; } }
 
 @theme {
-  --animate-panel-in: panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-sheet-in: sheet-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-workspace-in: workspace-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-panel-in: panel-in 0.19s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-sheet-in: sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-workspace-in: workspace-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-pop-in: pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-pop-out: pop-out 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   --animate-caret: caret-blink 1s step-end infinite;
@@ -1966,19 +1966,19 @@ body {
 }
 
 @keyframes panel-in {
-  from { transform: translateX(28px); opacity: 0; }
+  from { transform: translateX(12px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
 @keyframes sheet-in {
-  from { transform: translateY(32px); opacity: 0; }
+  from { transform: translateY(16px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
 @keyframes workspace-in {
-  from { opacity: 0.92; }
+  from { opacity: 0.78; }
   to { opacity: 1; }
 }
 @keyframes pop-in {
-  from { transform: scale(0.96) translateY(6px); opacity: 0; }
+  from { transform: scale(0.985) translateY(3px); opacity: 0; }
   to { transform: scale(1) translateY(0); opacity: 1; }
 }
 @keyframes pop-out {
@@ -3514,4 +3514,103 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"]::view-transition-new(*) {
   animation-duration: 0s !important;
   animation-delay: 0s !important;
+}
+
+/* Use the active skin's ink and accent, including user-defined themes. */
+:root {
+  --lqt-depth: 0 1px 3px rgb(14 16 48 / .05), 0 8px 24px -10px rgb(14 16 48 / .14);
+  --lqt-tint: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  --lqt-outline: color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+:where([data-sidebar], [data-settings-sheet], .popover-surface, [role="dialog"], main)
+  :is(button, summary, a, [role="button"], [role="menuitem"], [role="tab"]):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+:where([data-settings-sheet], [role="dialog"], main)
+  :is(input[type="text"], input[type="search"], input[type="email"], input[type="password"], select, textarea):focus-visible:not([aria-invalid="true"]) {
+  border-color: var(--color-focus);
+}
+:is([data-settings-page], [data-settings-section], [data-sidebar-bot-row])[aria-current="page"],
+[data-sidebar-inbox][aria-pressed="true"] {
+  background-color: var(--lqt-tint);
+  color: var(--color-accent-text);
+  box-shadow: inset 0 0 0 1px var(--lqt-outline);
+}
+[data-sidebar-tile][aria-current="page"] {
+  --tile: color-mix(in srgb, var(--color-accent) 10%, var(--color-panel));
+  background-color: var(--tile);
+}
+[data-sidebar-tile][aria-current="page"] > span:last-child > span { color: var(--color-accent-text); }
+[data-sidebar-inbox] [data-inbox-count] { font-variant-numeric: tabular-nums; }
+[data-settings-sheet] [data-settings-block] { scroll-margin-block: 16px; }
+[data-settings-sheet] [data-settings-search]:focus { background-color: var(--color-app); }
+[data-settings-sheet] :where(p, label), [data-lingqitu-account] p { text-wrap: pretty; }
+[role="dialog"][aria-modal="true"]:is(.bg-panel,.bg-card), .popover-surface {
+  box-shadow: 0 1px 4px rgb(0 0 0 / .08), 0 20px 54px -16px rgb(0 0 0 / .23);
+}
+[data-chathead-pill], [data-simple-dock] { box-shadow: var(--lqt-depth), inset 0 0 0 1px var(--color-edge); }
+[data-chat-error] { box-shadow: var(--lqt-depth); }
+[data-chat-error] summary { width: fit-content; padding-block: 2px; }
+[data-chat-error] details p { user-select: text; }
+[data-simple-dock]:focus-within {
+  box-shadow: var(--lqt-depth), 0 0 0 1px var(--color-accent-border), 0 0 0 4px var(--lqt-tint);
+}
+@media (hover: hover) {
+  [data-sidebar-inbox]:hover, [data-automation]:hover { background-color: var(--lqt-tint); }
+  [data-chat-error] summary:hover { color: var(--color-ink); }
+  [data-event-card]:hover { box-shadow: inset 0 0 0 1px var(--color-accent-border); }
+  [data-chathead-pill]:hover { border-color: var(--lqt-outline); }
+}
+@keyframes lqt-rise {
+  from { opacity: .4; translate: 0 5px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes lqt-working {
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-success) 18%, transparent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) {
+    :is([data-chat-error], [data-chat-error] details[open] > p, .lqt-gate form, .gate-intro, [data-settings-key-result]) {
+      animation: lqt-rise 190ms cubic-bezier(.22,1,.36,1);
+    }
+    [data-sidebar-tile] > span:first-child { transition: translate 160ms ease-out; }
+    [data-sidebar-tile][data-working] > span:first-child::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      pointer-events: none;
+      animation: lqt-working 1.8s ease-in-out 2;
+    }
+    :is([data-automation], [data-event-card], .gate-control, .gate-panel form > input) {
+      transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+    }
+    @media (hover: hover) {
+      [data-sidebar-tile][role="button"]:hover > span:first-child { translate: 0 -2px; }
+      [data-chat-error] button svg { transition: rotate 200ms ease-out; }
+      [data-chat-error] button:enabled:hover svg { rotate: -30deg; }
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-simple-dock], [data-event-card], [data-sidebar-tile] { transition: none; }
+}
+:root[data-reduced-motion="true"] :is([data-simple-dock], [data-event-card], [data-sidebar-tile]) { transition: none; }
+[data-key-row]:focus-within, [data-panel-row]:focus-within {
+  outline: 1px solid var(--lqt-outline);
+  outline-offset: 2px;
+}
+[data-menu-row][aria-selected="true"]:not(:disabled),
+[data-menu-row][aria-checked="true"]:not(:disabled) {
+  color: var(--color-accent-text);
+  background-color: var(--lqt-tint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) :is([data-panel-page-view], [data-panel-tabpanel]:not([hidden])) {
+    animation: workspace-in 160ms ease-out;
+  }
+  :root:not([data-reduced-motion="true"]) :where([data-panel-row], [data-menu-row], [data-inbox-action], [data-key-row]) {
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
 }

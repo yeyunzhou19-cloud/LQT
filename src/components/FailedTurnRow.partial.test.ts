@@ -51,3 +51,11 @@ describe("a turn whose reply came back but a step failed", () => {
     expect(activityPreview(failedTurnTool(cause), undefined)).not.toContain("Partly done");
   });
 });
+
+it("keeps the technical network cause in details and offers a retry in Chinese", () => {
+  setLocale("zh");
+  const html = show(failedTurnTool("Failed to fetch", { terminal: true }));
+  expect(html).toContain("请检查网络连接后重试");
+  expect(html).toMatch(/<details[\s\S]*查看错误详情[\s\S]*Failed to fetch[\s\S]*<\/details>/);
+  expect(html).toMatch(/<button[\s\S]*重试/);
+});
