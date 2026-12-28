@@ -2,22 +2,17 @@
 // the organization shelf.
 import { BookOpen, CalendarClock, Check, Crown, MessageSquare, NotebookPen, Plug, Users } from "lucide-react";
 
-import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { PendingTeamImport } from "@/lib/team-import";
-
-export const TEAM_GLYPHS = [
-  "bg-purple-500/15 text-purple-300",
-  "bg-cyan-500/15 text-cyan-300",
-  "bg-orange-500/15 text-orange-300",
-  "bg-emerald-500/15 text-emerald-300",
-] as const;
+import { uniqueCircleColors } from "@/lib/mascot-circle";
+import { LingqituAvatar } from "./Avatar";
 
 export function TeamImportDetails({ pending, importedNames, org = false }: {
   pending: PendingTeamImport;
   importedNames: string[];
   org?: boolean;
 }) {
+  const memberCircles = uniqueCircleColors(pending.members.map((member, index) => ({ id: `${member.name}-${index}` })));
   return (
     <>
       {pending.description && (
@@ -77,20 +72,18 @@ export function TeamImportDetails({ pending, importedNames, org = false }: {
       {pending.members.length > 0 && <div className="mt-6 text-[12px] font-medium text-ink-secondary">{t("templates.teamMembers")}</div>}
       <div className="mt-2 grid grid-cols-1 gap-x-10 md:grid-cols-2">
         {pending.members.map((member, index) => (
-          <div key={`${member.name}-${index}`} className="flex min-h-[72px] items-center gap-3 border-b border-hairline/35 px-1 py-3">
-            {pending.pictures?.[index]
-              ? <img src={pending.pictures[index]!} alt="" className="size-9 shrink-0 rounded-lg object-cover" />
-              : (
-                <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg text-[13px] font-semibold", TEAM_GLYPHS[index % TEAM_GLYPHS.length])}>
-                  {member.name.slice(0, 1).toUpperCase()}
-                </div>
-              )}
-            <div className="min-w-0">
-              <div className="truncate text-[14px] font-medium text-ink">{importedNames[index]}</div>
-              {importedNames[index] !== member.name && <div className="text-[12px] text-ink-secondary">{t("templates.newCopyOf", { name: member.name })}</div>}
-              <div className="mt-0.5 truncate text-[13px] text-ink-secondary">{member.title || t("templates.generalAssistant")}</div>
+            <div key={`${member.name}-${index}`} className="flex min-h-[72px] items-center gap-3 border-b border-hairline/35 px-1 py-3">
+              {pending.pictures?.[index]
+                ? <img src={pending.pictures[index]!} alt="" className="size-9 shrink-0 rounded-lg object-cover" />
+                : (
+                  <LingqituAvatar product circleHex={memberCircles[`${member.name}-${index}`]} color="purple" size={36} animated={false} trackPointer={false} label="" />
+                )}
+              <div className="min-w-0">
+                <div className="truncate text-[14px] font-medium text-ink">{importedNames[index]}</div>
+                {importedNames[index] !== member.name && <div className="text-[12px] text-ink-secondary">{t("templates.newCopyOf", { name: member.name })}</div>}
+                <div className="mt-0.5 truncate text-[13px] text-ink-secondary">{member.title || t("templates.generalAssistant")}</div>
+              </div>
             </div>
-          </div>
         ))}
       </div>
       <div className="mt-6 flex items-start gap-2.5 rounded-xl bg-raised/45 px-4 py-3 text-[13px] leading-relaxed text-ink-secondary">

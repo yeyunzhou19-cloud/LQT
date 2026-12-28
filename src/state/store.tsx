@@ -40,6 +40,7 @@ import { askResetBridge, desktopCapabilitiesNow } from "@/lib/desktop"; import {
 import { sameModelSelection } from "../../shared/thread-model";
 import type { BotBodyId } from "../../shared/bot-body";
 import { StoreRefContext } from "./store-ref-context";
+import { persistBotCircleColors, publishCircleRoster } from "@/lib/mascot-circle";
 import type { QuestionRequestCardData } from "../../shared/ask-question";
 import type { ProfileRequestCardData } from "../../shared/profile-request";
 import type { ModelRequestCardData } from "../../shared/model-request";
@@ -3311,6 +3312,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [state, dispatch, flushBotPatches, refreshInstances, refreshModels],
   );
   const ref = useMemo(() => ({ dispatch, state: () => stateRef.current }), [dispatch]);
+  publishCircleRoster(state.bots);
+  useEffect(() => {
+    persistBotCircleColors(state.bots);
+  }, [state.bots]);
   return <StoreRefContext value={ref}><StoreContext.Provider value={value}>{children}</StoreContext.Provider></StoreRefContext>;
 }
 

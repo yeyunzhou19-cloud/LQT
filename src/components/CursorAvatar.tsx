@@ -905,6 +905,7 @@ export interface CursorAvatarProps {
   gradient?: [string, string, string]
   picture?: string | null
   eyeColor?: string
+  facePlate?: boolean
   title?: string | null
   className?: string
   style?: React.CSSProperties
@@ -939,6 +940,7 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
       silhouette = DEFAULT_SILHOUETTE,
       gradient = DEFAULT_GRADIENT, picture,
       eyeColor = "#ffffff",
+      facePlate = false,
       title,
       className,
       style,
@@ -1270,7 +1272,16 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
           <g ref={trailLayer} />
           <g ref={bodyGroup}>
           <g ref={bodyContent}>
-          {picture ? <image href={picture} x="-15" y="-15" width={VIEW_SPAN} height={VIEW_SPAN} preserveAspectRatio="none" /> : <g transform={silhouette.fit || undefined} dangerouslySetInnerHTML={{ __html: body }} />}
+          {picture ? <image href={picture} x="-15" y="-15" width={VIEW_SPAN} height={VIEW_SPAN} preserveAspectRatio="none" /> : (
+            <g transform={silhouette.fit || undefined}>
+              <g dangerouslySetInnerHTML={{ __html: body }} />
+              {facePlate && <>
+                <circle cx="100" cy="104" r="62" fill="#ffffff" />
+                <ellipse cx="72" cy="118" rx="11" ry="7" fill="#F4A8B8" />
+                <ellipse cx="128" cy="118" rx="11" ry="7" fill="#F4A8B8" />
+              </>}
+            </g>
+          )}
           <g clipPath={`url(#${uid}-clip)`} visibility={picture ? 'hidden' : undefined}>
             <g transform={anchorTransform(silhouette.anchor)}>
               <path ref={eye0} fill={eyeColor} />
