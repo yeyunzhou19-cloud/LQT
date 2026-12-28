@@ -44,11 +44,14 @@ function payFetch(input, init) {
 }
 
 test("the homepage publishes one Windows x64 installer", () => {
-  assert.match(home, /href="https:\/\/vgyryo\.com\/packages\/lingqitu-0\.1\.151-setup\.exe"/);
-  assert.match(home, /<dt>大小<\/dt><dd>268536186 字节<\/dd>/);
-  assert.match(home, /<code>36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436<\/code>/);
-  assert.match(home, /<code>cad2b8c5ffae2c60075b14fd1c0f6281b8d74068<\/code>/);
+  assert.match(home, /href="https:\/\/vgyryo\.com\/packages\/lingqitu-0\.1\.152-setup\.exe"/);
+  assert.match(home, /版本 0\.1\.152/);
+  assert.match(home, /<dt>文件<\/dt><dd>lingqitu-0\.1\.152-setup\.exe<\/dd>/);
+  assert.match(home, /<dt>大小<\/dt><dd>尚未发布<\/dd>/);
+  assert.match(home, /<dt>SHA256<\/dt><dd>尚未发布<\/dd>/);
   assert.match(home, /安装包还没有数字签名，Windows 可能提示“未知发布者”。/);
+  assert.equal(home.includes("0.1.151"), false);
+  assert.equal(home.includes("36bbd956776b37db5fb7ad92911b80d26bbfc3f6b644f22aac63ee63502e6436"), false);
   assert.equal(home.includes("portable"), false);
   assert.equal(home.includes("lingqitu-0.1.0"), false);
   assert.equal(home.includes("92a27ecb"), false);
