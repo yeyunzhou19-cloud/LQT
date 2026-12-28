@@ -29,6 +29,19 @@ export function ThemeRow({ simple = false }: { simple?: boolean }) {
             type="button"
             role="radio"
             aria-checked={choice === theme.choice}
+            tabIndex={choice === theme.choice || (!THEMES.some((entry) => entry.choice === choice) && theme.choice === "system") ? 0 : -1}
+            onKeyDown={(event) => {
+              const index = THEMES.findIndex((entry) => entry.choice === theme.choice);
+              const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+              const step = event.key === "ArrowDown" || event.key === (rtl ? "ArrowLeft" : "ArrowRight") ? 1
+                : event.key === "ArrowUp" || event.key === (rtl ? "ArrowRight" : "ArrowLeft") ? -1 : 0;
+              if (!step && event.key !== "Home" && event.key !== "End") return;
+              event.preventDefault();
+              const next = event.key === "Home" ? 0 : event.key === "End" ? THEMES.length - 1 : (index + step + THEMES.length) % THEMES.length;
+              const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+              applySkinChoice(THEMES[next]!.choice);
+              buttons?.[next]?.focus();
+            }}
             onClick={() => applySkinChoice(theme.choice)}
             className={simple
               ? cn("h-6 rounded-full px-2.5 text-[13px] transition-colors", choice === theme.choice ? "bg-ink/[0.12] text-ink" : "text-ink-secondary hover:text-ink")
