@@ -163,37 +163,88 @@ export async function cancelDomesticVideo({ fetchImpl, payOrigin, token, id }) {
 }
 
 /** Auto-route omits `model`. A company catalog id is the only model this body carries. */
-export function domesticChatBody(message, conversationId, model) {
+export function domesticChatBody(message, conversationId, model, models) {
   const text = typeof message === "string" ? message.trim() : "";
   const kept = conversationIdOf(conversationId);
-  const picked = companyCatalogId(model);
+  const picked = companyCatalogId(model, models);
   const body = { message: text };
   if (kept) body.conversationId = kept;
   if (picked) body.model = picked;
   return body;
 }
 
+async function readHostedStream(response, onDelta, signal) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let pending = "", shown = "", bytes = 0;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    while (!signal?.aborted) {
+      const { value, done } = await reader.read();
+      if (done || signal?.aborted) return null;
+      bytes += value.byteLength;
+      if (bytes > 2_000_000) return null;
+      pending += decoder.decode(value, { stream: true });
+      let end;
+      while ((end = pending.indexOf("\n\n")) !== -1) {
+        const frame = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        const [event, data] = frame.split("\n");
+        if (!data?.startsWith("data: ")) return null;
+        const row = JSON.parse(data.slice(6));
+        if (event === "event: result") {
+          if (shown && row?.body?.ok && shown !== row.body.choices?.[0]?.message?.content) return null;
+          return row;
+        }
+        if (event !== "event: delta" || typeof row?.text !== "string") return null;
+        shown += row.text;
+        if (shown.length > 8000) return null;
+        onDelta(row.text);
+      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
+  return null;
+}
+
 /** One hosted turn. The body is the sentence and, when continuing, the thread id.
  * A catalog pick also sends that id. The reply's model is that catalog's display name. */
-export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId, model }) {
+export async function continueDomesticThread({ fetchImpl, payOrigin, token, message, conversationId, model, models, requestId, signal, onDelta }) {
   const origin = payOriginOf(payOrigin);
   const session = sessionToken(token);
   const text = typeof message === "string" ? message.trim() : "";
   const url = chatUrl(payOrigin);
   if (!origin || !session || !text || !url || typeof fetchImpl !== "function") return { ok: false, message: "网络错误，稍后重试" };
-  const picked = companyCatalogChoice(model);
-  const sent = await fetchJson(fetchImpl, url, {
-    method: "POST",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      authorization: `Bearer ${session}`,
-    },
-    body: JSON.stringify(domesticChatBody(text, conversationId, model)),
-  }, origin);
+  const picked = companyCatalogChoice(model, models);
+  if (model && !picked) return { ok: false, message: "所选模型不可用，请重新选择。" };
+  const stream = typeof onDelta === "function";
+  const body = domesticChatBody(text, conversationId, model, models);
+  if (requestId) body.requestId = requestId;
+  let sent;
+  try {
+    const response = await fetchImpl(url, {
+      method: "POST", redirect: "error", signal,
+      headers: {
+        accept: stream ? "text/event-stream" : "application/json",
+        "content-type": "application/json",
+        authorization: `Bearer ${session}`,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!signal?.aborted && stayedOn(origin, response)) {
+      sent = stream && /^text\/event-stream(?:;|$)/i.test(response.headers?.get?.("content-type") ?? "")
+        ? await readHostedStream(response, onDelta, signal)
+        : { body: await readJson(response) };
+    }
+  } catch { sent = null; }
+  if (signal?.aborted) return { ok: false, message: "已停止接收回复。" };
   const payload = sent?.body;
   const spoken = payload?.choices?.[0]?.message?.content;
-  const reply = typeof spoken === "string" ? spoken.trim() : "";
+  const reply = typeof spoken === "string" && spoken.trim() ? spoken : "";
   if (!sent || payload?.ok !== true || !reply) return { ok: false, message: publicNote(payload?.message) };
   const shown = picked && payload.model === picked.label ? picked.label : "";
   return { ok: true, text: reply, conversationId: conversationIdOf(payload.conversationId), ...(shown ? { model: shown } : {}) };

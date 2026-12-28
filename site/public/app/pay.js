@@ -130,6 +130,7 @@ export function quotaLine(body) {
 
 export function paymentNote(order) {
   const status = order && typeof order.status === "string" ? order.status : "";
+  if (status === "refunded") return "已全额退款。";
   if (status === "paid") return "已支付。";
   if (status === "pending") return "待支付。";
   return "还不能确认已支付。";

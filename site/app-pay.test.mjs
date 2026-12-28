@@ -103,7 +103,7 @@ test("the web app posts hosted chat to Shenzhen and buys with the signed-in orde
   assert.match(app, /continueDomesticThread\(\{[^}]*payOrigin: ends\.pay/);
   assert.match(app, /loadDomesticThread\(\{[^}]*payOrigin: ends\.pay/);
   assert.match(client, /chatUrl\(payOrigin\)/);
-  assert.match(client, /domesticChatBody\(text, conversationId, model\)/);
+  assert.match(client, /domesticChatBody\(text, conversationId, model, models\)/);
   assert.deepEqual(domesticChatBody("你好", "", ""), { message: "你好" });
   assert.deepEqual(domesticChatBody("你好", "11111111-1111-4111-8111-111111111111", undefined), {
     message: "你好",

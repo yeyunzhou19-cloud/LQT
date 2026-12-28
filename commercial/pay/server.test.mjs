@@ -1134,7 +1134,8 @@ test("a video hold past two hours is refunded when the board is read", async () 
 const { publicKey: alipayPem, privateKey: alipaySecret } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const alipayKey = alipayPublicKey(alipayPem.export({ type: "spki", format: "pem" }));
 
-function signedNotify(params) {
+function signedNotify(fields) {
+  const params = { trade_no: BigInt("0x" + fields.out_trade_no.slice(1)).toString(), app_id: pagePayAppId, seller_id: "2088000000000001", ...fields };
   const sign = createSign("RSA-SHA256").update(alipaySignContent(params)).sign(alipaySecret).toString("base64");
   return { ...params, sign_type: "RSA2", sign };
 }
@@ -1178,6 +1179,7 @@ const pagePayPublicPem = alipayPem.export({ type: "spki", format: "pem" });
 function pagePayEnv(extra = {}) {
   return {
     LINGQITU_ALIPAY_APP_ID: pagePayAppId,
+    LINGQITU_ALIPAY_SELLER_ID: "2088000000000001",
     LINGQITU_ALIPAY_PRIVATE_KEY: pagePayPrivatePem,
     LINGQITU_ALIPAY_PUBLIC_KEY: pagePayPublicPem,
     ...extra,
@@ -1274,6 +1276,11 @@ test("an opened test checkout returns a signed page-pay URL and does not grant q
     assert.equal(handlePay("POST", "/api/alipay/notify", mismatch, "", clock, open).body, "failure");
     assert.equal(handlePay("GET", `/api/orders/${order.id}`, {}, authorization).body.order.status, "pending");
     assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+    for (const mismatch of [{ app_id: "9".repeat(16) }, { seller_id: "9".repeat(16) }, { seller_id: "" }]) {
+      const wrong = signedNotify({ out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS", ...mismatch });
+      assert.equal(handlePay("POST", "/api/alipay/notify", wrong, "", clock, open).body, "failure");
+      assert.equal(handlePay("GET", "/api/board", {}, authorization).body.turns, 0);
+    }
     const first = handlePay("POST", "/api/alipay/notify", paid, "", clock, open);
     assert.equal(first.body, "success");
     const after = handlePay("GET", `/api/orders/${order.id}`, {}, authorization).body.order;
@@ -1393,7 +1400,7 @@ test("support lookup reads one paid order and refuses every other identifier", a
   const otherOrder = handlePay("POST", "/api/orders", { packageId: "p140" }, otherAuth);
   const placed = handlePay("POST", "/api/orders", { packageId: "p700" }, authorization, clock);
   const tracking = placed.body.order.id;
-  const open = { paymentsOpen: true, alipayPublicKey: alipayKey };
+  const open = { paymentsOpen: true, alipay: payAlipay(pagePayEnv(), true), alipayPublicKey: alipayKey };
   const paid = signedNotify({ out_trade_no: tracking, total_amount: placed.body.order.amount, trade_status: "TRADE_SUCCESS" });
   assert.equal(handlePay("POST", "/api/alipay/notify", paid, "", clock, open).body, "success");
   assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
@@ -1794,4 +1801,120 @@ test("a paid account cannot open an own-engine turn, and the key is not stored",
   assert.equal(disk.includes("engine.example.test"), false);
   assert.equal(disk.includes("你好"), false);
   assert.equal(handlePay("GET", "/api/packages", {}, "").body.payments, false);
+});
+
+test("one hosted request reserves before sending and replays only its own receipt after restart", async () => {
+  const users = ["alice", "bob"].map((name) => {
+    const created = signUp(name + "-duplicate@b.c");
+    credit(created.body.user.id, 1);
+    return "Bearer " + created.body.token;
+  });
+  const file = join(mkdtempSync(join(tmpdir(), "lqt-duplicate-")), "pay.json");
+  const env = { LQT_DEEPSEEK_API_KEY: "fixture-private" };
+  let calls = 0;
+  const chat = (user, message = "Hello", persist = () => savePayState(file)) =>
+    handleDomesticChat("POST", "/api/chat", { requestId: "same-id", message }, user, clock, {
+      env, persist, fetchImpl: async () => {
+        assert.ok(readFileSync(file, "utf8").includes("same-id"));
+        return Response.json({ choices: [{ message: { content: "reply" + ++calls } }] });
+      },
+    });
+  const first = chat(users[0]);
+  assert.equal((await chat(users[0])).status, 409);
+  assert.equal((await chat(users[0], "changed")).body.reason, "identity_mismatch");
+  const initial = await first;
+  assert.equal(initial.body.turns, 0);
+  assert.equal((await chat(users[1])).body.choices[0].message.content, "reply2");
+  savePayState(file);
+  loadPayState(file);
+  const duplicate = await chat(users[0]);
+  assert.equal(duplicate.body.duplicate, true);
+  assert.equal(duplicate.body.conversationId, initial.body.conversationId);
+  assert.equal(duplicate.body.choices[0].message.content, "reply1");
+  assert.equal(calls, 2);
+  const failed = signUp("failed-persist@b.c");
+  credit(failed.body.user.id, 1);
+  const auth = "Bearer " + failed.body.token;
+  assert.equal((await chat(auth, "Hello", () => { throw new Error("disk"); })).status, 503);
+  assert.equal(handlePay("GET", "/api/board", {}, auth, clock).body.turns, 1);
+  assert.equal(calls, 2);
+});
+
+function paymentFixture(email) {
+  const { token, user } = signUp(email).body;
+  const auth = "Bearer " + token;
+  const open = { paymentsOpen: true, alipay: payAlipay(pagePayEnv(), true), alipayPublicKey: alipayKey };
+  const order = () => handlePay("POST", "/api/orders", { packageId: "p70" }, auth, clock, open).body.order;
+  const notify = (o, changes = {}, alter = {}) => handlePay("POST", "/api/alipay/notify", {
+    ...signedNotify({ out_trade_no: o.id, total_amount: o.amount, trade_status: "TRADE_SUCCESS", ...changes }), ...alter,
+  }, "", clock, open).body;
+  const refund = o => notify(o, { trade_status: "TRADE_CLOSED", refund_fee: o.amount });
+  const board = () => handlePay("GET", "/api/board", {}, auth, clock).body;
+  const view = o => handlePay("GET", "/api/orders/" + o.id, {}, auth, clock).body.order;
+  return { auth, user, order, notify, refund, board, view };
+}
+
+test("full reversal revokes only the funded order, including unspent passes and late releases", async () => {
+  const f = paymentFixture("refund-hold@example.invalid");
+  const a = f.order(), b = f.order();
+  assert.equal(f.notify(a), "success");
+  assert.equal(f.notify(b), "success");
+  const task = () => handlePay("POST", "/api/cloud/tasks", {}, f.auth, clock).body;
+  const used = task(), held = task();
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(f.user.id, used.task.id, true, 1), "", clock).status, 200);
+  assert.equal(f.board().turns, 138);
+  assert.equal(f.notify(a, {}, { trade_status: "TRADE_CLOSED", refund_fee: a.amount }), "failure");
+  assert.equal(f.notify(a, { trade_status: "TRADE_CLOSED", refund_fee: a.amount, trade_no: "123" }), "failure");
+  assert.equal(f.board().turns, 138);
+  assert.equal(f.refund(a), "success");
+  assert.equal(f.view(a).revoked, 68);
+  assert.equal(f.view(a).tradeKey, undefined);
+  assert.equal(f.board().turns, 70);
+  assert.equal(f.board().total, 70);
+  let sent = 0;
+  const denied = await handleDesktopModel("POST", "/api/cloud/harness", {}, f.auth, clock, {
+    pass: held.pass, env: { LQT_DEEPSEEK_API_KEY: "fixture-only" }, fetchImpl: async () => { sent++; },
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(sent, 0);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(f.user.id, held.task.id, false, 0), "", clock).status, 200);
+  assert.equal(f.board().turns, 70);
+  const file = join(mkdtempSync(join(tmpdir(), "refund-")), "pay.json");
+  savePayState(file);
+  loadPayState(file);
+  assert.equal(f.refund(a), "success");
+  assert.equal(f.notify(a), "success");
+  assert.equal(f.view(a).status, "refunded");
+  assert.equal(f.board().turns, 70);
+  assert.equal(f.refund(b), "success");
+  assert.equal(f.board().paid, false);
+  assert.equal(f.board().turns, 0);
+});
+
+test("verified refund before payment blocks late grants and prevents trade reuse across accounts", () => {
+  const a = paymentFixture("refund-first@example.invalid");
+  const b = paymentFixture("refund-other@example.invalid");
+  const first = a.order(), other = b.order();
+  assert.equal(a.refund(first), "success");
+  assert.equal(a.notify(first), "success");
+  assert.equal(a.board().turns, 0);
+  assert.equal(a.view(first).status, "refunded");
+  assert.equal(b.notify(other, { trade_no: BigInt("0x" + first.id.slice(1)).toString() }), "failure");
+  assert.equal(b.notify(other, { trade_no: "" }), "failure");
+  assert.equal(b.board().turns, 0);
+  assert.equal(b.notify(other), "success");
+  assert.equal(b.board().turns, 70);
+  assert.equal(a.view(other), undefined);
+});
+
+test("partial and unconfirmed refunds never guess the quota adjustment", () => {
+  const f = paymentFixture("refund-partial@example.invalid");
+  const o = f.order();
+  assert.equal(f.notify(o), "success");
+  assert.equal(f.notify(o, { refund_fee: "10.00" }), "failure");
+  assert.equal(f.notify(o, { trade_status: "TRADE_CLOSED" }), "failure");
+  assert.equal(f.board().turns, 70);
+  assert.equal(f.view(o).review, undefined);
+  assert.equal(f.refund(o), "success");
+  assert.equal(f.board().turns, 0);
 });

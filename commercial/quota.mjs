@@ -80,7 +80,7 @@ export function settleBalance(user, parts, charge, now) {
     if (refund <= 0) continue;
     const pack = user.packs.find((row) => row.id === part.id);
     const expired = pack?.kind === "monthly" && Number.isInteger(pack.expiresAt) && now >= pack.expiresAt;
-    if (pack && !expired) pack.remaining += refund;
+    if (pack && !pack.revoked && !expired) pack.remaining += refund;
   }
   refreshBalance(user, now);
   return (Number.isInteger(charge) && charge > 0 ? charge : 0) - left;

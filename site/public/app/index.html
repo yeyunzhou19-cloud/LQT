@@ -350,6 +350,7 @@
             <textarea id="draft" name="draft" placeholder="例如：帮我把这周要做的事排个先后"></textarea>
             <div class="row">
               <button class="btn" type="submit">发送</button>
+              <button class="ghost" id="cancel-chat" type="button" hidden>停止生成</button>
             </div>
             <p class="note" id="chat-note" role="status"></p>
           </form>
@@ -373,6 +374,9 @@
       const ends = endpoints(location.hostname)
       const history = []
       let conversationId = ""
+      let chatController = null
+      const cancelChat = document.querySelector("#cancel-chat")
+      cancelChat.onclick = () => chatController?.abort()
       let videoId = ""
       let token = readToken()
       let userId = ""
@@ -812,6 +816,7 @@
         try { localStorage.removeItem("lingqitu.ownEngine") } catch { /* a private window may refuse the store */ }
         token = ""
         userId = ""
+        document.querySelector("#company-catalog").value = ""
         board = null
         clearQuota()
         clearChat()
@@ -932,7 +937,16 @@
       async function refreshPay() {
         const orderId = storedOrderId()
         if (!orderId || !token) return false
+        const session = token
         const view = await readPayment(fetch, ends.pay, token, orderId)
+        if (session !== token || orderId !== storedOrderId()) return false
+        if (view.status === "refunded") {
+          sessionStorage.removeItem(ORDER_KEY)
+          setPayNote(view.note, false)
+          await refreshQuota()
+          applyGate()
+          return true
+        }
         if (view.ok) {
           sessionStorage.removeItem(ORDER_KEY)
           setPayNote("已到账，可以接着对话了。", false)
@@ -944,7 +958,9 @@
       }
 
       async function refreshQuota() {
+        const session = token
         const result = await getJson(ends.pay + "/api/board", token)
+        if (session !== token) return
         if (!result || result.ok !== true) {
           if (result && result.ok === false) chatNote.textContent = messageOf(result)
           paintQuotaError(result && result.ok === false ? messageOf(result) : "")
@@ -1027,11 +1043,14 @@
       function paintCompanyCatalog() {
         const field = document.querySelector("#company-catalog-field")
         const show = chatAllowed(board)
-        if (show) mountCompanyCatalog(document.querySelector("#company-catalog"))
+        if (show) mountCompanyCatalog(document.querySelector("#company-catalog"), board.models)
         field.hidden = !show
       }
 
       function clearChat() {
+        chatController?.abort()
+        chatController = null
+        cancelChat.hidden = true
         conversationId = ""
         history.length = 0
         log.replaceChildren()
@@ -1110,7 +1129,7 @@
       async function sendDraft() {
         const draft = document.querySelector("#draft")
         const text = draft.value.trim()
-        if (!text || !token) return
+        if (!text || !token || chatController) return
         if (!chatAllowed(board)) {
           chatNote.textContent = accountPaid(board) ? "额度用完了，这次没有扣额度。购买尚未开放。" : "还没有购买套餐，这次没有开始对话。"
           document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
@@ -1122,10 +1141,23 @@
         appendTurn("我", text, true)
         const catalogField = document.querySelector("#company-catalog-field")
         const picked = catalogField && !catalogField.hidden
-          ? companyCatalogChoice(document.querySelector("#company-catalog").value)
+          ? companyCatalogChoice(document.querySelector("#company-catalog").value, board.models)
           : null
         const node = appendTurn(picked ? picked.label : "灵启途", "", false)
-        const result = await continueDomesticThread({ fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId, model: picked ? picked.id : "" })
+        const controller = new AbortController()
+        const session = token
+        chatController = controller
+        cancelChat.hidden = false
+        const result = await continueDomesticThread({
+          fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId, models: board.models, model: document.querySelector("#company-catalog").value,
+          requestId: crypto.randomUUID(), signal: controller.signal,
+          onDelta: part => {
+            if (controller === chatController && token === session) node.textContent += part
+          },
+        })
+        if (controller !== chatController || token !== session) return
+        chatController = null
+        cancelChat.hidden = true
         if (!result.ok) {
           node.textContent = result.message
           await refreshQuota()

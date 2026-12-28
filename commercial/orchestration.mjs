@@ -368,7 +368,7 @@ async function executeAction(tables, userId, action, relative, task, signal, exe
   if (executor === "hosted") {
     if (!hostedCall) return null;
     const memories = memoryContext(tables, userId, task.goalId);
-    const reply = await hostedCall({ brief: task.brief, doneWhen: task.doneWhen, memories, signal });
+    const reply = await hostedCall({ userId, taskId: task.id, brief: task.brief, doneWhen: task.doneWhen, memories, signal });
     if (reply?.unavailable === true) return { unavailable: true };
     const text = reply && typeof reply.text === "string" ? reply.text.slice(0, 2000) : "";
     return { text, evidence: undefined };

@@ -64,8 +64,8 @@ function trimUser(table, userId, keep) {
 /** Appends one finished exchange. Returns the row the account can read, or null when it cannot be stored. */
 export function appendExchange(table, userId, input) {
   const userText = typeof input?.userText === "string" ? input.userText.trim() : "";
-  const assistantText = typeof input?.assistantText === "string" ? input.assistantText.trim() : "";
-  if (!userId || !userText || !assistantText) return null;
+  const assistantText = typeof input?.assistantText === "string" ? (input.exchangeId ? input.assistantText : input.assistantText.trim()) : "";
+  if (!userId || !userText || !assistantText.trim()) return null;
   if (userText.length > CONVERSATION_TEXT_MAX || assistantText.length > CONVERSATION_TEXT_MAX) return null;
   const requested = input.conversationId ? conversationId(input.conversationId) : "";
   if (input.conversationId && !requested) return null;
@@ -83,7 +83,7 @@ export function appendExchange(table, userId, input) {
     };
     table.set(row.id, row);
   }
-  row.messages.push({ role: "user", content: userText }, { role: "assistant", content: assistantText });
+  row.messages.push({ role: "user", content: userText }, { role: "assistant", content: assistantText, ...(input.exchangeId ? { exchangeId: input.exchangeId } : {}) });
   if (row.messages.length > MAX_MESSAGES) row.messages.splice(0, row.messages.length - MAX_MESSAGES);
   row.updatedAt = now;
   trimUser(table, userId, row.id);

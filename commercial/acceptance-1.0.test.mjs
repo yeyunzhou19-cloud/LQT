@@ -842,6 +842,7 @@ test("scenario E reports an unavailable capability and does not invent completio
 test("the pay process injects the company hosted call and leaves converse unavailable without a key", async () => {
   reset();
   const owner = signUp("acceptance-hosted@b.c");
+  assert.equal(credit(owner.body.user.id, 1, clock), true);
   const auth = `Bearer ${owner.body.token}`;
   const made = handlePay("POST", "/api/core-agent/goals", goalBody(), auth, clock);
   const goal = made.body.goal;

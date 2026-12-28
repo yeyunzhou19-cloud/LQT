@@ -1,0 +1,30 @@
+Node v24.22.3  isolated fixtures, simulated suppliers and notifications
+✔ S7 scheduled handoff survives Pay reload, offline inventory and duplicate receipts within two quota units (171.802547ms)
+✔ supplier statements separate identical request IDs by provider and account for failed calls (3.821856ms)
+✔ ambiguous, unmatched and malformed supplier rows never become attributed costs (2.9824ms)
+✔ reconciliation compares a full statement without mutating input or returning transaction or user details (3.66468ms)
+✔ legacy payments, partial refunds, revived balances and wrong-account grants are reported (0.283798ms)
+✔ offline command distinguishes clean, inconsistent and malformed inputs without echoing data (356.808616ms)
+✔ full reversal revokes only the funded order, including unspent passes and late releases (121.576082ms)
+✔ verified refund before payment blocks late grants and prevents trade reuse across accounts (293.687159ms)
+✔ partial and unconfirmed refunds never guess the quota adjustment (108.709905ms)
+ℹ tests 142
+ℹ suites 0
+ℹ pass 142
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12652.270541
+Site suite with local PostgreSQL
+ℹ tests 360
+ℹ suites 1
+ℹ pass 360
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 29833.092321
+Desktop, dispatch, driver Vitest
+ Test Files  3 passed (3)
+      Tests  31 passed (31)

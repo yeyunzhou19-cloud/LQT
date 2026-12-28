@@ -10,10 +10,10 @@ export const COMPANY_CATALOG = [
 
 const AUTO_LABEL = "灵启途";
 
-export function companyCatalogId(value) {
+export function companyCatalogId(value, rows = COMPANY_CATALOG) {
   if (typeof value !== "string") return "";
   const id = value.trim();
-  return COMPANY_CATALOG.some((row) => row.id === id) ? id : "";
+  return rows.some((row) => row.id === id) ? id : "";
 }
 
 export function companyCatalogLabel(value) {
@@ -22,22 +22,34 @@ export function companyCatalogLabel(value) {
   return row ? row.label : "";
 }
 
-export function companyCatalogChoice(value) {
-  const id = companyCatalogId(value);
-  return id ? { id, label: companyCatalogLabel(id) } : null;
+export function companyCatalogChoice(value, rows = COMPANY_CATALOG) {
+  const id = companyCatalogId(value, rows);
+  return rows.find(row => row.id === id) ?? null;
 }
 
-export function mountCompanyCatalog(select) {
-  if (!select || select.dataset.companyCatalog === "1") return;
+export function mountCompanyCatalog(select, rows = COMPANY_CATALOG) {
+  const version = JSON.stringify(rows);
+  if (!select || select.dataset.companyCatalog === version) return;
+  const previous = select.value;
+  select.replaceChildren();
   const auto = document.createElement("option");
   auto.value = "";
   auto.textContent = AUTO_LABEL;
   select.append(auto);
-  for (const row of COMPANY_CATALOG) {
+  for (const row of rows) {
     const option = document.createElement("option");
     option.value = row.id;
     option.textContent = row.label;
     select.append(option);
   }
-  select.dataset.companyCatalog = "1";
+  if (previous) {
+    if (!rows.some(row => row.id === previous)) {
+      const removed = document.createElement("option");
+      removed.value = previous;
+      removed.textContent = previous + "（已停用，请重新选择）";
+      select.append(removed);
+    }
+    select.value = previous;
+  }
+  select.dataset.companyCatalog = version;
 }

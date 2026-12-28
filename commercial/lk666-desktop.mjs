@@ -10,8 +10,9 @@
  * `computer_action` tool. The desktop performs the action. Failover stays
  * inside `routeLk666Chat`. */
 
+import { selectableModels } from "./model-gateway/registry.mjs";
 import { companyCatalogId } from "./company-catalog.mjs";
-import { LK666_CHAT_UNAVAILABLE } from "./lk666-chat.mjs";
+import { LK666_CHAT_UNAVAILABLE, lqtDirectKey } from "./lk666-chat.mjs";
 import { routeLk666Chat } from "./lk666-route.mjs";
 
 const AUTO = new Set(["", "lingqitu-us"]);
@@ -64,10 +65,10 @@ function failure(status) {
 }
 
 /** The router input for one harness chat body. Auto-route names no model. */
-export function harnessRouteInput(body) {
+export function harnessRouteInput(body, env = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { problem: "messages" };
   const model = typeof body.model === "string" ? body.model.trim() : "";
-  const manual = companyCatalogId(model);
+  const manual = selectableModels(env)?.find(row => row.id === model)?.id || companyCatalogId(model);
   if (model && !AUTO.has(model) && !manual) return { problem: "model" };
   if (!Array.isArray(body.messages) || !body.messages.length) return { problem: "messages" };
   const input = { messages: body.messages, maxTokens: HARNESS_MAX_TOKENS };
@@ -121,10 +122,16 @@ function harnessCompletion(result, { stream, model, published = "" }) {
 }
 
 /** One harness chat call. The reply is a chat completion the runtime already parses. */
-export async function domesticHarnessCall(body, env = process.env, fetchImpl = fetch, signal, onFrame) {
-  const input = harnessRouteInput(body);
+export async function domesticHarnessCall(body, env = process.env, fetchImpl = fetch, signal, onFrame, botId) {
+  const input = harnessRouteInput(body, env);
   if (input.problem) return failure(400);
-  const model = companyCatalogId(body?.model);
+  input.purpose = "desktop";
+  input.botId = botId;
+  if (lqtDirectKey(env, input) !== null) {
+    input.maxTokens = Math.min(input.maxTokens, 4096);
+    if (body.tool_choice !== undefined) input.toolChoice = body.tool_choice;
+  }
+  const model = input.model;
   let published = "";
   const live = input.stream === true && typeof onFrame === "function";
   const result = await routeLk666Chat(input, env, fetchImpl, signal, live ? (text) => {
@@ -155,7 +162,7 @@ function actionOf(result) {
 }
 
 /** One screenshot decision. The picture is a jpeg data URI on the domestic messages path. */
-export async function domesticComputerAction(step, env = process.env, fetchImpl = fetch) {
+export async function domesticComputerAction(step, env = process.env, fetchImpl = fetch, signal, botId) {
   const instruction = typeof step?.instruction === "string" ? step.instruction.trim() : "";
   const image = typeof step?.image === "string" ? step.image.trim() : "";
   if (!instruction || instruction.length > MAX_INSTRUCTION_CHARS) return null;
@@ -170,9 +177,10 @@ export async function domesticComputerAction(step, env = process.env, fetchImpl 
         { type: "image_url", image_url: { url: `data:image/jpeg;base64,${image}` } },
       ],
     }],
+    purpose: "screen", botId,
     tools: [COMPUTER_TOOL],
     maxTokens: 1024,
-  }, env, fetchImpl);
+  }, env, fetchImpl, signal);
   if (result?.ok !== true) return null;
   return actionOf(result);
 }

@@ -17,6 +17,9 @@
  * `lk666ChatOrigin` selects. `lk666PublicChatOrigins` is the list a later
  * router can walk. */
 
+import { directConfig, lqtDirectKey } from "./model-gateway/registry.mjs";
+export { lqtDirectKey };
+import { metered } from "./model-gateway/usage.mjs";
 import { readChatStream } from "./chat-stream.mjs";
 import { LK666_CHAT_ORIGINS, lk666ChatOrigin, lk666Key, redactLk666Secret } from "./lk666.mjs";
 
@@ -106,6 +109,10 @@ function toolCallOf(call) {
   if (typeof id !== "string" || !id || id.length > 256) return null;
   if (typeof name !== "string" || !TOOL_NAME.test(name)) return null;
   if (typeof args !== "string" || args.length > 256_000) return null;
+  try {
+    const parsed = JSON.parse(args);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  } catch { return null; }
   return { id, type: "function", function: { name, arguments: args } };
 }
 
@@ -189,11 +196,7 @@ function anthropicDialogue(messages) {
     if (row.role === "assistant" && row.tool_calls?.length) {
       const blocks = asBlocks(row.content);
       for (const call of row.tool_calls) {
-        let input = {};
-        try {
-          const parsed = JSON.parse(call.function.arguments || "{}");
-          input = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-        } catch { input = {}; }
+        const input = JSON.parse(call.function.arguments);
         blocks.push({ type: "tool_use", id: call.id, name: call.function.name, input });
       }
       push("assistant", blocks);
@@ -232,6 +235,11 @@ function toolChoiceOf(input, protocol) {
   const choice = input?.toolChoice !== undefined ? input.toolChoice : input?.tool_choice;
   if (choice === undefined) return undefined;
   if (protocol === "anthropic") {
+    if (choice === "auto" || choice === "none") return { type: choice };
+    if (choice === "required") return { type: "any" };
+    if (choice?.type === "function" && typeof choice.function?.name === "string" && TOOL_NAME.test(choice.function.name)) {
+      return { type: "tool", name: choice.function.name };
+    }
     if (choice?.type === "auto" || choice?.type === "any") return { type: choice.type };
     if (choice?.type === "tool" && typeof choice.name === "string" && TOOL_NAME.test(choice.name)) return { type: "tool", name: choice.name };
     return null;
@@ -311,6 +319,8 @@ function extrasOf(input, protocol) {
   if (tools === null) return null;
   const toolChoice = toolChoiceOf(input, protocol);
   if (toolChoice === null) return null;
+  const required = toolChoice?.type === "function" ? toolChoice.function.name : toolChoice?.name;
+  if (required !== undefined && !tools?.some(tool => (tool.function?.name ?? tool.name) === required)) return null;
   return { tools, toolChoice, stream: input?.stream === true };
 }
 
@@ -486,16 +496,18 @@ function streamParts(protocol, raw) {
       if (event.delta?.type === "input_json_delta" && typeof event.delta.partial_json === "string" && block) block.inputJson += event.delta.partial_json;
     }
   }
+  let invalidTool = false;
   const toolCalls = [...blocks.values()].flatMap((block) => {
     if (block.type !== "tool_use") return [];
     let input = block.input ?? {};
     if (block.inputJson) {
-      try { input = JSON.parse(block.inputJson); } catch { input = {}; }
+      try { input = JSON.parse(block.inputJson); } catch { input = null; }
+      if (!input || typeof input !== "object" || Array.isArray(input)) { invalidTool = true; return []; }
     }
     const call = callRow(block.id, block.name, input);
     return call ? [call] : [];
   });
-  return { text, toolCalls };
+  return invalidTool ? { text: "", toolCalls: [] } : { text, toolCalls };
 }
 
 function answered(parts) {
@@ -506,8 +518,53 @@ function answered(parts) {
  * A redirect is an error so the company key is not repeated at another host.
  * `stream: true` is parsed from SSE. A JSON body is still accepted. */
 export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch, signal, onDelta) {
-  const request = lk666ChatRequest(input, env);
+  return sendPrepared(lk666ChatRequest(input, env), chatKey(env), fetchImpl, signal, onDelta);
+}
+
+export async function sendLqtDirect(input, env, fetchImpl, signal, onDelta) {
+  const key = lqtDirectKey(env, input);
+  if (!key) return unavailable("direct_config");
+  const config = directConfig(env, input, true);
+  const deepseek = config.provider === "deepseek";
+  const model = input?.model || config.model;
+  if (model !== config.model) return unavailable("model");
+  const protocol = input?.protocol || (deepseek ? "openai" : config.provider);
+  if (deepseek ? !["openai", "anthropic"].includes(protocol) : protocol !== config.provider) return unavailable("protocol");
+  const maxTokens = input?.maxTokens === undefined ? 2048 : maxTokensOf(input.maxTokens);
+  if (!maxTokens || maxTokens > 4096) return unavailable("maxTokens");
+  const messages = messagesOf(input);
+  const images = messages?.some(row => Array.isArray(row.content) && row.content.some(part => part.type === "image_url"));
+  const caps = config.capabilities;
+  if (input.response_format !== undefined || input.responseFormat !== undefined || input.temperature !== undefined
+      || (images && (deepseek || caps?.images !== true)) || (input.tools?.length && caps?.tools === false)
+      || (input.stream && caps?.streaming === false)) return unavailable("unsupported_capability");
+  const built = bodyFor(protocol, model, { ...input, maxTokens }, messages);
+  if (!built?.body) return unavailable("messages");
+  const headers = headersFor(protocol, key);
+  const body = built.body;
+  let url;
+  if (config.provider === "openai") {
+    url = "https://api.openai.com/v1/chat/completions";
+    body.max_completion_tokens = maxTokens;
+    if (body.stream) body.stream_options = { include_usage: true };
+  } else if (config.provider === "anthropic") {
+    url = "https://api.anthropic.com/v1/messages";
+    delete headers.authorization;
+  } else {
+    url = protocol === "openai"
+      ? "https://api.deepseek.com/chat/completions"
+      : "https://api.deepseek.com/anthropic/v1/messages";
+    body.max_tokens = maxTokens;
+  }
+  if (Buffer.byteLength(JSON.stringify(body)) > 524288) return unavailable("messages");
+  const result = await metered(config, protocol, env, signal, (observe, received) =>
+    sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal, onDelta, observe, received));
+  return result.ok ? { ...result, model, provider: config.provider } : result;
+}
+
+async function sendPrepared(request, key, fetchImpl, signal, onDelta, observe, received) {
   if (request.problem) return unavailable(request.problem);
+  if (signal?.aborted) return unavailable("cancelled");
   let response;
   const timeout = AbortSignal.timeout(120_000);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -522,22 +579,34 @@ export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch,
   } catch {
     return unavailable("network");
   }
+  received?.(response?.headers);
   if (!response || response.ok !== true) return unavailable("upstream", response?.status);
   let raw;
   const incremental = request.body?.stream === true && typeof onDelta === "function" && response.body?.getReader && /^text\/event-stream(?:\s*;|\s*$)/i.test(response.headers?.get("content-type") ?? "");
   try {
-    raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: chatKey(env), onDelta, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
+    raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: key, onDelta, onEvent: observe, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
   } catch { return unavailable("upstream", response.status); }
-  if (typeof raw !== "string" || raw.length > 8_000_000) return unavailable("upstream", response.status);
+  if (stop.aborted || typeof raw !== "string" || raw.length > 8_000_000) return unavailable("upstream", response.status);
   const streamed = request.body?.stream === true && /^(?:event:|data:)/.test(raw.trim());
   let parts;
-  if (streamed) parts = streamParts(request.protocol, raw);
+  if (streamed) {
+    try { if (observe && !incremental) sseEvents(raw).forEach(observe); }
+    catch { return unavailable("upstream"); }
+    parts = streamParts(request.protocol, raw);
+  }
   else {
     let parsed;
     try { parsed = JSON.parse(raw); } catch { return unavailable("upstream", response.status); }
+    try { observe?.(parsed); } catch { return unavailable("upstream"); }
     parts = replyParts(request.protocol, parsed);
   }
-  const safe = redactLk666Secret(parts, chatKey(env));
+  for (const call of parts?.toolCalls ?? []) {
+    try {
+      const args = JSON.parse(call.arguments);
+      if (!args || typeof args !== "object" || Array.isArray(args)) return unavailable("tool_arguments");
+    } catch { return unavailable("tool_arguments"); }
+  }
+  const safe = redactLk666Secret(parts, key);
   if (!safe || typeof safe !== "object" || !answered(safe)) return unavailable("reply", response.status);
   return {
     ok: true,

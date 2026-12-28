@@ -22,6 +22,7 @@ export function deleteShenzhenAccount(tables, userId, deletedAt = Date.now()) {
   if (tables.conversations) {
     for (const [key, row] of tables.conversations) if (row.userId === userId) tables.conversations.delete(key);
   }
+  for (const [key, row] of tables.modelUsage ?? []) if (row.userId === userId) tables.modelUsage.delete(key);
   forgetOrchestration(tables, userId, deletedAt);
   forgetCoreAgent(tables, userId, deletedAt);
   for (const row of tables.feedback.values()) if (row.userId === userId) delete row.userId;
