@@ -114,7 +114,7 @@ describe("the anchored menu in a document", () => {
     const menu = sheet()!;
     expect(menu.parentElement).toBe(document.body);
     expect(menu.style.position).toBe("fixed");
-    expect(menu.style.minWidth).toBe(`${MENU_MIN_WIDTH}px`);
+    expect(menu.style.minWidth).toBe(`min(${MENU_MIN_WIDTH}px, calc(100vw - 16px))`);
     expect(menu.getAttribute("role")).toBe("menu");
     expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(1);
     expect(menu.textContent).toContain("Pro");

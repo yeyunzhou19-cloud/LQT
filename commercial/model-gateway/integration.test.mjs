@@ -7,15 +7,19 @@ import { join } from "node:path";
 import { keySettings } from "../keys.mjs";
 import { generateCorePlan } from "../core-planner.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
-import { domesticHarnessCall } from "../lk666-desktop.mjs";
+import { domesticComputerAction, domesticHarnessCall } from "../lk666-desktop.mjs";
+import { lk666Key } from "../lk666.mjs";
 import { companyConverse } from "../hosted-converse.mjs";
 import { credit, handleDomesticChat, loadPayState, savePayState, handlePay, handlePayRequest, startPayServer } from "../pay/server.mjs";
 import { continueDomesticThread } from "../../site/public/app/client.js";
 
 const models = [
-  { id: "gpt-fixture", provider: "openai", keys: ["LQT_OPENAI_API_KEY_A", "LQT_OPENAI_API_KEY_B"] },
-  { id: "claude-fixture", provider: "anthropic" },
-  { id: "deepseek-flash", provider: "deepseek" },
+  { id: "gpt-fixture", provider: "openai", keys: ["LQT_OPENAI_API_KEY_A", "LQT_OPENAI_API_KEY_B"],
+    capabilities: { streaming: true, tools: true, images: true } },
+  { id: "claude-fixture", provider: "anthropic",
+    capabilities: { streaming: true, tools: true, images: true } },
+  { id: "deepseek-flash", provider: "deepseek",
+    capabilities: { streaming: true, tools: true, images: false } },
 ].map(row => ({ ...row, enabled: true, approved: true, selectable: row.provider !== "deepseek" }));
 function settings(overrides = {}) {
   return {
@@ -23,7 +27,7 @@ function settings(overrides = {}) {
     LQT_ANTHROPIC_API_KEY: "fake-anthropic", LQT_DEEPSEEK_API_KEY: "fake-deepseek",
     LQT_GATEWAY_ONLY: "1",
     LQT_MODEL_REGISTRY: JSON.stringify({
-      version: 1, defaultModel: models[0].id, models, bots: { writer: models[2].id },
+      version: 1, defaultModel: models[0].id, models, bots: { writer: models[0].id },
       routes: { planner: models[1].id, hosted: models[2].id }, ...overrides,
     }),
   };
@@ -48,7 +52,7 @@ test("one process routes planning, hosted work and a named Bot without a legacy 
   assert.equal((await generateCorePlan({ sourceText: "准备上线", env, fetchImpl: send })).kind, "clarification");
   assert.deepEqual(await companyConverse(env, send)({ brief: "research" }), { text: "done" });
   assert.ok((await domesticHarnessCall({ messages }, env, send, undefined, undefined, "writer")).ok);
-  assert.deepEqual(seen.map(row => row[0]), ["api.openai.com", "api.openai.com", "api.anthropic.com", "api.deepseek.com", "api.deepseek.com"]);
+  assert.deepEqual(seen.map(row => row[0]), ["api.openai.com", "api.openai.com", "api.anthropic.com", "api.deepseek.com", "api.openai.com"]);
   assert.equal(seen[2][1], env.LQT_ANTHROPIC_API_KEY);
   env.LQT_ANTHROPIC_API_KEY = "rotated-secret";
   await routeLk666Chat({ model: "claude-fixture", messages }, env, send);
@@ -220,11 +224,73 @@ test("restoring a pre-response snapshot releases the hold and never resends an u
 test("offline preflight rejects missing lock, invalid route or revoked key without printing secrets", () => {
   assert.deepEqual(checkGateway(settings()), { ok: true, issues: [], selectable: 2 });
   for (const env of [settings({ bots: { writer: "private-unknown" } }), { ...settings(), LQT_GATEWAY_ONLY: undefined },
-    { ...settings(), LQT_MODEL_DAILY: "0" }, { ...settings(), LQT_ANTHROPIC_API_KEY: "" }]) {
+    { ...settings(), LQT_MODEL_DAILY: "0" }, { ...settings(), LQT_ANTHROPIC_API_KEY: "" },
+    { ...settings(), LQT_MODEL_REGISTRY: "{" }]) {
     const check = checkGateway(env);
     assert.equal(check.ok, false);
     assert.doesNotMatch(JSON.stringify(check), /fake-|private-|API_KEY/);
   }
+  assert.ok(checkGateway({ ...settings(), LQT_MODEL_REGISTRY: "{" }).issues.includes("invalid_json"));
+});
+
+test("preflight rejects a screen or desktop assignment whose model cannot see images or call tools", async () => {
+  const incapable = models.map(row => row.id === "gpt-fixture"
+    ? { ...row, capabilities: { streaming: true, tools: false, images: false } } : row);
+  const env = settings({ models: incapable, routes: { planner: models[1].id, hosted: models[2].id, screen: "gpt-fixture", desktop: "gpt-fixture" } });
+  const check = checkGateway(env);
+  assert.equal(check.ok, false);
+  assert.ok(check.issues.includes("unsupported_capability"));
+  let calls = 0;
+  const send = async () => { calls++; return Response.json({ choices: [{ message: { content: "no" } }] }); };
+  const runtime = await domesticComputerAction({ instruction: "look", image: "aaa", width: 8, height: 8 }, env, send);
+  assert.equal(runtime, null);
+  assert.equal(calls, 0);
+  const deepseekScreen = settings({ routes: { planner: models[1].id, hosted: models[2].id, screen: models[2].id } });
+  assert.ok(checkGateway(deepseekScreen).issues.includes("unsupported_capability"));
+});
+
+test("an interrupted chat stays interrupted and a later requestId can use remaining quota", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "lqt-recovery-next-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "pay.json");
+  const now = Date.now();
+  const email = "recover-next@example.invalid";
+  const mail = handlePay("POST", "/api/auth/email-code", { email, purpose: "register" }, "", now, { mail: true });
+  const code = mail.mail.text.match(/验证码：(\d{6})/)[1];
+  const { user, token } = handlePay("POST", "/api/auth/register", { email, code, agreed: true, password: "fixture-only" }, "", now).body;
+  credit(user.id, 2);
+  const auth = "Bearer " + token;
+  let calls = 0;
+  const chat = (requestId) => handleDomesticChat("POST", "/api/chat", { message: "hi", requestId }, auth, now, {
+    env: settings(), persist: () => savePayState(file),
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({ choices: [{ message: { content: "ok" } }] });
+    },
+  });
+  assert.equal((await chat("first")).status, 200);
+  loadPayState(file);
+  assert.equal((await chat("first")).body.reason, "interrupted");
+  assert.equal(calls, 1);
+  assert.equal((await chat("second")).status, 200);
+  assert.equal(calls, 2);
+});
+
+test("the gateway lock keeps chat off the legacy key and leaves video on the old channel", async () => {
+  const locked = { ...settings(), LK666_API_KEY: "legacy-fixture", LINGQITU_LK666_KEY: "legacy-fixture" };
+  assert.equal(lk666Key(locked), "");
+  assert.equal(lk666Key({ LK666_API_KEY: "legacy-fixture" }), "legacy-fixture");
+  const video = readFileSync(new URL("../domestic-video.mjs", import.meta.url), "utf8");
+  assert.match(video, /lk666Key/);
+  assert.doesNotMatch(video, /lqtDirectKey|LQT_MODEL_REGISTRY|api\.openai\.com\/v1\/chat/);
+  let chats = 0;
+  const send = async (url) => {
+    chats++;
+    assert.equal(new URL(url).host, "api.openai.com");
+    return Response.json({ choices: [{ message: { content: "locked" } }] });
+  };
+  assert.equal((await routeLk666Chat({ messages }, locked, send)).ok, true);
+  assert.equal(chats, 1);
 });
 
 for (const model of models) {

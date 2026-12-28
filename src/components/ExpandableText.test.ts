@@ -11,6 +11,12 @@ describe("expandable question text", () => {
     expect(expandableTextIsLong("x".repeat(EXPANDABLE_TEXT_LIMIT + 1))).toBe(true);
   });
 
+  it("offers expansion for explicit lines beyond the four-line clamp", () => {
+    expect(expandableTextIsLong("a\nb\nc\nd")).toBe(false);
+    expect(expandableTextIsLong("a\nb\nc\nd\ne")).toBe(true);
+    expect(expandableTextIsLong("a\nb\nc\nd\ne\nf")).toBe(true);
+  });
+
   it("clamps only while collapsed", () => {
     expect(expandableTextClass(false)).toContain("line-clamp-4");
     const open = expandableTextClass(true);

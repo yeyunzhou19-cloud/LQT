@@ -1,5 +1,37 @@
 import { pathToFileURL } from "node:url";
-import { lqtDirectKey, selectableModels } from "./registry.mjs";
+import { directConfig, lqtDirectKey, selectableModels } from "./registry.mjs";
+
+const ROUTE_NAMES = ["chat", "desktop", "screen", "hosted", "planner"];
+
+function capabilitiesOf(env, id) {
+  return directConfig(env, { model: id });
+}
+
+function missingNeeds(env, id, needs) {
+  const config = capabilitiesOf(env, id);
+  const caps = config?.capabilities;
+  if (needs.includes("images") && (config?.provider === "deepseek" || caps?.images !== true)) return true;
+  if (needs.includes("tools") && caps?.tools !== true) return true;
+  return false;
+}
+
+function assignedNeeds(spec) {
+  const needs = new Map();
+  const add = (id, names) => {
+    if (!id) return;
+    const current = needs.get(id) ?? new Set();
+    for (const name of names) current.add(name);
+    needs.set(id, current);
+  };
+  const screenId = spec.routes?.screen || spec.defaultModel;
+  const desktopId = spec.routes?.desktop || spec.defaultModel;
+  add(screenId, ["images", "tools"]);
+  add(desktopId, ["tools"]);
+  if (spec.bots && typeof spec.bots === "object" && !Array.isArray(spec.bots)) {
+    for (const id of Object.values(spec.bots)) add(id, ["images", "tools"]);
+  }
+  return needs;
+}
 
 // Offline checks return only counts and fixed diagnostic codes, never environment values.
 export function checkGateway(env) {
@@ -22,11 +54,16 @@ export function checkGateway(env) {
         if (map === undefined) continue;
         if (!map || typeof map !== "object" || Array.isArray(map)) { issues.add("invalid_routes"); continue; }
         for (const [name, id] of Object.entries(map)) {
-          if (!name || (key === "routes" && !["chat", "desktop", "screen", "hosted", "planner"].includes(name))
+          if (!name || (key === "routes" && !ROUTE_NAMES.includes(name))
               || !id || !lqtDirectKey(env, { model: id })) issues.add("invalid_route");
         }
       }
       if (!spec.defaultModel || !lqtDirectKey(env, { model: spec.defaultModel })) issues.add("invalid_default");
+      else {
+        for (const [id, names] of assignedNeeds(spec)) {
+          if (lqtDirectKey(env, { model: id }) && missingNeeds(env, id, [...names])) issues.add("unsupported_capability");
+        }
+      }
     }
   } else if (!["openai", "anthropic"].includes(env.LQT_DIRECT_PROVIDER)) {
     issues.add("use_approved_registry");

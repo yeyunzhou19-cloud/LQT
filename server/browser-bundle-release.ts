@@ -11,6 +11,13 @@ export const CHROME_VERSION = "153.0.8010.47";
 export const SUPPORTED_BROWSER_TARGETS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"] as const;
 export type BrowserBundleTarget = typeof SUPPORTED_BROWSER_TARGETS[number];
 
+/** GitHub release of the same pinned Windows vendor bytes. Packaging fetches
+ * this host because `downloads.vgyryo.com` presents an Aliyun OSS certificate
+ * whose names do not include that host (Node 24 / OpenSSL 3). Installed
+ * clients still resolve `LINGQITU_DOWNLOADS_ORIGIN`. */
+export const WINDOWS_VENDOR_ENGINE_PACKAGING_URL =
+  "https://github.com/milind-soni/OpenMausBot/releases/download/browser-engine-v0.36.0-omb.1/agent-browser-win32-x64-0.36.0-omb.1.exe";
+
 const CHROME_ASSETS = {
   "darwin-arm64": { platform: "mac-arm64", bytes: 98668949, sha256: "6d28839675b6f22dbd7ba8775dbdabcae7a5be37b482380b27b12f05b748b955", executableSha256: "111ee425ea5b0a01dcb19fda16452a9be0319749cba374b1c987d2437d8dcedb" },
   "darwin-x64": { platform: "mac-x64", bytes: 103712919, sha256: "aa178547f9751fbcf413e0f57915ddb72e83064d4d1c4a29dc1719b169f9cc2f", executableSha256: "33452695b1b6f18db2f796a422eca69b69ca8aacce36d1ff8c6f5d69eac1a635" },
@@ -32,7 +39,7 @@ export function browserBundleSpec(target: string) {
     engine: {
       version: agentBrowserReleaseVersion(engine),
       asset: engine.asset,
-      url: agentBrowserReleaseUrl(engine),
+      url: target === "win32-x64" ? WINDOWS_VENDOR_ENGINE_PACKAGING_URL : agentBrowserReleaseUrl(engine),
       bytes: engine.bytes,
       sha256: engine.sha256,
       executable: `agent-browser${suffix}`,

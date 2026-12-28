@@ -120,9 +120,9 @@
 
 **【当前代码实现（已核对）】** `commercial/pay/server.mjs` 有 `const PAYMENTS_OPEN = false`。多个测试断言这个常量仍是 false。本次没有改它，也没有核对支付服务是否在别处打开。
 
-**【当前代码实现（已核对）】** `package.json` 的 `version` 是 `0.1.152`，由提交 `87743cb` 于 2026-11-11 写入。`site/index.html` 写「版本 0.1.151」，下载链接是 `https://downloads.vgyryo.com/desktop/lingqitu-0.1.151-setup.exe`。
+**【当前代码实现（已核对）】** `package.json` 的 `version` 是 `0.1.152`，由提交 `87743cb` 于 2026-11-11 写入。仓库内 `site/index.html` 与 `site/help/index.html` 的版本引用已对齐到 `0.1.152`。该候选安装包尚未发布，页面不提供大小或 SHA256，也不声称已签名。官网未部署。
 
-**【待确认】** 简报记录的公开安装包版本是 0.1.151，与站点 HTML 一致，与 `package.json` 不一致。本次没有下载该安装包，不知道文件服务器上的字节是哪一版。未合并的 #41 与 #49 还把链接写成 `https://vgyryo.com/packages/lingqitu-0.1.151-setup.exe`。站点 HTML 与那两个 PR 的 URL 也不相同。
+**【待确认】** 公开下载地址上的安装包字节仍未在本轮下载核对。仓库内页面指向 `https://vgyryo.com/packages/lingqitu-0.1.152-setup.exe`，这不等于该文件已经发布。
 
 ## 未能核对的事项
 
