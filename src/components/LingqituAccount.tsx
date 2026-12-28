@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { LogOut } from "lucide-react";
+import { Eye, EyeOff, LogOut } from "lucide-react";
 import { useBottomFollowResize, BOTTOM_FOLLOW_THRESHOLD } from "@/lib/bottom-follow";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { JumpToLatestButton } from "./JumpToLatestButton";
@@ -16,7 +16,7 @@ import {
   type LingqituPackage,
   type LingqituQuota,
 } from "../../shared/lingqitu-service";
-import { cn } from "@/lib/cn";
+import "./LingqituGate.css";
 import { t } from "@/lib/i18n";
 import {
   completeLingqituChat,
@@ -125,18 +125,7 @@ export function LingqituSessionGate({ children }: { children: ReactNode }) {
   return <LingqituGate onSession={(next) => { rememberLingqituSession(next); setToken(next); }} />;
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="mt-4 block text-[13px] font-medium text-ink">
-      {label}
-      {children}
-    </label>
-  );
-}
-
-const boxClass = "rounded-xl border border-hairline bg-inset px-3 py-2.5 text-[15px] text-ink outline-none focus:border-focus";
-const inputClass = `mt-1.5 w-full ${boxClass}`;
-const linkClass = "text-accent-text underline-offset-2 hover:underline";
+const linkClass = "gate-link";
 
 /** https://vgyryo.com/app/ signs in with email and password only. Phone + code is the local sidecar, not a production contract. */
 const PHONE_ON_SIDECAR = import.meta.env.DEV;
@@ -146,7 +135,7 @@ const RESEND_SECONDS = 60;
 type EmailStage = "register" | "login" | "reset";
 
 const SUBMIT_PATH: Record<EmailStage, string> = { register: "/api/auth/register", login: "/api/auth/login", reset: "/api/auth/reset" };
-const SUBMIT_LABEL: Record<EmailStage, Parameters<typeof t>[0]> = { register: "lingqitu.gate.register", login: "lingqitu.gate.login", reset: "lingqitu.gate.resetSubmit" };
+const SUBMIT_LABEL: Record<EmailStage, Parameters<typeof t>[0]> = { register: "lingqitu.gate.freeRegister", login: "lingqitu.gate.login", reset: "lingqitu.gate.resetSubmit" };
 
 function useCountdown(): [number, () => void] {
   const [left, setLeft] = useState(0);
@@ -158,28 +147,6 @@ function useCountdown(): [number, () => void] {
   return [left, () => setLeft(RESEND_SECONDS)];
 }
 
-function StageTabs({ stage, onPick }: { stage: EmailStage; onPick: (next: EmailStage) => void }) {
-  return (
-    <div role="tablist" aria-label={t("lingqitu.gate.tabs")} className="mt-6 grid grid-cols-2 gap-1 rounded-full bg-inset p-1">
-      {(["login", "register"] as const).map((id) => (
-        <button
-          key={id}
-          type="button"
-          role="tab"
-          aria-selected={stage === id}
-          onClick={() => onPick(id)}
-          className={cn(
-            "rounded-full py-1.5 text-[14px] transition-colors",
-            stage === id ? "bg-accent font-medium text-accent-ink" : "text-ink-secondary hover:text-ink",
-          )}
-        >
-          {t(id === "login" ? "lingqitu.gate.login" : "lingqitu.gate.register")}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function LingqituGate({ onSession }: { onSession: (token: string) => void }) {
   const remembered = readLingqituEmail();
   const [mode, setMode] = useState<"email" | "phone">("email");
@@ -187,6 +154,8 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [sending, setSending] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [stage, setStage] = useState<EmailStage>(remembered ? "login" : "register");
   const [note, setNote] = useState("");
@@ -195,6 +164,7 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   const [resendIn, startCountdown] = useCountdown();
 
   const goTo = (next: EmailStage) => {
+    setVisible(false);
     setStage(next);
     setCode("");
     setNote("");
@@ -204,8 +174,10 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   const sendCode = async () => {
     setNote("");
     setSent("");
-    if (stage === "login") return;
+    if (stage === "login" || sending || resendIn) return;
+    setSending(true);
     const result = await post("/api/auth/email-code", { email, purpose: stage }).catch(() => null);
+    setSending(false);
     if (result?.ok) {
       setSent(t("lingqitu.gate.codeSent"));
       startCountdown();
@@ -238,74 +210,97 @@ export function LingqituGate({ onSession }: { onSession: (token: string) => void
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-app px-4 py-10 text-ink">
-      <form onSubmit={(event) => void submit(event)} className="w-full max-w-[400px] rounded-3xl border border-hairline/60 bg-card p-7">
-        <img src="/app-icon-512.png" alt="" width={64} height={64} className="mx-auto size-16 rounded-full" />
-        <h1 className="mt-3 text-center text-[24px] font-semibold">{t("lingqitu.gate.title")}</h1>
-        <p className="mt-1.5 text-center text-[14px] leading-relaxed text-ink-secondary">{t("lingqitu.gate.lead")}</p>
-        {PHONE_ON_SIDECAR && (
-          <div className="mt-4 flex justify-center gap-2">
-            <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("email")}>{t("lingqitu.gate.emailMode")}</button>
-            <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("phone")}>{t("lingqitu.gate.phoneMode")}</button>
-          </div>
-        )}
-        {mode === "email" ? (
-          <>
-            {stage === "reset"
-              ? <h2 className="mt-6 text-[16px] font-semibold">{t("lingqitu.gate.resetTitle")}</h2>
-              : <StageTabs stage={stage} onPick={goTo} />}
-            <Field label={t("lingqitu.gate.email")}>
-              <input className={inputClass} type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
-            </Field>
-            {stage !== "login" && (
-              <Field label={t("lingqitu.gate.emailCode")}>
-                <span className="mt-1.5 flex gap-2">
-                  <input className={`${boxClass} min-w-0 flex-1`} inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value)} />
-                  <button type="button" disabled={resendIn > 0 || !email.includes("@")} className="ui-button ui-button-md shrink-0 rounded-xl px-3 disabled:opacity-50" onClick={() => void sendCode()}>
-                    {resendIn > 0 ? t("lingqitu.gate.resendIn", { seconds: String(resendIn) }) : t("lingqitu.gate.sendCode")}
-                  </button>
-                </span>
-              </Field>
-            )}
-            <Field label={stage === "login" ? t("lingqitu.gate.password") : t("lingqitu.gate.newPassword")}>
-              <input className={inputClass} type="password" autoComplete={stage === "login" ? "current-password" : "new-password"} minLength={stage === "login" ? undefined : 8} required value={password} onChange={(event) => setPassword(event.target.value)} />
-            </Field>
-            {sent && <p role="status" className="mt-2 text-[13px] text-ink-secondary">{sent}</p>}
-            {stage === "register" && (
-              <label className="mt-4 flex items-start gap-2.5 text-[13px] leading-relaxed text-ink-secondary">
-                <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
-                <span>
-                  {t("lingqitu.gate.agreeBefore")}
-                  <a className={linkClass} href={LINGQITU_TERMS_URL} target="_blank" rel="noreferrer">{t("lingqitu.gate.terms")}</a>
-                  {t("lingqitu.gate.agreeAnd")}
-                  <a className={linkClass} href={LINGQITU_PRIVACY_URL} target="_blank" rel="noreferrer">{t("lingqitu.gate.privacy")}</a>
-                  {t("lingqitu.gate.agreeAfter")}
-                </span>
-              </label>
-            )}
-          </>
-        ) : (
-          <>
-            <Field label={t("lingqitu.gate.phone")}>
-              <input className={inputClass} inputMode="numeric" pattern="1\d{10}" required value={phone} onChange={(event) => setPhone(event.target.value)} />
-            </Field>
-            <Field label={t("lingqitu.gate.code")}>
-              <input className={inputClass} inputMode="numeric" pattern="\d{6}" required value={code} onChange={(event) => setCode(event.target.value)} />
-            </Field>
-          </>
-        )}
-        <button type="submit" disabled={busy} className="ui-button ui-button-lg ui-button-primary mt-5 w-full rounded-full text-[15px] disabled:opacity-60">
-          {mode === "phone" ? t("lingqitu.gate.phoneLogin") : t(SUBMIT_LABEL[stage])}
-        </button>
-        {note && <p role="alert" className="mt-3 text-center text-[13px] text-danger">{note}</p>}
-        {mode === "email" && (
-          <div className="mt-4 flex justify-center text-[13px]">
-            {stage === "login" && <button type="button" className={linkClass} onClick={() => goTo("reset")}>{t("lingqitu.gate.forgot")}</button>}
-            {stage === "reset" && <button type="button" className={linkClass} onClick={() => goTo("login")}>{t("lingqitu.gate.backToLogin")}</button>}
-            {stage === "register" && <span className="text-ink-tertiary">{t("lingqitu.gate.free")}</span>}
-          </div>
-        )}
-      </form>
+    <main className="lqt-gate">
+      <aside className="gate-landscape">
+        <div className="gate-brand">
+          <img src="/app-icon-512.png" alt="" width={44} height={44} />
+          {t("lingqitu.gate.title")}
+        </div>
+        <div className="gate-intro">
+          <p>{t("lingqitu.gate.headline")}</p>
+          <p>{t("lingqitu.gate.description")}</p>
+        </div>
+      </aside>
+      <div className="gate-panel">
+        <form onSubmit={(event) => void submit(event)} aria-labelledby="gate-heading">
+          <h1 id="gate-heading">{mode === "phone" ? t("lingqitu.gate.phoneLogin")
+            : stage === "register" ? t("lingqitu.gate.create")
+            : stage === "reset" ? t("lingqitu.gate.resetTitle") : t("lingqitu.gate.welcome")}</h1>
+          {mode === "email" && stage !== "reset" && (
+            <p className="gate-switch">
+              {t(stage === "register" ? "lingqitu.gate.hasAccount" : "lingqitu.gate.noAccount")}{" "}
+              <button type="button" className={linkClass} disabled={busy || sending}
+                onClick={() => goTo(stage === "register" ? "login" : "register")}>
+                {t(stage === "register" ? "lingqitu.gate.signIn" : "lingqitu.gate.freeRegister")}
+              </button>
+            </p>
+          )}
+          {PHONE_ON_SIDECAR && (
+            <div className="mt-4 flex justify-center gap-2">
+              <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("email")}>{t("lingqitu.gate.emailMode")}</button>
+              <button type="button" className="rounded-full bg-raised px-3 py-1 text-[13px]" onClick={() => setMode("phone")}>{t("lingqitu.gate.phoneMode")}</button>
+            </div>
+          )}
+          {mode === "email" ? (
+            <>
+              <label htmlFor="gate-email">{t("lingqitu.gate.email")}</label>
+              <input id="gate-email" type="email" placeholder={t("lingqitu.gate.emailHint")} autoComplete="username"
+                required value={email} onChange={(event) => setEmail(event.target.value)} />
+              {stage !== "login" && (
+                <>
+                  <label htmlFor="gate-code">{t("lingqitu.gate.codeLabel")}</label>
+                  <div className="gate-control">
+                    <input id="gate-code" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6}
+                      placeholder={t("lingqitu.gate.codeHint")} required value={code} onChange={(event) => setCode(event.target.value)} />
+                    <button type="button" className="gate-send" disabled={busy || sending || resendIn > 0 || !email.includes("@")} onClick={() => void sendCode()}>
+                      {resendIn > 0 ? t("lingqitu.gate.resendIn", { seconds: String(resendIn) }) : t("lingqitu.gate.sendCode")}
+                    </button>
+                  </div>
+                </>
+              )}
+              <label htmlFor="gate-password">{t(stage === "login" ? "lingqitu.gate.password" : "lingqitu.gate.setPassword")}</label>
+              <div className="gate-control">
+                <input id="gate-password" type={visible ? "text" : "password"} autoComplete={stage === "login" ? "current-password" : "new-password"}
+                  placeholder={t(stage === "login" ? "lingqitu.gate.passwordHint" : "lingqitu.gate.minimum")}
+                  minLength={stage === "login" ? undefined : 8} required value={password} onChange={(event) => setPassword(event.target.value)} />
+                <button type="button" className="gate-eye" aria-label={t(visible ? "lingqitu.gate.hide" : "lingqitu.gate.show")} onClick={() => setVisible(!visible)}>
+                  {visible ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
+              </div>
+              {sent && <p role="status" className="mt-2 text-[13px] text-ink-secondary">{sent}</p>}
+              {stage === "register" && (
+                <label className="mt-4 flex items-start gap-2.5 text-[13px] leading-relaxed text-ink-secondary">
+                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
+                  <span>
+                    {t("lingqitu.gate.agreeBefore")}
+                    <a className={linkClass} href={LINGQITU_TERMS_URL} target="_blank" rel="noreferrer">{t("lingqitu.gate.terms")}</a>
+                    {t("lingqitu.gate.agreeAnd")}
+                    <a className={linkClass} href={LINGQITU_PRIVACY_URL} target="_blank" rel="noreferrer">{t("lingqitu.gate.privacy")}</a>
+                    <span className="gate-storage">{t("lingqitu.gate.storage")}</span>
+                  </span>
+                </label>
+              )}
+            </>
+          ) : (
+            <>
+              <label htmlFor="gate-phone">{t("lingqitu.gate.phone")}</label>
+              <input id="gate-phone" inputMode="numeric" pattern="1\d{10}" required value={phone} onChange={(event) => setPhone(event.target.value)} />
+              <label htmlFor="gate-sms">{t("lingqitu.gate.code")}</label>
+              <input id="gate-sms" inputMode="numeric" pattern="\d{6}" required value={code} onChange={(event) => setCode(event.target.value)} />
+            </>
+          )}
+          <button type="submit" disabled={busy || sending} className="gate-submit">
+            {mode === "phone" ? t("lingqitu.gate.phoneLogin") : t(SUBMIT_LABEL[stage])}
+          </button>
+          {note && <p role="alert" className="mt-3 text-center text-[13px] text-danger">{note}</p>}
+          {mode === "email" && stage !== "register" && (
+            <div className="mt-4 flex justify-center text-[13px]">
+              {stage === "login" && <button type="button" className={linkClass} onClick={() => goTo("reset")}>{t("lingqitu.gate.forgot")}</button>}
+              {stage === "reset" && <button type="button" className={linkClass} onClick={() => goTo("login")}>{t("lingqitu.gate.backToLogin")}</button>}
+            </div>
+          )}
+        </form>
+      </div>
     </main>
   );
 }
