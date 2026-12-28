@@ -108,3 +108,11 @@ SQLite 按 UTC 日期和账户原子记录调用尝试。通过校验后先占�
 ## 验证记录
 
 2026-12-28，Node 24.24.0，隔离环境使用本地 HTTP 服务、临时 SQLite 和模拟上游。独立进程另核验健康、模型清单、首次用量为零、数据库权限 0600，随后停止。未连接真实付费服务，未启动完整 LQT 应用。测试摘要见 verification.txt。
+
+### 按供应商明细核对
+
+在受控离线环境执行 `node commercial/model-gateway/report.mjs --statement < comparison.json`。输入包含 Pay 快照 snapshot 和同一范围内的最终费用明细数组 statement。每条记录须提供 provider、requestId（上游请求号）、model、currency 和 micros（整数微货币单位）。此文件含敏感数据，仅供离线核对，禁止上传。
+
+OpenAI 读取 x-request-id，Anthropic 读取 request-id。DeepSeek 仅在实际响应提供 x-request-id 时记录，真实可用性待核实。Pay 用量表只保留按供应商区分的请求号摘要。逐请求账单是否可得取决于实际服务合同和导出能力。汇总账单不可冒充逐请求明细。
+
+仅按唯一请求和一致型号归属费用。summary 标出未匹配、重复、模型差异、估算差异和未完成但已计费的调用。days 按币种分列 statementMicros 与 estimatedMicros，缺少可核实明细的调用计入 unverifiedCalls。客户端额度、原始快照和 actualCost 不变。退出码 0 表示未发现差异，1 表示需检查，2 表示输入无效。

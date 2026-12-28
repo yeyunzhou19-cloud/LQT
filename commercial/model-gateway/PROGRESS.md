@@ -56,3 +56,11 @@ pnpm exec vitest run server/desktop-runtime-turns.test.ts server/core-dispatch.t
 node --test commercial/pay/{server,reconcile}.test.mjs commercial/{quota,alipay,hosted-converse,lk666-chat,lk666-route}.test.mjs commercial/model-gateway/*.test.mjs site/app-pay.test.mjs
 node scripts/run-site-tests.mjs
 ```
+
+## 双 Bot 与供应商账单隔离复验
+
+退款检查点 806b9744ca4b6fe73074f2253e57f07992f4295c。其后扩展现有 commercial/core-decide-capability.test.mjs 的 S7 接力用例。真实 Pay 任务凭证和 handleDesktopModel 依次选择模拟 OpenAI、Anthropic，临时目录写入、读取两份文件，校验绑定用户、任务、Bot、线程、assignment、用量与结构化证据。验证同一凭证重放被拒、两次扣费后停止调度。Runtime 派发、模型回复和工具执行器为测试替身，没有启动真实桌面或使用真实供应商账户。
+
+账单测试验证跨供应商同号、缺号、重复、模型冲突、异常调用仍产生费用等情况。用量日报新增只读 --statement 模式，未收到真实账单，不作实际费用结论。专项 142/142、站点 360/360、桌面与派发 Vitest 31/31 均通过。专项沿用退款补验命令并加入 commercial/core-decide-capability.test.mjs。Oxlint 和 diff 检查通过。摘要见 [verification-settlement.txt](verification-settlement.txt)。
+
+历史运行 52345298883 的 [macOS smokes](https://github.com/yeyunzhou19-cloud/LQT/actions/runs/52345298883/job/161899465003) 因 GitHub 托管运行器容量不足未取得 runner，作业取消。不得将其记作测试成功或代码失败。

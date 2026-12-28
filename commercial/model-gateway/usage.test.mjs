@@ -1,4 +1,4 @@
-import { dailyUsage } from "./report.mjs";
+import { dailyUsage, compareSupplierCosts } from "./report.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { routeLk666Chat } from "../lk666-route.mjs";
@@ -113,4 +113,56 @@ test("UTC report counts a shared task once, separates currencies and preserves u
   assert.equal(a.groups[0].unknownCost, 1);
   assert.equal(a.groups[0].incomplete, 1);
   assert.deepEqual(a.groups[0].estimatedMicros, { USD: 11, CNY: 17 });
+});
+
+test("supplier statements separate identical request IDs by provider and account for failed calls", async () => {
+  const ledger = new Map();
+  const requestId = "vendor-private-123";
+  await call(ledger, setup("openai"), async () => {
+    const response = await json();
+    response.headers.set("x-request-id", requestId);
+    return response;
+  });
+  await call(ledger, setup("anthropic"), async () => new Response(null, { status: 503, headers: { "request-id": requestId } }));
+  const snapshot = { modelUsage: [...ledger], tasks: [] };
+  const previous = structuredClone(snapshot);
+  const lines = [
+    { provider: "openai", model: "gpt-fixture", requestId, micros: 20, currency: "USD" },
+    { provider: "anthropic", model: "claude-fixture", requestId, micros: 3, currency: "USD" },
+  ];
+  const { summary, days } = compareSupplierCosts(snapshot, lines);
+  assert.equal(summary.matched, 2);
+  assert.equal(summary.priceDifferences, 1);
+  assert.equal(summary.billedWithoutCompletion, 1);
+  assert.equal(days[0].chargedUnits, 0);
+  assert.equal(days[0].groups[0].estimatedMicros.USD, 14);
+  assert.equal(days[0].groups[0].statementMicros.USD, 20);
+  assert.equal(days[0].groups[1].statementMicros.USD, 3);
+  assert.doesNotMatch(JSON.stringify({ snapshot, summary, days }), /vendor-private-123/);
+  assert.deepEqual(snapshot, previous);
+});
+
+test("ambiguous, unmatched and malformed supplier rows never become attributed costs", async () => {
+  const ledger = new Map();
+  const line = { provider: "openai", model: "gpt-fixture", requestId: "fixture-duplicate", currency: "USD", micros: 12 };
+  const send = async () => {
+    const response = await json();
+    response.headers.set("x-request-id", line.requestId);
+    return response;
+  };
+  await call(ledger, setup("openai"), send);
+  const snapshot = { modelUsage: [...ledger] };
+  for (const lines of [[line, line], [{ ...line, model: "different" }], [{ ...line, requestId: "other" }], []]) {
+    const result = compareSupplierCosts(snapshot, lines);
+    assert.equal(result.summary.matched, 0);
+    assert.equal(result.summary.unmatchedLines, lines.length);
+    assert.deepEqual(result.days[0].groups[0].statementMicros, {});
+  }
+  assert.throws(() => compareSupplierCosts(snapshot, [{ ...line, micros: -1 }]));
+  await call(ledger, setup("openai"), send, "other-user");
+  await call(ledger, setup("openai"), json);
+  const result = compareSupplierCosts({ modelUsage: [...ledger] }, [line]);
+  assert.equal(result.summary.missingRef, 1);
+  assert.equal(result.summary.duplicateRef, 2);
+  assert.equal(result.summary.matched, 0);
 });

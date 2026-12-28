@@ -78,3 +78,9 @@
 ## 支付通知
 
 核查 [alipay/alipay-sdk-nodejs · AlipaySdk.checkNotifySignV2 / checkNotifySign](https://github.com/alipay/alipay-sdk-nodejs/blob/e1676390871eb7a69b4f81aa15de8327ac15738a/src/alipay.ts#L985) 和 [通知验签测试](https://github.com/alipay/alipay-sdk-nodejs/blob/e1676390871eb7a69b4f81aa15de8327ac15738a/test/alipay.test.ts#L1325)。参考验签先于业务变更的边界。SDK 兼容不同 sign_type 处理，LQT 继续使用 commercial/alipay.mjs 已有 RSA2 检查，不增加算法回退。commercial/pay/server.mjs 的 alipayNotify 确认商户与订单后调用 commercial/pay/settlement.mjs 的 settleNotification。退款语义来自本地隔离测试约定，未获真实支付宝验证。上游 [MIT](https://github.com/alipay/alipay-sdk-nodejs/blob/e1676390871eb7a69b4f81aa15de8327ac15738a/LICENSE.txt) 允许商用，复制和分发需保留版权与许可文本。只参考行为，未复制代码，未引入 SDK 及其 urllib、crypto-js、@fidm/x509 等依赖。
+
+## 供应商请求号关联
+
+- [OpenAI APIPromise.withResponse](https://github.com/openai/openai-node/blob/cfaf336ad1288a2bd5f656a32d595926f117fa05/src/core/api-promise.ts#L69) 和 [client-behavior 测试](https://github.com/openai/openai-node/blob/cfaf336ad1288a2bd5f656a32d595926f117fa05/tests/client-behavior.test.ts#L402) 使用 x-request-id。
+- [Anthropic APIPromise.withResponse](https://github.com/anthropics/anthropic-sdk-typescript/blob/36669d1d1fb1e2fc17c687b97b3cf6291d5ee919/src/core/api-promise.ts#L89) 和 [响应关联测试](https://github.com/anthropics/anthropic-sdk-typescript/blob/36669d1d1fb1e2fc17c687b97b3cf6291d5ee919/tests/index.test.ts#L1320) 参考最终响应的关联方式。Anthropic 读取 request-id。
+- 对应 commercial/lk666-chat.mjs 的 sendPrepared 和 commercial/model-gateway/usage.mjs 的 supplierReference。仅读响应头并记录摘要，未移植 SDK、重试或客户端返回逻辑。两项目许可与兼容性见上方复用依据。

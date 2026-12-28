@@ -515,7 +515,7 @@ test("scheduled quota requires explicit bounds and stops on insufficient funds o
 
 async function scheduledPay(t, f, limit) {
   const { createHash } = await import("node:crypto");
-  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { keySettings } = await import("./keys.mjs");
@@ -557,7 +557,12 @@ async function scheduledPay(t, f, limit) {
     await restartAndTick();
   };
   await restartAndTick();
-  return { desktop, request, goal, nextHour, reload() { savePayState(file); loadPayState(file); } };
+  return { desktop, request, goal, nextHour, dir,
+    usage() {
+      savePayState(file);
+      return JSON.parse(readFileSync(file, "utf8")).modelUsage.map(([, row]) => row);
+    },
+    reload() { savePayState(file); loadPayState(file); } };
 }
 
 test("scheduled Bot billing binds one Pay turn, survives restart and shows actual holds and charges", async (t) => {
@@ -592,7 +597,36 @@ test("scheduled Bot billing binds one Pay turn, survives restart and shows actua
 test("S7 scheduled handoff survives Pay reload, offline inventory and duplicate receipts within two quota units", async (t) => {
   const chain = ["research", "writer", "review"];
   const f = await scheduledFixture("auto", chain.length, chain);
-  const { desktop, request, goal, nextHour } = await scheduledPay(t, f, 2);
+  const { handleDesktopModel } = await import("./pay/server.mjs");
+  const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  f.tables.usersById.get(f.goal.ownerUserId).total = 5;
+  const { desktop, request, goal, nextHour, dir, usage } = await scheduledPay(t, f, 2);
+  const env = {
+    LQT_GATEWAY_ONLY: "1", LQT_OPENAI_API_KEY: "isolated-research-key", LQT_ANTHROPIC_API_KEY: "isolated-writer-key",
+    LQT_MODEL_REGISTRY: JSON.stringify({
+      version: 1, defaultModel: "gpt-fixture", bots: { research: "gpt-fixture", writer: "claude-fixture" },
+      models: [
+        { id: "gpt-fixture", provider: "openai", approved: true, enabled: true },
+        { id: "claude-fixture", provider: "anthropic", approved: true, enabled: true },
+      ],
+    }),
+  };
+  const upstream = [];
+  const fetchImpl = async (url, init) => {
+    const input = JSON.parse(init.body);
+    const claude = new URL(url).hostname === "api.anthropic.com";
+    const value = claude ? "writer" : "research";
+    upstream.push({ host: new URL(url).hostname, model: input.model, messages: input.messages });
+    return Response.json(claude ? {
+      content: [{ type: "tool_use", id: "write-2", name: "write", input: { value } }],
+      usage: { input_tokens: 17, output_tokens: 6 },
+    } : {
+      choices: [{ message: { tool_calls: [{ id: "write-1", type: "function",
+        function: { name: "write", arguments: JSON.stringify({ value }) } }] } }],
+      usage: { prompt_tokens: 13, completion_tokens: 4 },
+    });
+  };
   const bots = chain.map((id) => ({ id, name: id }));
   const task = (id) => goal().tasks.find((row) => row.title === id);
   const finish = async (botId, step) => {
@@ -606,14 +640,38 @@ test("S7 scheduled handoff survives Pay reload, offline inventory and duplicate 
     assert.equal((await desktop(path + "/desktop-turn", { event: "opened", assignmentId, quotaProtocol: 1 })).status, 200);
     const bill = request("POST", "/api/cloud/tasks", { botTurn: { taskId, assignmentId } });
     assert.equal(bill.status, 200);
+    const messages = [{ role: "user", content: "fixture-" + botId }];
+    const invoke = () => handleDesktopModel("POST", "/api/cloud/harness", {
+      botId: "other", taskId: "other", threadId: "other", messages,
+      tools: [{ type: "function", function: { name: "write", parameters: { type: "object", properties: { value: { type: "string" } } } } }],
+    }, "Bearer budget-test", Date.now(), { env, fetchImpl, pass: bill.body.pass });
+    const output = await invoke();
+    assert.equal(output.status, 200);
+    assert.equal((await invoke()).status, 409);
+    const call = JSON.parse(output.body).choices[0].message.tool_calls[0];
+    assert.equal(call.function.name, "write");
+    const { value } = JSON.parse(call.function.arguments);
+    assert.equal(value, botId);
+    mkdirSync(join(dir, "notes"), { recursive: true });
+    const file = "notes/" + botId + ".txt";
+    const artifact = join(dir, file);
+    writeFileSync(artifact, value);
+    assert.equal(upstream.length, step);
+    assert.deepEqual(upstream.at(-1).messages, messages);
+    const row = usage().at(-1);
+    assert.equal(row.userId, f.goal.ownerUserId);
+    assert.equal(row.taskId, taskId);
+    assert.equal(row.botId, botId);
+    assert.equal(row.assignmentId, assignmentId);
+    assert.equal(row.threadId, "bot-" + botId + "-task-" + taskId);
+    assert.equal(row.billingTaskId, bill.body.task.id);
     assert.equal(request("POST", "/api/cloud/tasks/" + bill.body.task.id + "/settle", { reached: true }).status, 200);
     const waitingVersion = task(botId).stateVersion;
     assert.equal(task(botId).status, "verifying");
-    const file = "notes/" + botId + ".txt";
     const evidence = {
       observationId: crypto.randomUUID(), assignmentId, botId, threadId: "bot-" + botId + "-task-" + taskId,
-      toolCalls: 1, okToolCalls: 1, tools: [{ itemId: "write-" + step, name: "write", ok: true }],
-      filesChanged: [file], fileContents: [{ path: file, text: botId }],
+      toolCalls: 1, okToolCalls: 1, tools: [{ itemId: call.id, name: call.function.name, ok: true }],
+      filesChanged: [file], fileContents: [{ path: file, text: readFileSync(artifact, "utf8") }],
     };
     const report = (data) => desktop(path + "/evidence", data);
     assert.equal((await report({ ...evidence, botId: "other" })).status, 409);
@@ -649,4 +707,7 @@ test("S7 scheduled handoff survives Pay reload, offline inventory and duplicate 
   assert.equal(goal().botWork.held, 0);
   assert.equal(task("review").status, "ready");
   assert.equal(goal().status, "active");
+  assert.deepEqual(upstream.map(row => row.host), ["api.openai.com", "api.anthropic.com"]);
+  assert.deepEqual(usage().map(row => [row.botId, row.model, row.tokens.input, row.tokens.output]),
+    [["research", "gpt-fixture", 13, 4], ["writer", "claude-fixture", 17, 6]]);
 });

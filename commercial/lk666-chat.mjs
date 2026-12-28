@@ -557,12 +557,12 @@ export async function sendLqtDirect(input, env, fetchImpl, signal, onDelta) {
     body.max_tokens = maxTokens;
   }
   if (Buffer.byteLength(JSON.stringify(body)) > 524288) return unavailable("messages");
-  const result = await metered(config, protocol, env, signal, observe =>
-    sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal, onDelta, observe));
+  const result = await metered(config, protocol, env, signal, (observe, received) =>
+    sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal, onDelta, observe, received));
   return result.ok ? { ...result, model, provider: config.provider } : result;
 }
 
-async function sendPrepared(request, key, fetchImpl, signal, onDelta, observe) {
+async function sendPrepared(request, key, fetchImpl, signal, onDelta, observe, received) {
   if (request.problem) return unavailable(request.problem);
   if (signal?.aborted) return unavailable("cancelled");
   let response;
@@ -579,6 +579,7 @@ async function sendPrepared(request, key, fetchImpl, signal, onDelta, observe) {
   } catch {
     return unavailable("network");
   }
+  received?.(response?.headers);
   if (!response || response.ok !== true) return unavailable("upstream", response?.status);
   let raw;
   const incremental = request.body?.stream === true && typeof onDelta === "function" && response.body?.getReader && /^text\/event-stream(?:\s*;|\s*$)/i.test(response.headers?.get("content-type") ?? "");

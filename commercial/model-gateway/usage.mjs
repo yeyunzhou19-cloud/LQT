@@ -1,4 +1,11 @@
+import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
+
+export function supplierReference(provider, value) {
+  if (!["openai", "anthropic", "deepseek"].includes(provider) ||
+      typeof value !== "string" || !/^[A-Za-z0-9_.:-]{1,200}$/.test(value)) return null;
+  return createHash("sha256").update(provider + ":" + value).digest("hex");
+}
 
 const context = new AsyncLocalStorage();
 const active = new Map();
@@ -103,7 +110,11 @@ export async function metered(config, protocol, env, signal, send) {
         return { ok: false, status: 503, problem: row.status };
       }
     }
-    const result = await send(chunk => inspect(row, chunk));
+    const result = await send(chunk => inspect(row, chunk), headers => {
+      const header = config.provider === "anthropic" ? "request-id" : "x-request-id";
+      const value = headers?.get?.(header);
+      if (value && value !== config.key) row.supplierRef = supplierReference(config.provider, value);
+    });
     row.status = signal?.aborted ? "cancelled" : result.ok ? "completed" : result.problem;
     if (row.tokens && result.ok && (!row.reportedModel || row.reportedModel === config.model)) {
       row.estimate = estimate(row.tokens, config.rates);
