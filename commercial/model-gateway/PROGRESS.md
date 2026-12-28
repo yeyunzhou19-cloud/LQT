@@ -22,7 +22,7 @@
 
 - 原分支基线 45/45。首次集成 35/45，修复增量回调丢失后 45/45。
 - 早期 Pay 源码契约断言 100/101，恢复兼容调用形式后 130/130。流解析 146/147，将参数校验移动至工具交付前后 151/151。网页目录签名与登出顺序断言 13/15，修正后含恢复用例 16/16。
-- 最终网关 60/60，扩展 156/156，站点含隔离 PostgreSQL 349/349，均无失败或跳过。Oxlint --deny-warnings 和 git diff --check 通过。另在 1a698ad 验证桌面、派发和驱动 Vitest 31/31，未运行完整桌面套件。
+- 51d58be 网关 60/60，扩展 156/156，站点含隔离 PostgreSQL 349/349，均无失败或跳过。Oxlint --deny-warnings 和 git diff --check 通过。另在 1a698ad 验证桌面、派发和驱动 Vitest 31/31，未运行完整桌面套件。
 
 ```sh
 node --test commercial/hosted-converse.test.mjs commercial/lk666-chat.test.mjs commercial/lk666-route.test.mjs commercial/model-gateway/*.test.mjs
@@ -33,4 +33,10 @@ pnpm exec vitest run server/desktop-runtime-turns.test.ts server/core-dispatch.t
 
 下一步优先核对 CI、模拟退款与撤权、真实桌面取消和双 Bot 会话隔离。所有可能产生真实供应商费用、收款或部署的步骤先取得授权。
 
-远端 preflight 通过。[Windows browser identity 日志](https://github.com/yeyunzhou19-cloud/LQT/actions/runs/52345298883/job/161899465487) 已核实 downloads.vgyryo.com 出现 ERR_TLS_CERT_ALTNAME_INVALID。继续延期，保留证书校验。其余作业以 GitHub 最终状态为准。网关复跑逐项输出见 [verification-integration.txt](verification-integration.txt)。
+远端 preflight 通过。[Windows browser identity 日志](https://github.com/yeyunzhou19-cloud/LQT/actions/runs/52345298883/job/161899465487) 已核实 downloads.vgyryo.com 出现 ERR_TLS_CERT_ALTNAME_INVALID。继续延期，保留证书校验。其余作业以 GitHub 最终状态为准。最新网关复跑逐项输出见 [verification-integration.txt](verification-integration.txt)。
+
+## 工具协议与取消补验
+
+在 c004a80 之后补齐指定工具到 Claude 的转换。三种模拟供应商均经 domesticHarnessCall 接收分片 JSON 参数并将工具结果按原 ID 回传同一模型。损坏的历史参数在发请求前拒绝。工具结果为测试输入，没有执行真实工具。网页客户端函数收到首个文本帧后主动取消，实际本机 HTTP 断开触发模拟上游 AbortSignal。核验已释放额度、没有新增归档，重复请求没有第二次调用。
+
+按上述命令重跑网关 63/63、扩展 159/159、站点 352/352，均为零失败、零跳过。保留 51d58be 的远端运行记录，最新 CI 请按分支 HEAD 查询。

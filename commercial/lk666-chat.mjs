@@ -109,6 +109,10 @@ function toolCallOf(call) {
   if (typeof id !== "string" || !id || id.length > 256) return null;
   if (typeof name !== "string" || !TOOL_NAME.test(name)) return null;
   if (typeof args !== "string" || args.length > 256_000) return null;
+  try {
+    const parsed = JSON.parse(args);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  } catch { return null; }
   return { id, type: "function", function: { name, arguments: args } };
 }
 
@@ -192,11 +196,7 @@ function anthropicDialogue(messages) {
     if (row.role === "assistant" && row.tool_calls?.length) {
       const blocks = asBlocks(row.content);
       for (const call of row.tool_calls) {
-        let input = {};
-        try {
-          const parsed = JSON.parse(call.function.arguments || "{}");
-          input = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-        } catch { input = {}; }
+        const input = JSON.parse(call.function.arguments);
         blocks.push({ type: "tool_use", id: call.id, name: call.function.name, input });
       }
       push("assistant", blocks);
@@ -235,6 +235,11 @@ function toolChoiceOf(input, protocol) {
   const choice = input?.toolChoice !== undefined ? input.toolChoice : input?.tool_choice;
   if (choice === undefined) return undefined;
   if (protocol === "anthropic") {
+    if (choice === "auto" || choice === "none") return { type: choice };
+    if (choice === "required") return { type: "any" };
+    if (choice?.type === "function" && typeof choice.function?.name === "string" && TOOL_NAME.test(choice.function.name)) {
+      return { type: "tool", name: choice.function.name };
+    }
     if (choice?.type === "auto" || choice?.type === "any") return { type: choice.type };
     if (choice?.type === "tool" && typeof choice.name === "string" && TOOL_NAME.test(choice.name)) return { type: "tool", name: choice.name };
     return null;
@@ -314,6 +319,8 @@ function extrasOf(input, protocol) {
   if (tools === null) return null;
   const toolChoice = toolChoiceOf(input, protocol);
   if (toolChoice === null) return null;
+  const required = toolChoice?.type === "function" ? toolChoice.function.name : toolChoice?.name;
+  if (required !== undefined && !tools?.some(tool => (tool.function?.name ?? tool.name) === required)) return null;
   return { tools, toolChoice, stream: input?.stream === true };
 }
 

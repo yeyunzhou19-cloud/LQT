@@ -163,6 +163,29 @@ test("web client consumes Pay HTTP deltas, final archive and original-session re
   assert.equal(usage.estimate, null);
   assert.equal(state.usersById[0][1].turns, 0);
   assert.doesNotMatch(JSON.stringify(state), /fake-primary|fake-secondary/);
+
+  assert.ok(credit(user.id, 1));
+  const cancel = new AbortController();
+  const upstreamStopped = Promise.withResolvers();
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    init.signal.addEventListener("abort", () => upstreamStopped.resolve(), { once: true });
+    return sse(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "partial" } }] })));
+    } }));
+  };
+  const cancelled = await continueDomesticThread({ ...options, requestId: "cancelled", signal: cancel.signal,
+    onDelta: () => cancel.abort() });
+  assert.equal(cancelled.ok, false);
+  await upstreamStopped.promise;
+  const restored = await network(local + "/api/board", { headers: { authorization: "Bearer " + token } }).then(r => r.json());
+  assert.equal(restored.turns, 1);
+  assert.equal((await continueDomesticThread({ ...options, requestId: "cancelled" })).ok, false);
+  assert.equal(calls, 2);
+  const snapshot = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(snapshot.modelUsage.at(-1)[1].status, "cancelled");
+  assert.equal(snapshot.conversations.length, 1);
+  assert.equal(snapshot.conversations[0][1].messages.length, 2);
 });
 
 test("restoring a pre-response snapshot releases the hold and never resends an uncertain chat", async t => {
@@ -203,3 +226,44 @@ test("offline preflight rejects missing lock, invalid route or revoked key witho
     assert.doesNotMatch(JSON.stringify(check), /fake-|private-|API_KEY/);
   }
 });
+
+for (const model of models) {
+  test(model.provider + " desktop tool fragments return to the same model and call ID", async () => {
+    const env = settings({ defaultModel: model.id });
+    const claude = model.provider === "anthropic";
+    const tools = [{ type: "function", function: { name: "lookup", parameters: { type: "object", properties: { n: { type: "integer" } } } } }];
+    const choice = { type: "function", function: { name: "lookup" } };
+    const seen = [];
+    const send = async (url, init) => {
+      seen.push(JSON.parse(init.body));
+      if (seen.length > 1) return Response.json(claude ? { content: [{ type: "text", text: "done" }] }
+        : { choices: [{ message: { content: "done" } }] });
+      if (claude) return sse([
+        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "id-1", name: "lookup", input: {} } },
+        ...['{"n":', "7}"].map(partial_json => ({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json } })),
+        { type: "content_block_stop", index: 0 }, { type: "message_stop" },
+      ].map(frame).join(""));
+      const delta = fragment => frame({ choices: [{ delta: { tool_calls: [{ index: 0, ...fragment }] } }] });
+      return sse(delta({ id: "id-1", function: { name: "lookup", arguments: '{"n":' } }) +
+        delta({ function: { arguments: "7}" } }) + end);
+    };
+    const output = [];
+    const first = await domesticHarnessCall({ messages, tools, tool_choice: choice, stream: true }, env, send, undefined, value => output.push(value));
+    assert.ok(first.ok);
+    assert.deepEqual(output, []);
+    assert.deepEqual(seen[0].tool_choice, claude ? { type: "tool", name: "lookup" } : choice);
+    const calls = JSON.parse(first.body.split("\n")[0].slice(6)).choices[0].delta.tool_calls;
+    assert.deepEqual(JSON.parse(calls[0].function.arguments), { n: 7 });
+    const next = [...messages, { role: "assistant", content: null, tool_calls: calls },
+      { role: "tool", tool_call_id: calls[0].id, content: "fixture-result" }];
+    const second = await domesticHarnessCall({ messages: next, tools }, env, send);
+    assert.equal(JSON.parse(second.body).choices[0].message.content, "done");
+    assert.deepEqual(seen.map(row => row.model), [model.id, model.id]);
+    const last = seen[1].messages.at(-1);
+    if (claude) assert.deepEqual(last.content[0], { type: "tool_result", tool_use_id: "id-1", content: "fixture-result" });
+    else assert.deepEqual(last, next.at(-1));
+    calls[0].function.arguments = "{";
+    assert.equal((await domesticHarnessCall({ messages: next, tools }, env, send)).ok, false);
+    assert.equal(seen.length, 2);
+  });
+}
