@@ -489,16 +489,18 @@ function streamParts(protocol, raw) {
       if (event.delta?.type === "input_json_delta" && typeof event.delta.partial_json === "string" && block) block.inputJson += event.delta.partial_json;
     }
   }
+  let invalidTool = false;
   const toolCalls = [...blocks.values()].flatMap((block) => {
     if (block.type !== "tool_use") return [];
     let input = block.input ?? {};
     if (block.inputJson) {
-      try { input = JSON.parse(block.inputJson); } catch { input = {}; }
+      try { input = JSON.parse(block.inputJson); } catch { input = null; }
+      if (!input || typeof input !== "object" || Array.isArray(input)) { invalidTool = true; return []; }
     }
     const call = callRow(block.id, block.name, input);
     return call ? [call] : [];
   });
-  return { text, toolCalls };
+  return invalidTool ? { text: "", toolCalls: [] } : { text, toolCalls };
 }
 
 function answered(parts) {
@@ -580,13 +582,14 @@ async function sendPrepared(request, key, fetchImpl, signal, onDelta, observe) {
   const streamed = request.body?.stream === true && /^(?:event:|data:)/.test(raw.trim());
   let parts;
   if (streamed) {
-    if (observe && !incremental) sseEvents(raw).forEach(observe);
+    try { if (observe && !incremental) sseEvents(raw).forEach(observe); }
+    catch { return unavailable("upstream"); }
     parts = streamParts(request.protocol, raw);
   }
   else {
     let parsed;
     try { parsed = JSON.parse(raw); } catch { return unavailable("upstream", response.status); }
-    observe?.(parsed);
+    try { observe?.(parsed); } catch { return unavailable("upstream"); }
     parts = replyParts(request.protocol, parsed);
   }
   for (const call of parts?.toolCalls ?? []) {

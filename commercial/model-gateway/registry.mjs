@@ -15,12 +15,18 @@ function registered(env, { model, purpose = "chat", botId }, rotate) {
   let spec;
   try { spec = JSON.parse(env.LQT_MODEL_REGISTRY); } catch { return {}; }
   if (spec?.version !== 1 || !Array.isArray(spec.models) || spec.models.length > 64) return {};
+  for (const map of [spec.bots, spec.routes]) {
+    if (map !== undefined && (!map || typeof map !== "object" || Array.isArray(map))) return {};
+  }
   const id = model || (botId && Object.hasOwn(spec.bots ?? {}, botId) ? spec.bots[botId]
     : purpose && Object.hasOwn(spec.routes ?? {}, purpose) ? spec.routes[purpose] : spec.defaultModel);
   const rows = spec.models.filter(row => row?.id === id);
   if (rows.length !== 1) return {};
   const row = rows[0];
   if (!row || !validModel(row.provider, id) || row.enabled !== true || row.approved !== true) return {};
+  if (row.allowedPlans !== undefined || row.allowedRegions !== undefined) return {};
+  if (row.capabilities !== undefined && (!row.capabilities || typeof row.capabilities !== "object" || Array.isArray(row.capabilities)
+      || Object.entries(row.capabilities).some(([name, value]) => !["images", "streaming", "tools"].includes(name) || typeof value !== "boolean"))) return {};
   const prefix = "LQT_" + row.provider.toUpperCase() + "_API_KEY";
   const refs = row.keys ?? [prefix];
   if (!Array.isArray(refs) || !refs.length || refs.length > 16 || new Set(refs).size !== refs.length

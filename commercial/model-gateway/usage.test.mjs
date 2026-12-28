@@ -1,3 +1,4 @@
+import { dailyUsage } from "./report.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { routeLk666Chat } from "../lk666-route.mjs";
@@ -86,4 +87,30 @@ test("failed durable reservation blocks supplier access", async () => {
   assert.equal(result.status, 503);
   assert.equal(sent, false);
   assert.equal([...ledger.values()][0].status, "storage_unavailable");
+});
+
+test("an upstream model mismatch cannot be relabelled as the selected model", async () => {
+  const ledger = new Map();
+  const wrong = { model: "private-key", choices: [{ message: { content: "wrong" }, delta: { content: "wrong" } }] };
+  const env = setup("openai");
+  assert.equal((await call(ledger, env, async () => Response.json(wrong))).ok, false);
+  const shown = [];
+  const result = await routeLk666Chat({ messages, stream: true }, env, async () => frames(wrong, "[DONE]"), undefined, part => shown.push(part));
+  assert.equal(result.ok, false);
+  assert.deepEqual(shown, []);
+  assert.doesNotMatch(JSON.stringify([...ledger.values()]), /private-key/);
+});
+
+test("UTC report counts a shared task once, separates currencies and preserves unknown costs", () => {
+  const row = { userId: "a", startedAt: 0, billingTaskId: "t", botId: "writer", model: "fixture", status: "completed" };
+  const tasks = [["t", { userId: "a", charged: 1, hold: 0 }]];
+  const modelUsage = [["1", { ...row, estimate: { currency: "USD", micros: 11 } }],
+    ["2", { ...row, estimate: { currency: "CNY", micros: 17 } }], ["3", { ...row, status: "cancelled" }],
+    ["4", { ...row, userId: "b" }]];
+  const [a, b] = dailyUsage({ tasks, modelUsage });
+  assert.equal(a.chargedUnits, 1);
+  assert.equal(b.chargedUnits, 0);
+  assert.equal(a.groups[0].unknownCost, 1);
+  assert.equal(a.groups[0].incomplete, 1);
+  assert.deepEqual(a.groups[0].estimatedMicros, { USD: 11, CNY: 17 });
 });

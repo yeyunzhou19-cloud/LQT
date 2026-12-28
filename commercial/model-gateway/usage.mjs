@@ -31,8 +31,6 @@ function estimate(usage, rates) {
 function observe(row, protocol, chunk) {
   const data = chunk?.message ?? chunk;
   if (!data || typeof data !== "object") return;
-  const model = data.model;
-  if (typeof model === "string") row.reportedModel = model === row.model || (model.startsWith(row.model + "-") && /^-\d{4}-?\d{2}-?\d{2}$/.test(model.slice(row.model.length))) ? model : "other";
   const reason = data.stop_reason ?? data.delta?.stop_reason ?? data.choices?.[0]?.finish_reason;
   if (["stop", "length", "tool_calls", "content_filter", "end_turn", "max_tokens", "tool_use", "stop_sequence", "refusal"].includes(reason)) row.finishReason = reason;
   const usage = data.usage;
@@ -61,7 +59,18 @@ function limit(raw, fallback) {
 // Identity is established by Pay. A caller cannot select an account by putting fields in a model payload.
 export async function metered(config, protocol, env, signal, send) {
   const scope = context.getStore();
-  if (!scope) return send();
+  const inspect = (row, event) => {
+    const model = (event?.message ?? event)?.model;
+    if (model !== undefined && model !== config.model &&
+        !(typeof model === "string" && model.startsWith(config.model + "-") && /^-\d{4}-?\d{2}-?\d{2}$/.test(model.slice(config.model.length)))) {
+      throw new Error("unexpected supplier model");
+    }
+    if (event?.error || event?.type === "error") throw new Error("supplier error");
+    if (!row) return;
+    if (model) row.reportedModel = model;
+    observe(row, protocol, event);
+  };
+  if (!scope) return send(chunk => inspect(null, chunk));
   const { ledger, identity } = scope;
   const { userId } = identity;
   const startedAt = Date.now();
@@ -94,7 +103,7 @@ export async function metered(config, protocol, env, signal, send) {
         return { ok: false, status: 503, problem: row.status };
       }
     }
-    const result = await send(chunk => observe(row, protocol, chunk));
+    const result = await send(chunk => inspect(row, chunk));
     row.status = signal?.aborted ? "cancelled" : result.ok ? "completed" : result.problem;
     if (row.tokens && result.ok && (!row.reportedModel || row.reportedModel === config.model)) {
       row.estimate = estimate(row.tokens, config.rates);
