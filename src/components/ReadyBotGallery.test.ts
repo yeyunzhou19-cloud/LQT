@@ -47,6 +47,19 @@ describe("ready-made bots gallery", () => {
     expect(host.textContent).toContain("Includes a paused routine");
   });
 
+  it("draws the 灵启途 mascot on every card, with a stable outer ring color per template", () => {
+    render();
+    for (const bot of READY_BOTS) {
+      const card = host.querySelector(`[data-ready-bot="${bot.id}"]`)!;
+      expect(card.querySelector("image")?.getAttribute("href")).toBe("/app-icon-512.png");
+      const ring = card.querySelector("[data-template-ring]");
+      expect(ring?.getAttribute("data-template-ring")).toBe(bot.look.color);
+      expect((ring as HTMLElement).style.borderColor).toBe(`var(--identity-${bot.look.color})`);
+    }
+    expect(host.querySelector("[data-ready-bot='meeting-notes'] [data-template-ring]")?.getAttribute("data-template-ring")).toBe("coral");
+    expect(host.querySelector("[data-ready-bot='travel'] [data-template-ring]")?.getAttribute("data-template-ring")).toBe("blue");
+  });
+
   it("narrows to a category and back to all", () => {
     render();
     flushSync(() => button("Design").click());
