@@ -506,7 +506,68 @@ function answered(parts) {
  * A redirect is an error so the company key is not repeated at another host.
  * `stream: true` is parsed from SSE. A JSON body is still accepted. */
 export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch, signal, onDelta) {
-  const request = lk666ChatRequest(input, env);
+  return sendPrepared(lk666ChatRequest(input, env), chatKey(env), fetchImpl, signal, onDelta);
+}
+
+function directConfig(env) {
+  const provider = env?.LQT_DIRECT_PROVIDER;
+  if (provider === "openai" || provider === "anthropic") {
+    if (env.LQT_DIRECT_APPROVED !== provider) return {};
+    const model = env.LQT_DIRECT_MODEL;
+    const prefix = provider === "openai" ? "gpt-" : "claude-";
+    if (typeof model !== "string" || !model.startsWith(prefix) || !/^[a-z0-9][a-z0-9.-]{4,127}$/.test(model)) return {};
+    const key = provider === "openai" ? env.LQT_OPENAI_API_KEY : env.LQT_ANTHROPIC_API_KEY;
+    return { provider, model, key };
+  }
+  if (provider !== undefined && provider !== "deepseek") return {};
+  if (provider === undefined && [env?.LQT_DIRECT_MODEL, env?.LQT_DIRECT_APPROVED,
+    env?.LQT_OPENAI_API_KEY, env?.LQT_ANTHROPIC_API_KEY].some(value => value !== undefined)) return {};
+  const key = env?.LQT_DEEPSEEK_API_KEY;
+  if (provider === undefined && (key === undefined || key === "")) return null;
+  return { provider: "deepseek", model: "deepseek-flash", key };
+}
+
+export function lqtDirectKey(env) {
+  const config = directConfig(env);
+  if (config === null) return null;
+  const key = config.key;
+  return typeof key === "string" && /^[!-~]{8,512}$/.test(key) ? key : "";
+}
+
+export async function sendLqtDirect(input, env, fetchImpl, signal, onDelta) {
+  const key = lqtDirectKey(env);
+  if (!key) return unavailable("direct_config");
+  const config = directConfig(env);
+  const deepseek = config.provider === "deepseek";
+  const model = input?.model || config.model;
+  if (model !== config.model && !(deepseek && model === "deepseek-v4-pro")) return unavailable("model");
+  const protocol = input?.protocol || (deepseek ? "openai" : config.provider);
+  if (deepseek ? !["openai", "anthropic"].includes(protocol) : protocol !== config.provider) return unavailable("protocol");
+  const maxTokens = input?.maxTokens === undefined ? 2048 : maxTokensOf(input.maxTokens);
+  if (!maxTokens || maxTokens > 4096) return unavailable("maxTokens");
+  const built = bodyFor(protocol, model, { ...input, maxTokens }, messagesOf(input));
+  if (!built?.body) return unavailable("messages");
+  const headers = headersFor(protocol, key);
+  const body = built.body;
+  let url;
+  if (config.provider === "openai") {
+    url = "https://api.openai.com/v1/chat/completions";
+    body.max_completion_tokens = maxTokens;
+  } else if (config.provider === "anthropic") {
+    url = "https://api.anthropic.com/v1/messages";
+    delete headers.authorization;
+  } else {
+    url = protocol === "openai"
+      ? "https://api.deepseek.com/chat/completions"
+      : "https://api.deepseek.com/anthropic/v1/messages";
+    body.max_tokens = maxTokens;
+  }
+  if (Buffer.byteLength(JSON.stringify(body)) > 524288) return unavailable("messages");
+  const result = await sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal, onDelta);
+  return result.ok ? { ...result, model } : result;
+}
+
+async function sendPrepared(request, key, fetchImpl, signal, onDelta) {
   if (request.problem) return unavailable(request.problem);
   let response;
   const timeout = AbortSignal.timeout(120_000);
@@ -526,7 +587,7 @@ export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch,
   let raw;
   const incremental = request.body?.stream === true && typeof onDelta === "function" && response.body?.getReader && /^text\/event-stream(?:\s*;|\s*$)/i.test(response.headers?.get("content-type") ?? "");
   try {
-    raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: chatKey(env), onDelta, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
+    raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: key, onDelta, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
   } catch { return unavailable("upstream", response.status); }
   if (typeof raw !== "string" || raw.length > 8_000_000) return unavailable("upstream", response.status);
   const streamed = request.body?.stream === true && /^(?:event:|data:)/.test(raw.trim());
@@ -537,7 +598,7 @@ export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch,
     try { parsed = JSON.parse(raw); } catch { return unavailable("upstream", response.status); }
     parts = replyParts(request.protocol, parsed);
   }
-  const safe = redactLk666Secret(parts, chatKey(env));
+  const safe = redactLk666Secret(parts, key);
   if (!safe || typeof safe !== "object" || !answered(safe)) return unavailable("reply", response.status);
   return {
     ok: true,

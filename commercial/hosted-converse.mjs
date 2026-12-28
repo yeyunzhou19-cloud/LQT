@@ -1,8 +1,4 @@
-/** One company-hosted converse for a core-agent task.
- * The key is `LINGQITU_LK666_KEY`, or `LK666_API_KEY` when that is empty.
- * The call goes through the lk666 router and does not choose a US host.
- * A missing key does not fetch. Reply text is not execution evidence. */
-
+import { lqtDirectKey } from "./lk666-chat.mjs";
 import { routeLk666Chat } from "./lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "./lk666.mjs";
 import { selectMemoryContext } from "./memory.mjs";
@@ -36,7 +32,7 @@ function promptOf({ brief, doneWhen, memories }) {
 
 export function companyConverse(env = process.env, fetchImpl = fetch) {
   const call = async ({ brief, doneWhen, memories, signal } = {}) => {
-    if (!lk666Key(env)) return { unavailable: true };
+    if (!call.ready()) return { unavailable: true };
     const content = promptOf({ brief, doneWhen, memories });
     if (!content) return null;
     const result = await routeLk666Chat({ messages: [{ role: "user", content }] }, env, fetchImpl, signal);
@@ -44,6 +40,6 @@ export function companyConverse(env = process.env, fetchImpl = fetch) {
     if (typeof spoken !== "string" || !spoken.trim()) return null;
     return { text: spoken };
   };
-  call.ready = () => Boolean(lk666Key(env));
+  call.ready = () => Boolean(lqtDirectKey(env) ?? lk666Key(env));
   return call;
 }
