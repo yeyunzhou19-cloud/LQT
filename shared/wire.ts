@@ -296,6 +296,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   soulDrift?: boolean;
   notifications: boolean;
   color: LingqituColor;
+  /** Extra mascot-body fill when every starter colour is already worn. */
+  bodyColor?: string;
   mascotExpression?: LingqituExpression | null;
   mascotBody?: BotBodyId | null;
   /** Overrides both eyes and mouth. Absent or null preserves the body's default inks. */

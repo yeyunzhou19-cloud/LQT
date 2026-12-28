@@ -1,5 +1,6 @@
 import type { WireBot } from "../../shared/wire.ts";
 import type { BotLimit } from "../host/starter-bot-limit.ts";
+import { BOT_COLOR_FILL, botBodyFill } from "../../shared/bot-color.ts";
 import { freshLook } from "../bot-look.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
@@ -193,14 +194,16 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       // Checked again beside the synchronous write: an await above let another request take the same id.
       if (kept.id && "error" in keptBotIds(kept, store)) return json(res, 409, { error: "a bot with this id already exists here" });
       // A bot moved in from another computer keeps its own look; a new one named no look starts in a fresh one.
-      const look = kept.id || settings.color || settings.mascotBody ? undefined : freshLook(store.bots);
+      const requestedFill = settings.color ? BOT_COLOR_FILL[settings.color].toUpperCase() : null;
+      const colorTaken = requestedFill !== null && store.bots.some((bot) => botBodyFill(bot).toUpperCase() === requestedFill);
+      const look = kept.id || (settings.color && !colorTaken) ? undefined : freshLook(store.bots);
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
-        toolScope: settings.toolScope ?? undefined, color: settings.color ?? look?.color, mascotBody: settings.mascotBody ?? look?.mascotBody,
+        toolScope: settings.toolScope ?? undefined, color: look?.color ?? settings.color, bodyColor: look?.bodyColor, mascotBody: settings.mascotBody ?? look?.mascotBody,
         ...(deps.team && creator ? { createdBy: creator } : {}), ...(reportsTo ? { reportsTo } : {}),
         ...(created?.ok ? { visibility: created.visibility } : {}) }, kept.id ? { ...kept, seedMessages: false } : {});
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
-        const { chiefOfStaff: _chief, managedSections: _managed, toolScope: _toolScope, ...ordinary } = settings;
+        const { chiefOfStaff: _chief, managedSections: _managed, toolScope: _toolScope, color: _color, ...ordinary } = settings;
         store.patchBot(bot.id, {
           // Store creation completed the workspace defaults (effort included): the rest of the template must not undo them.
           ...ordinary, name: bot.name, section, modelSelection: bot.modelSelection,

@@ -128,16 +128,6 @@ export function partitionSidebarBots<T extends SidebarBot>(
   return { unsectionedChief, pinnedBots, sectionChiefs, sectionedBots, unsectionedBots };
 }
 
-export function withPrimaryTile<T extends SidebarBot>(parts: ReturnType<typeof partitionSidebarBots<T>>, defaultBotId: string | undefined) {
-  const primary = parts.unsectionedChief
-    ?? parts.pinnedBots.find((bot) => bot.chiefOfStaff && !bot.section)
-    ?? [...parts.pinnedBots, ...parts.unsectionedBots].find((bot) => bot.id === defaultBotId)
-    ?? null;
-  if (!primary) return { ...parts, primary };
-  const others = (bots: T[]) => bots.filter((bot) => bot.id !== primary.id);
-  return { ...parts, primary, unsectionedChief: null, pinnedBots: others(parts.pinnedBots), unsectionedBots: others(parts.unsectionedBots) };
-}
-
 /** Bots that are working or waiting on the person move to the top of their own list (pinned, main, each department),
  * keeping the person's order among them; the rest follow in that same order. Only how the list is shown changes. */
 export function activeBotsFirst<T>(parts: { pinnedBots: T[]; sectionedBots: T[]; unsectionedBots: T[] }, active: (bot: T) => boolean) {

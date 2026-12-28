@@ -10,6 +10,7 @@ import {
 } from "react";
 import { cn } from "@/lib/cn";
 import { CHROME_EYES, CHROME_GRADIENT, LINGQITU_COLORS, type LingqituColor, type LingqituMotion, type LingqituState } from "@/lib/mascot";
+import { botBodyFill, isBotBodyColor } from "../../shared/bot-color";
 import { CursorAvatar, type CursorAvatarHandle } from "./CursorAvatar";
 import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, mascotFaceInk, type BotAvatarCrop, type MascotFaceColor } from "../../shared/bot-avatar";
 import { MASCOT_BODIES, botMascotBody } from "../../shared/mascot-bodies";
@@ -59,10 +60,12 @@ function mix(hex: string, toward: string, t: number): string {
     .join("")}`;
 }
 
+const gradientForFill = (fill: string): [string, string, string] => [mix(fill, "#ffffff", 0.55), fill, mix(fill, "#000000", 0.42)];
+
 const gradientFor = (color: LingqituColor): [string, string, string] => {
   if (color === "chrome") return CHROME_GRADIENT;
   const fill = LINGQITU_COLORS[color] ?? LINGQITU_COLORS.green;
-  return [mix(fill, "#ffffff", 0.55), fill, mix(fill, "#000000", 0.42)];
+  return gradientForFill(fill);
 };
 
 export function roomAvatarGradient(color: LingqituColor): [string, string, string] {
@@ -229,6 +232,7 @@ export type BotAvatarProps = Omit<LingqituAvatarProps, "color" | "gradient"> & {
     avatarFocusY?: number;
     mascotBody?: BotBodyId | null;
     mascotFaceColor?: MascotFaceColor | null;
+    bodyColor?: string | null;
   };
 };
 
@@ -267,7 +271,7 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
         {...mascotProps}
         color={bot.color}
         faceColor={bot.mascotFaceColor}
-        gradient={readable ? roomAvatarGradient(bot.color) : undefined}
+        gradient={isBotBodyColor(bot.bodyColor) ? gradientForFill(botBodyFill(bot)) : readable ? roomAvatarGradient(bot.color) : undefined}
         size={size}
         label={label ?? bot.name}
       />

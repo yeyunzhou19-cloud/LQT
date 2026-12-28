@@ -15,4 +15,14 @@ describe("a new bot's first look", () => {
     const worn = [{ color: "red" as const }, { color: "blue" as const }];
     for (const roll of [0, 0.3, 0.6, 0.999]) expect(["red", "blue"]).not.toContain(freshLook(worn, () => roll).color);
   });
+
+  it("assigns another distinct body colour when every starter colour is already worn", () => {
+    const worn = STARTER_COLORS.map((color) => ({ color }));
+    const first = freshLook(worn, () => 0);
+    const second = freshLook([...worn, first], () => 0.5);
+    expect(first.bodyColor).toMatch(/^#[0-9A-F]{6}$/);
+    expect(second.bodyColor).toMatch(/^#[0-9A-F]{6}$/);
+    expect(first.bodyColor).not.toBe(second.bodyColor);
+    expect(worn.map((bot) => bot.color)).not.toContain(first.bodyColor);
+  });
 });

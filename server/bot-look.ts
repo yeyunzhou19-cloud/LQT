@@ -1,18 +1,13 @@
 import { DEFAULT_MASCOT_BODY, type MascotBodyId } from "../shared/mascot-bodies.ts";
-import { LINGQITU_COLOR_NAMES, type LingqituColor } from "../shared/wire.ts";
+import { STARTER_DOT_COLORS, uniqueDotLook } from "../shared/bot-color.ts";
+import { type LingqituColor } from "../shared/wire.ts";
 
-export const STARTER_COLORS: readonly LingqituColor[] = LINGQITU_COLOR_NAMES.filter((color) => color !== "silver" && color !== "chrome");
-const ROTATION: readonly LingqituColor[] = ["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral"];
+export const STARTER_COLORS: readonly LingqituColor[] = STARTER_DOT_COLORS;
 
-/** The colour of the bot made `index`-th when nothing else picks one. */
-export const rotationColor = (index: number): LingqituColor => ROTATION[index % ROTATION.length]!;
-
-/** A new bot's first look: always the mascot's own shape, in a random colour no bot here wears yet when one is left. */
+/** A new bot's first look: always the mascot's own shape, in a colour no bot here wears yet. */
 export function freshLook(
-  bots: ReadonlyArray<{ color: LingqituColor }>,
+  bots: ReadonlyArray<{ color: LingqituColor; bodyColor?: string | null }>,
   random: () => number = Math.random,
-): { color: LingqituColor; mascotBody: MascotBodyId } {
-  const unworn = STARTER_COLORS.filter((color) => !bots.some((bot) => bot.color === color));
-  const pool = unworn.length ? unworn : STARTER_COLORS;
-  return { color: pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!, mascotBody: DEFAULT_MASCOT_BODY };
+): { color: LingqituColor; bodyColor?: string; mascotBody: MascotBodyId } {
+  return { ...uniqueDotLook(bots, random), mascotBody: DEFAULT_MASCOT_BODY };
 }

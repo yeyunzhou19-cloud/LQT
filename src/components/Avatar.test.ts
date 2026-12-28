@@ -73,6 +73,12 @@ describe("mascot facial feature colors", () => {
     expect(markup).toContain("<img");
     expect(markup).not.toContain("<svg");
   });
+
+  it("paints an overflow bodyColor on the mascot body itself", () => {
+    const markup = renderBot({ color: "green", bodyColor: "#3D5A80", mascotBody: "circle" });
+    expect(markup).toContain("#3D5A80");
+    expect(markup).not.toContain("ring-");
+  });
 });
 
 describe("BotAvatar's two avatar outcomes", () => {

@@ -80,7 +80,7 @@ describe("presets in New bot", () => {
       return { bot };
     }) as unknown as typeof api;
     await createConfiguredBot(draft, request, persistBotUpdate);
-    expect(calls[0]).toMatchObject({ path: "POST /api/bots", body: { preset: "p1", name: "Sky", useDefaults: false } });
+    expect(calls[0]).toMatchObject({ path: "POST /api/bots", body: { preset: "p1", name: "Sky", settings: { color: "blue" }, useDefaults: false } });
     expect(calls.filter((call) => call.path.endsWith("/memory/file")).map((call) => call.body.path)).toEqual(["memory/other.md"]);
     expect(calls.filter((call) => call.path.endsWith("/skill-template")).map((call) => call.body.name)).toEqual(["follow-up"]);
     draft.choosePreset(undefined);

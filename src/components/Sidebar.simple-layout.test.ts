@@ -120,12 +120,33 @@ describe("Simple-mode sidebar layout", () => {
     expect(tree.some((node) => node.type === SidebarTileGrid)).toBe(false);
   });
 
-  it("shows the Chief and the pinned bots as tiles above the rows, with no Pinned or Bots heading", () => {
+  it("lists an unpinned Chief and the default bot as rows, and tiles a bot only after it is pinned", () => {
+    fixture.state = { ...fixture.state, bots: [bot("lingqitu", { chiefOfStaff: true, defaultBot: {} }), bot("bea")] };
+    const unpinned = render();
+    expect(unpinned.tree.some((node) => node.type === SidebarTileGrid)).toBe(false);
+    expect(listedBots(unpinned.tree)).toEqual(["lingqitu", "bea"]);
+
+    fixture.values = [];
+    fixture.state = { ...fixture.state, bots: [bot("lingqitu", { chiefOfStaff: true, defaultBot: {}, pinned: true }), bot("bea")] };
+    const pinned = render();
+    const grid = pinned.tree.find((node) => node.type === SidebarTileGrid)!.props as Parameters<typeof SidebarTileGrid>[0];
+    expect(grid.primary).toBeNull();
+    expect(grid.pinned.map((candidate) => candidate.id)).toEqual(["lingqitu"]);
+    expect(listedBots(pinned.tree)).toEqual(["bea"]);
+
+    fixture.values = [];
+    fixture.state = { ...fixture.state, bots: [bot("lingqitu", { chiefOfStaff: true, defaultBot: {} }), bot("bea")] };
+    const restored = render();
+    expect(restored.tree.some((node) => node.type === SidebarTileGrid)).toBe(false);
+    expect(listedBots(restored.tree)).toEqual(["lingqitu", "bea"]);
+  });
+
+  it("shows the pinned bots as tiles above the rows, with no Pinned or Bots heading", () => {
     fixture.state = { ...fixture.state, bots: [bot("chief", { chiefOfStaff: true, pinned: true }), bot("atlas", { pinned: true }), bot("bea"), bot("dodo", { section: "Work", pinned: true })] };
     const { tree } = render();
     const grid = tree.find((node) => node.type === SidebarTileGrid)!.props as Parameters<typeof SidebarTileGrid>[0];
-    expect(grid.primary?.id).toBe("chief");
-    expect(grid.pinned.map((candidate) => candidate.id)).toEqual(["atlas", "dodo"]);
+    expect(grid.primary).toBeNull();
+    expect(grid.pinned.map((candidate) => candidate.id)).toEqual(["chief", "atlas", "dodo"]);
     expect(sectionOrder(tree)).toEqual([BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId("Work")]);
     expect(listedBots(tree)).toEqual(["bea"]);
     expect(headers(tree).map((header) => header.props.name)).toEqual(["Group chats", "Work"]);

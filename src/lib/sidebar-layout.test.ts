@@ -22,7 +22,6 @@ import {
   simpleSidebarSections,
   userSectionId,
   userSectionName,
-  withPrimaryTile,
 } from "./sidebar-layout";
 
 describe("sidebar virtual sections", () => {
@@ -284,25 +283,21 @@ describe("Simple-mode section order", () => {
   });
 });
 
-describe("the primary tile", () => {
-  const bot = (id: string, extra: Partial<{ chiefOfStaff: boolean; pinned: boolean; section: string }> = {}) => ({ id, ...extra });
+describe("unpinned bots stay in their lists", () => {
+  const bot = (id: string, extra: Partial<{ chiefOfStaff: boolean; pinned: boolean; section: string; defaultBot: Record<string, never> }> = {}) => ({ id, ...extra });
 
-  it("is the unsectioned Chief of Staff, pinned or not, taken out of the lists", () => {
-    const parts = partitionSidebarBots([bot("chief", { chiefOfStaff: true, pinned: true }), bot("atlas", { pinned: true }), bot("bea")], { universalPins: true });
-    const tiled = withPrimaryTile(parts, undefined);
-    expect(tiled.primary?.id).toBe("chief");
-    expect(tiled.unsectionedChief).toBeNull();
-    expect(tiled.pinnedBots.map((candidate) => candidate.id)).toEqual(["atlas"]);
-    expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["bea"]);
+  it("keeps an unpinned Chief and the default bot among the rows", () => {
+    const parts = partitionSidebarBots([bot("chief", { chiefOfStaff: true }), bot("lingqitu", { defaultBot: {} }), bot("bea")]);
+    expect(parts.unsectionedChief?.id).toBe("chief");
+    expect(parts.unsectionedBots.map((candidate) => candidate.id)).toEqual(["lingqitu", "bea"]);
+    expect(parts.pinnedBots).toEqual([]);
   });
 
-  it("falls back to the person's lingqitu, and leaves a department's Chief in its department", () => {
-    const parts = partitionSidebarBots([bot("lead", { chiefOfStaff: true, section: "Work" }), bot("lingqitu"), bot("bea")]);
-    const tiled = withPrimaryTile(parts, "lingqitu");
-    expect(tiled.primary?.id).toBe("lingqitu");
-    expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["bea"]);
-    expect(tiled.sectionChiefs.map((candidate) => candidate.id)).toEqual(["lead"]);
-    expect(withPrimaryTile(parts, undefined).primary).toBeNull();
+  it("lifts a pinned Chief with the other pinned bots when pins are universal", () => {
+    const parts = partitionSidebarBots([bot("chief", { chiefOfStaff: true, pinned: true }), bot("atlas", { pinned: true }), bot("bea")], { universalPins: true });
+    expect(parts.unsectionedChief).toBeNull();
+    expect(parts.pinnedBots.map((candidate) => candidate.id)).toEqual(["chief", "atlas"]);
+    expect(parts.unsectionedBots.map((candidate) => candidate.id)).toEqual(["bea"]);
   });
 });
 
