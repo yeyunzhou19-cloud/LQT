@@ -53,7 +53,13 @@ export function ReadyBotGallery({ search, onDialog, onAdded }: {
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
       {visible.map((bot) => { const copy = readyBotCopy(bot); return <article key={bot.id} data-ready-bot={bot.id} className="flex flex-col rounded-2xl border border-hairline/40 bg-card p-4">
         <div className="flex items-center gap-3">
-          <LingqituAvatar color={bot.look.color} bodyId={bot.look.mascotBody} size={40} animated={false} label={bot.name} />
+          <span
+            data-template-ring={bot.look.color}
+            className="inline-flex size-[46px] shrink-0 items-center justify-center rounded-full border-[2.5px]"
+            style={{ borderColor: `var(--identity-${bot.look.color})` }}
+          >
+            <LingqituAvatar bodyId="cursor" color="purple" size={34} animated={false} trackPointer={false} label={bot.name} />
+          </span>
           <div className="min-w-0 flex-1">
             <h4 className="truncate text-[14px] font-medium text-ink">{bot.name}</h4>
             <p className="truncate text-[12px] text-ink-secondary">{copy.title} · {t(CATEGORY_KEYS[bot.category])}</p>
