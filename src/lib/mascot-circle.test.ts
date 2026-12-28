@@ -33,4 +33,16 @@ describe("unique mascot circle colours", () => {
     expect(next.bea).not.toBe(next.atlas);
     expect(next.atlas).toBe(LINGQITU_COLORS.green.toLowerCase());
   });
+
+  it("does not cycle a used colour when more ids arrive than the named palette", () => {
+    const named = Object.values(LINGQITU_COLORS).map((hex) => hex.toLowerCase());
+    const first = assignUniqueCircles(named.map((_, index) => ({ id: `keep-${index}`, color: "purple" })));
+    const extra = assignUniqueCircles(
+      [...Object.keys(first).map((id) => ({ id, color: "purple" })), { id: "overflow", color: "purple" }],
+      first,
+    );
+    expect(new Set(Object.values(extra)).size).toBe(Object.keys(extra).length);
+    expect(named).toContain(first["keep-0"]);
+    expect(named).not.toContain(extra.overflow);
+  });
 });

@@ -6,6 +6,7 @@ export const PRODUCT_FACE_PLATE = "#ffffff";
 export const PRODUCT_CHEEK = "#F4A8B8";
 
 const STORE_KEY = "lingqitu.mascotCircle.v1";
+const TEMPLATE_STORE_KEY = "lingqitu.mascotCircle.templates.v1";
 
 export type CircleSubject = { id: string; color?: string | null };
 
@@ -96,9 +97,9 @@ export function uniqueCircleColors(items: ReadonlyArray<CircleSubject>): Record<
   return assignUniqueCircles(items);
 }
 
-export function readStoredCircles(): Record<string, string> {
+function readStore(key: string): Record<string, string> {
   try {
-    const raw = globalThis.localStorage?.getItem(STORE_KEY);
+    const raw = globalThis.localStorage?.getItem(key);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
@@ -110,12 +111,20 @@ export function readStoredCircles(): Record<string, string> {
   }
 }
 
-export function writeStoredCircles(next: Record<string, string>): void {
+function writeStore(key: string, next: Record<string, string>): void {
   try {
-    globalThis.localStorage?.setItem(STORE_KEY, JSON.stringify(next));
+    globalThis.localStorage?.setItem(key, JSON.stringify(next));
   } catch {
     // Private mode can refuse storage; the in-memory assignment still stays unique for this session.
   }
+}
+
+export function readStoredCircles(): Record<string, string> {
+  return readStore(STORE_KEY);
+}
+
+export function writeStoredCircles(next: Record<string, string>): void {
+  writeStore(STORE_KEY, next);
 }
 
 export function botCircleColors(bots: ReadonlyArray<CircleSubject>): Record<string, string> {
@@ -128,6 +137,19 @@ export function botCircleColors(bots: ReadonlyArray<CircleSubject>): Record<stri
 export function persistBotCircleColors(bots: ReadonlyArray<CircleSubject>): Record<string, string> {
   const assigned = botCircleColors(bots);
   writeStoredCircles(assigned);
+  return assigned;
+}
+
+export function templateCircleColors(items: ReadonlyArray<CircleSubject>): Record<string, string> {
+  const stored = readStore(TEMPLATE_STORE_KEY);
+  const live = Object.fromEntries(items.map((item) => [item.id, item]));
+  const kept = Object.fromEntries(Object.entries(stored).filter(([id]) => id in live));
+  return assignUniqueCircles(items, kept);
+}
+
+export function persistTemplateCircleColors(items: ReadonlyArray<CircleSubject>): Record<string, string> {
+  const assigned = templateCircleColors(items);
+  writeStore(TEMPLATE_STORE_KEY, assigned);
   return assigned;
 }
 

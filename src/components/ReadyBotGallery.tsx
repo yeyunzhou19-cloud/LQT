@@ -5,7 +5,7 @@ import { stoppedAtBotLimit } from "@/lib/bot-limit";
 import { LingqituAvatar } from "./Avatar";
 import { NewBotDialog } from "./lazy-screens";
 import { READY_BOT_CATEGORIES, READY_BOTS, matchesReadyBot, readyBotCopy, type ReadyBotCategory } from "@/lib/ready-bots";
-import { uniqueCircleColors } from "@/lib/mascot-circle";
+import { persistTemplateCircleColors } from "@/lib/mascot-circle";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -37,7 +37,7 @@ export function ReadyBotGallery({ search, onDialog, onAdded }: {
     setAdding(id); onDialog(id !== null);
   };
   const visible = READY_BOTS.filter((bot) => (!category || bot.category === category) && matchesReadyBot(bot, search));
-  const circles = uniqueCircleColors(READY_BOTS.map((bot) => ({ id: bot.id, color: bot.look.color })));
+  const circles = persistTemplateCircleColors(READY_BOTS.map((bot) => ({ id: bot.id, color: bot.look.color })));
   if (search.trim() && visible.length === 0) return null;
   return <section className="mb-8" aria-labelledby="ready-bots-title">
     <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
