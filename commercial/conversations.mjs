@@ -83,7 +83,7 @@ export function appendExchange(table, userId, input) {
     };
     table.set(row.id, row);
   }
-  row.messages.push({ role: "user", content: userText }, { role: "assistant", content: assistantText });
+  row.messages.push({ role: "user", content: userText }, { role: "assistant", content: assistantText, ...(input.exchangeId ? { exchangeId: input.exchangeId } : {}) });
   if (row.messages.length > MAX_MESSAGES) row.messages.splice(0, row.messages.length - MAX_MESSAGES);
   row.updatedAt = now;
   trimUser(table, userId, row.id);
