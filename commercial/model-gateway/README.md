@@ -1,29 +1,52 @@
 # LQT 内部模型网关
 
-## 首选方式：嵌入 LQT 后端
+## Pay 内嵌接入
 
-普通聊天使用自动模型，Core Agent 复用同一后端。每个后端实例只选一个供应商。仅在供应商允许的地区、主体和数据范围内启用。部署前核实 [OpenAI 支持地区](https://help.openai.com/en/articles/7947663) 和 [Anthropic 支持地区](https://www.anthropic.com/legal/supported-regions)。配置项只记录运维确认，无法验证服务资格。不得将密钥注入前端、日志或版本库。
+客户端沿用 LQT 登录会话和会员额度。只有后端接触供应商密钥。不要给用户分配网关凭证。无需创建网关数据库或启动独立进程。[集成进度和验收证据](PROGRESS.md) · [旧路径清单与开源来源](MIGRATION.md)
 
-### OpenAI 或 Anthropic 官方接口
+### 首次配置
 
-在后端密钥管理中配置下表同一列的四个变量后重启。仅设置已获授权的供应商密钥。
+1. 确认经营主体、用户所在地、终端服务授权、数据流向、隐私告知及留存要求。核对 [OpenAI 支持地区](https://help.openai.com/en/articles/7947663)、[Anthropic 支持地区](https://www.anthropic.com/legal/supported-regions) 和各供应商现行条款。未确认的模型保持禁用。配置开关无法证明合规。
+2. 在受控的 Pay 服务端固定设置 `LQT_GATEWAY_ONLY=1`。只通过服务端密钥注入提供各供应商变量。禁止写入客户端、日志、镜像或 Git。旧视频路径在此锁下不可用。
+3. 将下列示例替换为授权的实际型号和已核实能力，通过服务端环境变量 `LQT_MODEL_REGISTRY` 注入 JSON。示例全部关闭，预检会失败。将获批条目的 `enabled` 与 `approved` 设为 true，删除不可用路由。默认模型必须可用。
 
-| 变量 | OpenAI | Anthropic |
-| --- | --- | --- |
-| LQT_DIRECT_PROVIDER | openai | anthropic |
-| LQT_DIRECT_APPROVED | openai | anthropic |
-| LQT_DIRECT_MODEL | 账户可用且支持 Chat Completions 的 gpt- 开头模型 ID | 账户可用的 claude- 开头模型 ID |
-| 密钥变量 | LQT_OPENAI_API_KEY | LQT_ANTHROPIC_API_KEY |
+```json
+{
+  "version": 1,
+  "defaultModel": "gpt-example",
+  "models": [
+    {"id":"gpt-example","provider":"openai","approved":false,"enabled":false,"selectable":true,"capabilities":{"streaming":true,"tools":true,"images":false}},
+    {"id":"claude-example","provider":"anthropic","approved":false,"enabled":false,"selectable":true},
+    {"id":"deepseek-example","provider":"deepseek","approved":false,"enabled":false}
+  ],
+  "routes": {"planner":"claude-example","hosted":"gpt-example","desktop":"gpt-example"},
+  "bots": {"example-bot":"deepseek-example"}
+}
+```
 
-请求固定发送到 https://api.openai.com/v1/chat/completions 或 https://api.anthropic.com/v1/messages。禁用重定向。选择官方接口后缺少配置、指定其他模型、协议不一致或供应商出错都会失败，不自动切换。未指定供应商但残留官方接口配置也会拒绝调用。现有前端手选目录未新增这些模型，使用自动模式。嵌入模式会汇总流式回复后返回，未实现逐字推送。
+默认密钥变量分别为 `LQT_OPENAI_API_KEY`、`LQT_ANTHROPIC_API_KEY`、`LQT_DEEPSEEK_API_KEY`。轮换池可在条目中指定同供应商的 `keys` 变量名数组，例如 `["LQT_OPENAI_API_KEY_A","LQT_OPENAI_API_KEY_B"]`。任何一项缺失都会阻止该模型调用。轮询选择一次，不在失败后换钥重发。更换密钥后重启 Pay，复查原会话。按供应商紧急撤销流程处理泄露。
 
-上线前在获授权的隔离环境用测试账户发一条无敏感信息的消息，核对供应商用量、会话和余额。回滚时恢复之前整组配置并重启。清空全部直连配置会恢复旧路由。独立进程仍仅支持 DeepSeek。
+网页从已付费账户的 `/api/board` 获取允许手选的 ID 和标签。仅 `selectable:true` 对用户可见。路由顺序为显式型号、服务端确认的 Bot、用途、默认型号。没有按地区和套餐细分的运行时策略，配置 `allowedRegions` 或 `allowedPlans` 的模型一律拒绝。不得混用服务范围不一致的用户群。明确指定模型不可用时返回失败。上游报告的型号须一致或带日期版本后缀。
 
-### DeepSeek
+请求目标固定为 OpenAI 的 `/v1/chat/completions`、Anthropic 的 `/v1/messages` 或 DeepSeek 官方兼容端点。禁止重定向。直连请求体上限 512 KiB，输出请求上限 4096 Token，超时 120 秒。图像需显式启用，DeepSeek 路径不支持。结构化输出和温度设置未开放。网页与桌面 harness 对合法 SSE 实时发送文本，工具参数拼接完成后校验并交付。JSON 回复、无增量回调的调用和规划仍为聚合模式。
 
-在已有 LQT 后端的服务端密钥配置中添加 LQT_DEEPSEEK_API_KEY，重启后端。普通聊天选择自动模型，默认 deepseek-flash。Core Agent 的 companyConverse 共用同一调用路径。无需单独启动网关、开户、配内部令牌或数据库。不会新增对外路由。保留原有登录与余额检查，不改变扣费规则。只在已获得授权、允许把相关工作数据发往 DeepSeek 的服务环境中启用。
+### 预检、恢复与回滚
 
-该配置适用于共用 routeLk666Chat 的请求。设置后仅接受默认模型或显式 deepseek-flash、deepseek-v4-pro，前端模型选择仍受原有目录限制。其他模型明确失败。上游故障不会回退旧供应商。未设置或空字符串保持旧路由。桌面看屏、视频等专用入口仍可能需要旧配置。独立进程的日限、并发和 SQLite 日志不适用于嵌入模式。此处没有新增按 Token 结算。
+- 运行 `node commercial/model-gateway/check.mjs`。退出码 0 只表示离线路由和基本配置可用。不会发起模型请求。用现有 Pay 启动方式运行 `node commercial/pay/server.mjs`，保留既有登录、邮件、签名和存储配置。生产收款在代码中仍关闭。
+- 先停止旧写入进程，备份 Pay 快照和配置。首次读旧快照以空表初始化 modelUsage。文件模式保留同卷 writer 锁，PostgreSQL 使用专用会话持锁。只允许一个 Pay 写入者，禁止并行部署独立账本。不得把本地快照上传到 GitHub。
+- 上线前用测试账户核查未付费拒绝、原登录会话、撤销密钥、流式取消、重复请求和重启恢复。未完成服务授权前仅使用隔离测试。监测 429、503、interrupted、未结算预留、成本未知占比和快照体积。出现异常停流、保留账本、核对订单和供应商用量。禁止重放未知调用。
+- 回滚优先恢复上次通过预检的配置，保留路由锁。需回滚程序时先停止写入，确认旧版可保留新回执。否则保持停流并离线对账。禁止直接用旧快照覆盖新订单。
+- 单实例默认平台并发 32、每用户 2，可设 `LQT_MODEL_CONCURRENCY` 和 `LQT_USER_CONCURRENCY`。可选 `LQT_MODEL_DAILY` 统计每用户 UTC 当日调用预留，含失败。可选 `LQT_MODEL_RETENTION_DAYS` 在后续调用时按 UTC 日清理已结束记录。均为正整数。默认无每日次数上限和自动清理，生产前须确认限额与留存策略。
+
+### 内部成本
+
+模型条目可选 rates，要求 currency 三位大写代码、source 不含认证信息和查询参数的公开 HTTPS 价格来源、version 版本号。input、output、cacheRead、cacheWrite 为每百万 Token 对应的百万分之一货币单位整数。input 不含缓存命中。仅适合经核对的固定费率，分档、动态价格和不同缓存写入期限不能直接套用。用量缺失、未配价格、返回不同日期快照或未成功的调用都保留未知成本。actualCost 留待供应商账单核对。
+
+受控离线环境可用 `node commercial/model-gateway/report.mjs < pay-snapshot.json` 读取授权导出的本地快照。报告含用户和任务标识，按敏感数据保护，禁止上传。按 UTC 用户日和模型、Bot、任务汇总，区分币种、失败数和未知成本。一个账务任务的额度只记一次，按快照中首次出现的调用日归集。仅覆盖仍在快照内的网关调用，不能代替财务账单。
+
+### 旧版单供应商兼容
+
+保留 `LQT_DIRECT_PROVIDER=openai` 或 `anthropic`，配同名 `LQT_DIRECT_APPROVED`、授权的 `LQT_DIRECT_MODEL` 和对应密钥。旧的 DeepSeek 单密钥模式仍兼容，正式切换使用带审批的注册表。移除所有直连配置且未设置锁会恢复旧路由。不要用清空变量的方式停服。
 
 测试命令（仓库根目录）：
 
