@@ -66,6 +66,7 @@
  *
  * Alipay page pay. Leave unset while checkout is closed. Values stay in this environment, never in the repository:
  * - LINGQITU_ALIPAY_APP_ID
+ * - LINGQITU_ALIPAY_SELLER_ID
  * - LINGQITU_ALIPAY_PRIVATE_KEY: application private key. PEM (PKCS#8 or PKCS#1), or headerless PKCS#8.
  * - LINGQITU_ALIPAY_PUBLIC_KEY: Alipay public key. PEM, or headerless SPKI. Also verifies notifies.
  * Notify URL is https://vgyryo.com/api/alipay/notify. Browser return is https://vgyryo.com/app/.
@@ -109,6 +110,7 @@ import { commitDomesticRoutine, createMockComputerProvider, DOMESTIC_COMPUTER_RE
 import { isMailAddress, sendMail, smtpSettings } from "../mail.mjs";
 import { accountComputer, canStartComputer, desktopOwned, desktopSession, listDesktops, pairDesktop, repairDesktop, revokeDesktop } from "../computer.mjs";
 import { PASS_TTL_MS, privateKey, publicKey, readAwake, readPass, readUsage, signPass } from "../pass.mjs";
+import { settleNotification } from "./settlement.mjs";
 import { TASK_HOLD, awakeCharge, ensurePacks, freezeBalance, grantCredit, grantMonthly, refreshBalance, settleBalance } from "../quota.mjs";
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
@@ -809,8 +811,6 @@ function awakeResult(user, phase, now, rate, windowMs) {
   return { status: 200, body: { ok: true, phase, started: result.started === true, asleep: result.asleep === true, charged: result.charged ?? 0, turns: result.turns } };
 }
 
-const PAID_STATUSES = new Set(["TRADE_SUCCESS", "TRADE_FINISHED"]);
-
 function alipayNotify(body, key, now, paymentsOpen, merchant) {
   if (!merchant?.appId || !merchant.sellerId || body?.app_id !== merchant.appId || body.seller_id !== merchant.sellerId) {
     return { status: 200, body: "failure", type: "text" };
@@ -819,19 +819,9 @@ function alipayNotify(body, key, now, paymentsOpen, merchant) {
   if (paymentsOpen !== true) return { status: 200, body: "failure", type: "text" };
   const order = orders.get(String(body.out_trade_no ?? ""));
   if (!order || body.total_amount !== order.amount) return { status: 200, body: "failure", type: "text" };
-  if (order.status === "paid") return { status: 200, body: "success", type: "text" };
-  const tradeStatus = String(body.trade_status ?? "");
-  if (!PAID_STATUSES.has(tradeStatus)) return { status: 200, body: "success", type: "text" };
-  const pack = PACKAGES.find((item) => item.id === order.packageId);
-  const user = usersById.get(order.accountId);
-  if (!user || !pack || !Number.isInteger(pack.quota) || pack.quota <= 0) return { status: 200, body: "failure", type: "text" };
-  if (pack.kind === "monthly" && !Number.isInteger(pack.expiresAt)) return { status: 200, body: "failure", type: "text" };
-  order.status = "paid";
-  order.paidAt = new Date(now).toISOString();
-  order.granted = pack.quota;
-  if (pack.kind === "monthly") grantMonthly(user, pack.quota, pack.expiresAt, now);
-  else grantCredit(user, pack.quota, now);
-  return { status: 200, body: "success", type: "text" };
+  const pack = PACKAGES.find(item => item.id === order.packageId);
+  const accepted = settleNotification(orders, order, usersById.get(order.accountId), pack, body, now);
+  return { status: 200, body: accepted ? "success" : "failure", type: "text" };
 }
 
 const ORDER_TRACKING = /^o[0-9a-f]{32}$/;
@@ -865,7 +855,7 @@ function supportOrder(order) {
   const pack = PACKAGES.find((item) => item.id === order.packageId);
   const amount = typeof order.amount === "string" && /^\d+\.\d{2}$/.test(order.amount) ? order.amount : null;
   return {
-    status: order.status === "paid" ? "paid" : "pending",
+    status: order.status === "refunded" ? "refunded" : order.status === "paid" ? "paid" : "pending",
     createdAt: typeof order.createdAt === "string" ? order.createdAt : null,
     packageId: pack ? pack.id : null,
     package: pack ? pack.title : null,
@@ -977,7 +967,7 @@ function supportPage() {
     }
     write("#fact-package", packages.has(order.package) ? order.package : "—")
     write("#fact-amount", prices.has(order.amount) ? order.amount + " 元" : "—")
-    write("#fact-payment", order.status === "paid" ? "已支付" : "待支付")
+    write("#fact-payment", order.status === "refunded" ? "已全额退款" : order.status === "paid" ? "已支付" : "待支付")
     write("#fact-granted", count(usage.granted))
     write("#fact-remaining", count(usage.remaining))
     write("#fact-used", count(usage.used))
@@ -1020,6 +1010,8 @@ function spendPass(note) {
   const task = tasks.get(note.tid);
   if (!task || task.userId !== note.uid || task.kind !== note.kind) return 401;
   if (task.status !== "running") return 409;
+  const owner = usersById.get(note.uid);
+  if (!accountPaid(owner) || task.holdParts?.some(part => owner.packs?.some(pack => pack.id === part.id && pack.revoked))) return 403;
   if (!Number.isInteger(note.n) || note.n < 0 || note.n >= (task.calls ?? 1)) return 401;
   if (!Array.isArray(task.proxied)) task.proxied = [];
   if (task.proxied.includes(note.n)) return 409;
@@ -1473,7 +1465,10 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
     const user = userFrom(authorization);
     const order = orders.get(decodeURIComponent(orderMatch[1]));
     if (!user || !order || order.accountId !== user.id) return { status: 404, body: { ok: false, message: "网络错误，稍后重试" } };
-    return { status: 200, body: { ok: true, order } };
+    const view = { ...order };
+    delete view.tradeKey;
+    delete view.review;
+    return { status: 200, body: { ok: true, order: view } };
   }
   if (method === "GET" && path === "/api/board") {
     const user = userFrom(authorization);

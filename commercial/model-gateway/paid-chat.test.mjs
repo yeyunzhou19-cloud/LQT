@@ -48,7 +48,7 @@ async function paidChat(provider) {
   };
   const chat = () => handleDomesticChat("POST", "/api/chat", { message: "你好" }, auth, now, { env, fetchImpl });
   const order = handlePay("POST", "/api/orders", { packageId: "p70" }, auth, now, options).body.order;
-  const fields = { app_id: options.alipay.appId, seller_id: options.alipay.sellerId, out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS" };
+  const fields = { trade_no: BigInt("0x" + order.id.slice(1)).toString(), app_id: options.alipay.appId, seller_id: options.alipay.sellerId, out_trade_no: order.id, total_amount: order.amount, trade_status: "TRADE_SUCCESS" };
   const sign = createSign("RSA-SHA256").update(alipaySignContent(fields)).sign(privateKey).toString("base64");
   const notify = signature => handlePay("POST", "/api/alipay/notify",
     { ...fields, sign_type: "RSA2", sign: signature }, "", now, options).body;

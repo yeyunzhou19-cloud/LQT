@@ -74,3 +74,7 @@
 - site/own-engine.test.mjs
 - src/lib/web-client-path.test.ts
 - src/lib/windows-desktop-path.test.ts
+
+## 支付通知
+
+核查 [alipay/alipay-sdk-nodejs · AlipaySdk.checkNotifySignV2 / checkNotifySign](https://github.com/alipay/alipay-sdk-nodejs/blob/e1676390871eb7a69b4f81aa15de8327ac15738a/src/alipay.ts#L985) 和 [通知验签测试](https://github.com/alipay/alipay-sdk-nodejs/blob/e1676390871eb7a69b4f81aa15de8327ac15738a/test/alipay.test.ts#L1325)。参考验签先于业务变更的边界。SDK 兼容不同 sign_type 处理，LQT 继续使用 commercial/alipay.mjs 已有 RSA2 检查，不增加算法回退。commercial/pay/server.mjs 的 alipayNotify 确认商户与订单后调用 commercial/pay/settlement.mjs 的 settleNotification。退款语义来自本地隔离测试约定，未获真实支付宝验证。上游 [MIT](https://github.com/alipay/alipay-sdk-nodejs/blob/e1676390871eb7a69b4f81aa15de8327ac15738a/LICENSE.txt) 允许商用，复制和分发需保留版权与许可文本。只参考行为，未复制代码，未引入 SDK 及其 urllib、crypto-js、@fidm/x509 等依赖。

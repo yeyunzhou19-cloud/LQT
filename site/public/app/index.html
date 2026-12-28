@@ -937,7 +937,16 @@
       async function refreshPay() {
         const orderId = storedOrderId()
         if (!orderId || !token) return false
+        const session = token
         const view = await readPayment(fetch, ends.pay, token, orderId)
+        if (session !== token || orderId !== storedOrderId()) return false
+        if (view.status === "refunded") {
+          sessionStorage.removeItem(ORDER_KEY)
+          setPayNote(view.note, false)
+          await refreshQuota()
+          applyGate()
+          return true
+        }
         if (view.ok) {
           sessionStorage.removeItem(ORDER_KEY)
           setPayNote("已到账，可以接着对话了。", false)

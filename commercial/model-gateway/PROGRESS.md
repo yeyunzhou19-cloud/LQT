@@ -40,3 +40,19 @@ pnpm exec vitest run server/desktop-runtime-turns.test.ts server/core-dispatch.t
 在 c004a80 之后补齐指定工具到 Claude 的转换。三种模拟供应商均经 domesticHarnessCall 接收分片 JSON 参数并将工具结果按原 ID 回传同一模型。损坏的历史参数在发请求前拒绝。工具结果为测试输入，没有执行真实工具。网页客户端函数收到首个文本帧后主动取消，实际本机 HTTP 断开触发模拟上游 AbortSignal。核验已释放额度、没有新增归档，重复请求没有第二次调用。
 
 按上述命令重跑网关 63/63、扩展 159/159、站点 352/352，均为零失败、零跳过。保留 51d58be 的远端运行记录，最新 CI 请按分支 HEAD 查询。
+
+## 支付退款与异常对账补验
+
+基于 6ca9b2990a52f03382c1538c2483338f97bfb9f4。Pay 仍关闭真实收款。没有调用退款 API。复用 commercial/alipay.mjs 的 verifyAlipayNotify 和 Pay 原有独占快照写入。商业套餐未改。商户配置须包含 LINGQITU_ALIPAY_SELLER_ID。新支付要求交易号，快照仅存带前缀的交易号摘要，不能跨订单复用。新订单独立持有额度包，原有余额不拆分。
+
+- 本地模拟的全额退款凭证须通过验签、应用、商户、交易号和金额检查，且 trade_status 为 TRADE_CLOSED、refund_fee 等于全额。须在授权沙箱用真实报文验证字段和语义才能放行。不能把关单单独解释成全额退款。
+- 撤销该订单授权总额及未用余额。正在执行的请求可能仍产生供应商费用，后续释放不再回补已撤销的包。不会从其他订单追扣。先到的全额退款阻止后到的付款回调再次开通。
+- 部分退款、仅关单、异常额度归属、无交易绑定的旧已付订单进入人工核对范围，返回 failure，不直接改余额。支付平台可能重发通知。不能将该行为当作已完成的部分退款规则。暂未实现商户主动查询或自动补账。
+- 仅限受控环境运行 `node commercial/pay/reconcile.mjs < input.json`。输入为含 snapshot 和可选 statement 的 JSON 对象。snapshot 使用 Pay 离线快照。statement 必须是同一商户同一截止时间的完整最终状态数组，每笔一行，字段 out_trade_no、trade_no、total_amount（两位小数字符串）、status（paid 或 refunded）。省略 statement 只查内部一致性。输入含敏感数据，不得提交。退出码 0 表示未发现差异，1 表示需核查，2 表示输入无效。工具只读，不能证明外部账单真实性。异常时先核验原始商户记录，禁止自动补发权益。
+
+隔离测试使用临时密钥、本地 HTTP、模拟回调、模拟模型和隔离 PostgreSQL。Node 24.22.3 下专项 126/126，站点 358/358，均零失败零跳过，套件重叠。复跑命令如下。
+
+```sh
+node --test commercial/pay/{server,reconcile}.test.mjs commercial/{quota,alipay,hosted-converse,lk666-chat,lk666-route}.test.mjs commercial/model-gateway/*.test.mjs site/app-pay.test.mjs
+node scripts/run-site-tests.mjs
+```

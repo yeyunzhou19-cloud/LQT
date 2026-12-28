@@ -1135,7 +1135,7 @@ const { publicKey: alipayPem, privateKey: alipaySecret } = generateKeyPairSync("
 const alipayKey = alipayPublicKey(alipayPem.export({ type: "spki", format: "pem" }));
 
 function signedNotify(fields) {
-  const params = { app_id: pagePayAppId, seller_id: "2088000000000001", ...fields };
+  const params = { trade_no: BigInt("0x" + fields.out_trade_no.slice(1)).toString(), app_id: pagePayAppId, seller_id: "2088000000000001", ...fields };
   const sign = createSign("RSA-SHA256").update(alipaySignContent(params)).sign(alipaySecret).toString("base64");
   return { ...params, sign_type: "RSA2", sign };
 }
@@ -1838,4 +1838,83 @@ test("one hosted request reserves before sending and replays only its own receip
   assert.equal((await chat(auth, "Hello", () => { throw new Error("disk"); })).status, 503);
   assert.equal(handlePay("GET", "/api/board", {}, auth, clock).body.turns, 1);
   assert.equal(calls, 2);
+});
+
+function paymentFixture(email) {
+  const { token, user } = signUp(email).body;
+  const auth = "Bearer " + token;
+  const open = { paymentsOpen: true, alipay: payAlipay(pagePayEnv(), true), alipayPublicKey: alipayKey };
+  const order = () => handlePay("POST", "/api/orders", { packageId: "p70" }, auth, clock, open).body.order;
+  const notify = (o, changes = {}, alter = {}) => handlePay("POST", "/api/alipay/notify", {
+    ...signedNotify({ out_trade_no: o.id, total_amount: o.amount, trade_status: "TRADE_SUCCESS", ...changes }), ...alter,
+  }, "", clock, open).body;
+  const refund = o => notify(o, { trade_status: "TRADE_CLOSED", refund_fee: o.amount });
+  const board = () => handlePay("GET", "/api/board", {}, auth, clock).body;
+  const view = o => handlePay("GET", "/api/orders/" + o.id, {}, auth, clock).body.order;
+  return { auth, user, order, notify, refund, board, view };
+}
+
+test("full reversal revokes only the funded order, including unspent passes and late releases", async () => {
+  const f = paymentFixture("refund-hold@example.invalid");
+  const a = f.order(), b = f.order();
+  assert.equal(f.notify(a), "success");
+  assert.equal(f.notify(b), "success");
+  const task = () => handlePay("POST", "/api/cloud/tasks", {}, f.auth, clock).body;
+  const used = task(), held = task();
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(f.user.id, used.task.id, true, 1), "", clock).status, 200);
+  assert.equal(f.board().turns, 138);
+  assert.equal(f.notify(a, {}, { trade_status: "TRADE_CLOSED", refund_fee: a.amount }), "failure");
+  assert.equal(f.notify(a, { trade_status: "TRADE_CLOSED", refund_fee: a.amount, trade_no: "123" }), "failure");
+  assert.equal(f.board().turns, 138);
+  assert.equal(f.refund(a), "success");
+  assert.equal(f.view(a).revoked, 68);
+  assert.equal(f.view(a).tradeKey, undefined);
+  assert.equal(f.board().turns, 70);
+  assert.equal(f.board().total, 70);
+  let sent = 0;
+  const denied = await handleDesktopModel("POST", "/api/cloud/harness", {}, f.auth, clock, {
+    pass: held.pass, env: { LQT_DEEPSEEK_API_KEY: "fixture-only" }, fetchImpl: async () => { sent++; },
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(sent, 0);
+  assert.equal(handlePay("POST", "/api/cloud/usage", usageReport(f.user.id, held.task.id, false, 0), "", clock).status, 200);
+  assert.equal(f.board().turns, 70);
+  const file = join(mkdtempSync(join(tmpdir(), "refund-")), "pay.json");
+  savePayState(file);
+  loadPayState(file);
+  assert.equal(f.refund(a), "success");
+  assert.equal(f.notify(a), "success");
+  assert.equal(f.view(a).status, "refunded");
+  assert.equal(f.board().turns, 70);
+  assert.equal(f.refund(b), "success");
+  assert.equal(f.board().paid, false);
+  assert.equal(f.board().turns, 0);
+});
+
+test("verified refund before payment blocks late grants and prevents trade reuse across accounts", () => {
+  const a = paymentFixture("refund-first@example.invalid");
+  const b = paymentFixture("refund-other@example.invalid");
+  const first = a.order(), other = b.order();
+  assert.equal(a.refund(first), "success");
+  assert.equal(a.notify(first), "success");
+  assert.equal(a.board().turns, 0);
+  assert.equal(a.view(first).status, "refunded");
+  assert.equal(b.notify(other, { trade_no: BigInt("0x" + first.id.slice(1)).toString() }), "failure");
+  assert.equal(b.notify(other, { trade_no: "" }), "failure");
+  assert.equal(b.board().turns, 0);
+  assert.equal(b.notify(other), "success");
+  assert.equal(b.board().turns, 70);
+  assert.equal(a.view(other), undefined);
+});
+
+test("partial and unconfirmed refunds never guess the quota adjustment", () => {
+  const f = paymentFixture("refund-partial@example.invalid");
+  const o = f.order();
+  assert.equal(f.notify(o), "success");
+  assert.equal(f.notify(o, { refund_fee: "10.00" }), "failure");
+  assert.equal(f.notify(o, { trade_status: "TRADE_CLOSED" }), "failure");
+  assert.equal(f.board().turns, 70);
+  assert.equal(f.view(o).review, undefined);
+  assert.equal(f.refund(o), "success");
+  assert.equal(f.board().turns, 0);
 });
