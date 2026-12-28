@@ -508,29 +508,62 @@ export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch,
   return sendPrepared(lk666ChatRequest(input, env), chatKey(env), fetchImpl, signal);
 }
 
-export function lqtDirectKey(env) {
+function directConfig(env) {
+  const provider = env?.LQT_DIRECT_PROVIDER;
+  if (provider === "openai" || provider === "anthropic") {
+    if (env.LQT_DIRECT_APPROVED !== provider) return {};
+    const model = env.LQT_DIRECT_MODEL;
+    const prefix = provider === "openai" ? "gpt-" : "claude-";
+    if (typeof model !== "string" || !model.startsWith(prefix) || !/^[a-z0-9][a-z0-9.-]{4,127}$/.test(model)) return {};
+    const key = provider === "openai" ? env.LQT_OPENAI_API_KEY : env.LQT_ANTHROPIC_API_KEY;
+    return { provider, model, key };
+  }
+  if (provider !== undefined && provider !== "deepseek") return {};
+  if (provider === undefined && [env?.LQT_DIRECT_MODEL, env?.LQT_DIRECT_APPROVED,
+    env?.LQT_OPENAI_API_KEY, env?.LQT_ANTHROPIC_API_KEY].some(value => value !== undefined)) return {};
   const key = env?.LQT_DEEPSEEK_API_KEY;
-  if (key === undefined || key === "") return null;
+  if (provider === undefined && (key === undefined || key === "")) return null;
+  return { provider: "deepseek", model: "deepseek-flash", key };
+}
+
+export function lqtDirectKey(env) {
+  const config = directConfig(env);
+  if (config === null) return null;
+  const key = config.key;
   return typeof key === "string" && /^[!-~]{8,512}$/.test(key) ? key : "";
 }
 
 export async function sendLqtDirect(input, env, fetchImpl, signal) {
   const key = lqtDirectKey(env);
-  if (!key) return unavailable("LQT_DEEPSEEK_API_KEY");
-  const model = input?.model || "deepseek-flash";
-  if (!["deepseek-flash", "deepseek-v4-pro"].includes(model)) return unavailable("model");
-  const protocol = input?.protocol || "openai";
-  if (!["openai", "anthropic"].includes(protocol)) return unavailable("protocol");
+  if (!key) return unavailable("direct_config");
+  const config = directConfig(env);
+  const deepseek = config.provider === "deepseek";
+  const model = input?.model || config.model;
+  if (model !== config.model && !(deepseek && model === "deepseek-v4-pro")) return unavailable("model");
+  const protocol = input?.protocol || (deepseek ? "openai" : config.provider);
+  if (deepseek ? !["openai", "anthropic"].includes(protocol) : protocol !== config.provider) return unavailable("protocol");
   const maxTokens = input?.maxTokens === undefined ? 2048 : maxTokensOf(input.maxTokens);
   if (!maxTokens || maxTokens > 4096) return unavailable("maxTokens");
   const built = bodyFor(protocol, model, { ...input, maxTokens }, messagesOf(input));
   if (!built?.body) return unavailable("messages");
-  const body = { ...built.body, max_tokens: maxTokens };
+  const headers = headersFor(protocol, key);
+  const body = built.body;
+  let url;
+  if (config.provider === "openai") {
+    url = "https://api.openai.com/v1/chat/completions";
+    body.max_completion_tokens = maxTokens;
+  } else if (config.provider === "anthropic") {
+    url = "https://api.anthropic.com/v1/messages";
+    delete headers.authorization;
+  } else {
+    url = protocol === "openai"
+      ? "https://api.deepseek.com/chat/completions"
+      : "https://api.deepseek.com/anthropic/v1/messages";
+    body.max_tokens = maxTokens;
+  }
   if (Buffer.byteLength(JSON.stringify(body)) > 524288) return unavailable("messages");
-  const url = protocol === "openai"
-    ? "https://api.deepseek.com/chat/completions"
-    : "https://api.deepseek.com/anthropic/v1/messages";
-  return sendPrepared({ url, method: "POST", headers: headersFor(protocol, key), body, protocol }, key, fetchImpl, signal);
+  const result = await sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal);
+  return result.ok ? { ...result, model } : result;
 }
 
 async function sendPrepared(request, key, fetchImpl, signal) {
