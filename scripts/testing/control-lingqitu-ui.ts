@@ -21,6 +21,10 @@ import {
   installAgentBrowserBinary,
   resolveAgentBrowserBinary,
 } from "../../server/browser-engine.ts";
+import {
+  resolveAgentBrowserReleaseAsset,
+  type AgentBrowserReleaseAsset,
+} from "../../server/browser-engine-release.ts";
 import { fixtureApi, mountPreview, type MountedPreview } from "./preview-fixture.ts";
 import { credentialStoreFlags } from "../../server/browser/egress/gate.ts";
 
@@ -161,6 +165,23 @@ export function installedChrome(toolsDir = UI_TOOLS_DIR, platform: NodeJS.Platfo
   return null;
 }
 
+/** GitHub release that publishes the same pinned Windows vendor bytes. The
+ * production host `downloads.vgyryo.com` presents an Aliyun OSS certificate
+ * whose names do not include that host (OpenSSL 3 / Node 24). */
+export const UI_WINDOWS_AGENT_BROWSER_URL =
+  "https://github.com/milind-soni/OpenMausBot/releases/download/browser-engine-v0.36.0-omb.1/agent-browser-win32-x64-0.36.0-omb.1.exe";
+
+/** Asset the UI harness installs. Windows uses the TLS-matching GitHub URL;
+ * size and SHA-256 stay the production pin. Other platforms keep the resolver URL. */
+export function uiAgentBrowserInstallAsset(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): AgentBrowserReleaseAsset | null {
+  const asset = resolveAgentBrowserReleaseAsset(platform, arch);
+  if (!asset || platform !== "win32") return asset;
+  return { ...asset, url: UI_WINDOWS_AGENT_BROWSER_URL };
+}
+
 /** LINGQITU_AGENT_BROWSER_PATH, then the tools directory, then PATH; otherwise the
  * pinned download, verified by size and SHA-256. Chrome follows the same rule
  * with AGENT_BROWSER_EXECUTABLE_PATH. Both land once under UI_TOOLS_DIR. */
@@ -173,7 +194,8 @@ export async function ensureUiBrowser(
   let binary = resolveAgentBrowserBinary({ dataDir: toolsDir, env: parentEnv });
   if (!binary) {
     const started = Date.now();
-    binary = await installAgentBrowserBinary({ dataDir: toolsDir, log });
+    const asset = uiAgentBrowserInstallAsset();
+    binary = await installAgentBrowserBinary({ dataDir: toolsDir, log, ...(asset ? { asset } : {}) });
     log(`agent-browser installed at ${binary} in ${Date.now() - started}ms`);
   }
   const explicit = parentEnv.AGENT_BROWSER_EXECUTABLE_PATH?.trim();

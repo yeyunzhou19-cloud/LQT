@@ -450,7 +450,8 @@ it("keeps the newest highlighted code within both the count and the size bound",
     expect(painted(small[0]!)).toBe(false);
     expect(small.slice(1).every(painted)).toBe(true);
 
-    htmlChars = Math.floor(HIGHLIGHT_CACHE_MAX_CHARS / 4);
+    const highlightKeyChars = (code: string) => JSON.stringify(["text", code]).length;
+    htmlChars = Math.floor(HIGHLIGHT_CACHE_MAX_CHARS / 4) - highlightKeyChars("big block 0");
     const big = Array.from({ length: 5 }, (_, i) => `big block ${i}`);
     for (const code of big.slice(0, 4)) await highlight(code);
     expect(small.some(painted)).toBe(false);
