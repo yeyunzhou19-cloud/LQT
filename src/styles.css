@@ -183,7 +183,7 @@
      "the app is talking to you", not as a browser default */
   --color-focus: #8f8df0;
   --color-accent-text: #aeacf6;
-  --color-bubble-user: #3d3c63;
+  --color-bubble-user: #5755d4;
   --color-success: #38d591;
   --color-danger: #ff6b7a;
   --color-warning: #ff9e2c;
@@ -289,7 +289,7 @@
   --color-focus: #8f8df0;
   --color-accent-text: #aeacf6;
   --color-accent-ink: #ffffff;
-  --color-bubble-user: #3d3c63;
+  --color-bubble-user: #5755d4;
   --color-bubble-user-ink: #f4f4f8;   /* = ink: unchanged */
   --color-success: #38d591;
   --color-danger: #ff6b7a;
