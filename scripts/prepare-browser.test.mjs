@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserBundlePaths, browserBundleSpec, CHROME_VERSION, SUPPORTED_BROWSER_TARGETS } from "../server/browser-bundle-release.ts";
-import { resolveAgentBrowserReleaseAsset } from "../server/browser-engine-release.ts";
+import { browserBundlePaths, browserBundleSpec, CHROME_VERSION, SUPPORTED_BROWSER_TARGETS, WINDOWS_VENDOR_ENGINE_PACKAGING_URL } from "../server/browser-bundle-release.ts";
+import { agentBrowserReleaseUrl, resolveAgentBrowserReleaseAsset } from "../server/browser-engine-release.ts";
 import { BROWSER_LICENSE_FILES, browserExtractionCommand, bundleInventory, parsePrepareBrowserArgs, releaseBytes, stageBrowserTarget, targetsForPreparation, verifyAssetBytes, verifyBrowserBundle, verifyBundleInventory } from "./prepare-browser.mjs";
 
 const fixtures = [];
@@ -29,6 +29,12 @@ describe("pinned desktop browser preparation", () => {
       const [platform, arch] = target.split("-");
       const engine = resolveAgentBrowserReleaseAsset(platform, arch);
       expect(spec.engine).toMatchObject({ bytes: engine.bytes, sha256: engine.sha256, asset: engine.asset });
+      if (target === "win32-x64") {
+        expect(engine.url).toBe("https://downloads.vgyryo.com/browser-engine/agent-browser-win32-x64-0.36.0-omb.1.exe");
+        expect(spec.engine.url).toBe(WINDOWS_VENDOR_ENGINE_PACKAGING_URL);
+      } else {
+        expect(spec.engine.url).toBe(agentBrowserReleaseUrl(engine));
+      }
       expect(spec.chrome.license).toMatch(/LICENSE\.headless_shell$/);
     }
   });

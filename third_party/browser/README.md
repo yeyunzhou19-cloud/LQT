@@ -58,8 +58,14 @@ or incomplete staged resources fail the pre-signing package check.
 
 Archives and extracted binaries are generated build output, not git content.
 Set `LINGQITU_BROWSER_ARCHIVE_DIR` to a directory of reviewed vendor assets for an
-offline build; cached bytes are still verified. Browser dependencies are
-updated through reviewed lingqitu releases, not a silent browser updater.
+offline build; cached bytes are still verified. Windows packaging currently
+fetches the pinned `0.36.0-omb.1` bytes from
+<https://github.com/milind-soni/OpenMausBot/releases/download/browser-engine-v0.36.0-omb.1/agent-browser-win32-x64-0.36.0-omb.1.exe>
+because `downloads.vgyryo.com` presents a certificate that does not name that
+host. Size and SHA-256 stay the reviewed pin, and TLS verification stays on.
+Installed clients still download from `downloads.vgyryo.com`. Browser
+dependencies are updated through reviewed lingqitu releases, not a silent
+browser updater.
 
 On macOS, release signing applies lingqitu's Developer ID to native
 executables and libraries after validating the upstream bytes. The original

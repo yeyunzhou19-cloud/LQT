@@ -35,7 +35,7 @@ import {
   setBrowserViewport,
 } from "./browser-engine.ts";
 import { AGENT_BROWSER_VERSION, agentBrowserReleaseUrl, agentBrowserReleaseVersion, resolveAgentBrowserReleaseAsset } from "./browser-engine-release.ts";
-import { browserBundlePaths, browserBundleSpec, SUPPORTED_BROWSER_TARGETS } from "./browser-bundle-release.ts";
+import { browserBundlePaths, browserBundleSpec, SUPPORTED_BROWSER_TARGETS, WINDOWS_VENDOR_ENGINE_PACKAGING_URL } from "./browser-bundle-release.ts";
 import { spawnBotWork } from "./oom-score.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -629,9 +629,10 @@ describe("finding the browser engine", () => {
     });
     expect(agentBrowserReleaseVersion(asset)).toBe("0.36.0-omb.1");
     expect(browserBundleSpec("win32-x64").engine).toEqual({
-      version: asset.version, asset: asset.asset, url: asset.url,
+      version: asset.version, asset: asset.asset, url: WINDOWS_VENDOR_ENGINE_PACKAGING_URL,
       bytes: asset.bytes, sha256: asset.sha256, executable: "agent-browser.exe",
     });
+    expect(asset.url).toBe("https://downloads.vgyryo.com/browser-engine/agent-browser-win32-x64-0.36.0-omb.1.exe");
     for (const [platform, arch] of [["darwin", "arm64"], ["darwin", "x64"], ["linux", "arm64"], ["linux", "x64"]] as const) {
       expect(agentBrowserReleaseVersion(resolveAgentBrowserReleaseAsset(platform, arch))).toBe("0.37.0");
     }
