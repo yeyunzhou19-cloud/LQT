@@ -19,6 +19,7 @@
 
 import { directConfig, lqtDirectKey } from "./model-gateway/registry.mjs";
 export { lqtDirectKey };
+import { metered } from "./model-gateway/usage.mjs";
 import { readChatStream } from "./chat-stream.mjs";
 import { LK666_CHAT_ORIGINS, lk666ChatOrigin, lk666Key, redactLk666Secret } from "./lk666.mjs";
 
@@ -547,11 +548,12 @@ export async function sendLqtDirect(input, env, fetchImpl, signal, onDelta) {
     body.max_tokens = maxTokens;
   }
   if (Buffer.byteLength(JSON.stringify(body)) > 524288) return unavailable("messages");
-  const result = await sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal, onDelta);
+  const result = await metered(config, protocol, env, signal, observe =>
+    sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal, onDelta, observe));
   return result.ok ? { ...result, model, provider: config.provider } : result;
 }
 
-async function sendPrepared(request, key, fetchImpl, signal, onDelta) {
+async function sendPrepared(request, key, fetchImpl, signal, onDelta, observe) {
   if (request.problem) return unavailable(request.problem);
   if (signal?.aborted) return unavailable("cancelled");
   let response;
@@ -572,16 +574,26 @@ async function sendPrepared(request, key, fetchImpl, signal, onDelta) {
   let raw;
   const incremental = request.body?.stream === true && typeof onDelta === "function" && response.body?.getReader && /^text\/event-stream(?:\s*;|\s*$)/i.test(response.headers?.get("content-type") ?? "");
   try {
-    raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: key, onDelta, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
+    raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: key, onDelta, onEvent: observe, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
   } catch { return unavailable("upstream", response.status); }
   if (stop.aborted || typeof raw !== "string" || raw.length > 8_000_000) return unavailable("upstream", response.status);
   const streamed = request.body?.stream === true && /^(?:event:|data:)/.test(raw.trim());
   let parts;
-  if (streamed) parts = streamParts(request.protocol, raw);
+  if (streamed) {
+    if (observe && !incremental) sseEvents(raw).forEach(observe);
+    parts = streamParts(request.protocol, raw);
+  }
   else {
     let parsed;
     try { parsed = JSON.parse(raw); } catch { return unavailable("upstream", response.status); }
+    observe?.(parsed);
     parts = replyParts(request.protocol, parsed);
+  }
+  for (const call of parts?.toolCalls ?? []) {
+    try {
+      const args = JSON.parse(call.arguments);
+      if (!args || typeof args !== "object" || Array.isArray(args)) return unavailable("tool_arguments");
+    } catch { return unavailable("tool_arguments"); }
   }
   const safe = redactLk666Secret(parts, key);
   if (!safe || typeof safe !== "object" || !answered(safe)) return unavailable("reply", response.status);

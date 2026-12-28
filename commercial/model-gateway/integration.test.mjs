@@ -143,6 +143,13 @@ test("web client consumes Pay HTTP deltas, final archive and original-session re
   assert.equal(calls, 1);
   const state = JSON.parse(readFileSync(file, "utf8"));
   assert.equal(state.conversations[0][1].messages.at(-1).content, reply.text);
+  assert.equal(state.modelUsage.length, 1);
+  const usage = state.modelUsage[0][1];
+  assert.equal(usage.requestId, options.requestId);
+  assert.equal(usage.userId, user.id);
+  assert.equal(usage.status, "completed");
+  assert.equal(usage.billingTaskId, state.tasks[0][0]);
+  assert.equal(usage.estimate, null);
   assert.equal(state.usersById[0][1].turns, 0);
   assert.doesNotMatch(JSON.stringify(state), /fake-primary|fake-secondary/);
 });

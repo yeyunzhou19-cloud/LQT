@@ -19,6 +19,7 @@ const OFFICIAL_CHAT_ORIGIN = LK666_CHAT_ORIGINS[0];
 const PUBLIC_CHAT_ORIGINS = new Set(LK666_CHAT_ORIGINS);
 
 export function lk666Key(env = process.env) {
+  if (env?.LQT_GATEWAY_ONLY !== undefined) return "";
   if (!env || typeof env !== "object") return "";
   if (typeof env.LINGQITU_LK666_KEY === "string" && env.LINGQITU_LK666_KEY.trim()) return env.LINGQITU_LK666_KEY.trim();
   if (typeof env.LK666_API_KEY === "string") return env.LK666_API_KEY.trim();

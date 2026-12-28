@@ -1,6 +1,6 @@
 /** Incremental upstream SSE reader. Only public text deltas are exposed.
  * Keep a possible credential prefix private until it can safely be released. */
-export async function readChatStream(body, { protocol, secret = "", onDelta, signal }) {
+export async function readChatStream(body, { protocol, secret = "", onDelta, onEvent, signal }) {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let raw = "", pending = "", withheld = "", terminal = false;
@@ -51,6 +51,7 @@ export async function readChatStream(body, { protocol, secret = "", onDelta, sig
     }
     const event = JSON.parse(data);
     if (!event || typeof event !== "object" || event.error || event.type === "error") throw new Error("upstream stream error");
+    onEvent?.(event);
     // Normalize multi-line frames for the existing final reply/tool parser.
     raw += "data: " + JSON.stringify(event) + "\n\n";
     if (raw.length > limit) throw new Error("stream too large");

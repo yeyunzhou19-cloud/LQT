@@ -124,6 +124,7 @@ import { createDomesticMedia, VIDEO_UNAVAILABLE, videoJobText } from "../domesti
 import { companyCatalogId, companyCatalogLabel } from "../company-catalog.mjs";
 import { domesticComputerAction, domesticHarnessCall } from "../lk666-desktop.mjs";
 import { LK666_CHAT_UNAVAILABLE } from "../lk666-chat.mjs";
+import { withUsage } from "../model-gateway/usage.mjs";
 import { routeLk666Chat } from "../lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "../lk666.mjs";
 import { decideLocalExecution, localExecutionDefault } from "../local-execution.mjs";
@@ -192,7 +193,8 @@ const coreSideEffects = new Map();
 const coreObservations = new Map();
 const coreIdempotency = new Map();
 const corePlanRequests = new Map();
-const TABLES = { users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreEffects, coreMemories, coreBackups, corePlans, coreSideEffects, coreObservations, coreIdempotency, corePlanRequests };
+const modelUsage = new Map();
+const TABLES = { modelUsage, users, usersById, sessions, tasks, accounts, orders, feedback, desktops, computers, computerDisks, computerLogins, computerRoutines, computerRuns, approvals, awakeNotes, conversations, localExecutions, coreAgents, goals, milestones, coreTasks, coreDispatches, coreGrants, coreAudit, coreInventories, coreHolds, coreEffects, coreMemories, coreBackups, corePlans, coreSideEffects, coreObservations, coreIdempotency, corePlanRequests };
 const domestic = createMockComputerProvider({ computers, computerDisks, computerLogins, computerRoutines, computerRuns });
 const FEEDBACK_KINDS = new Set(["bug", "idea", "other"]);
 const FEEDBACK_MAX_CHARS = 2000;
@@ -214,6 +216,15 @@ function applyPayState(saved) {
   clearTaskExecutors(coreTasks);
   for (const [key, req] of corePlanRequests) {
     if (req?.status === "in_progress") corePlanRequests.delete(key);
+  }
+  for (const row of modelUsage.values()) {
+    if (row.status === "pending") Object.assign(row, { status: "interrupted", finishedAt: Date.now() });
+  }
+  for (const task of tasks.values()) {
+    if (task.chatRequestId && task.status === "running" && !task.billed) {
+      release(task, 0, Date.now());
+      Object.assign(task, { status: "done", chatOutcome: "interrupted" });
+    }
   }
   recoverInterrupted(TABLES);
 }
@@ -254,7 +265,8 @@ async function runRoutineConversation(user, prompt, now, env, fetchImpl) {
   tasks.set(task.id, task);
   let result = null;
   try {
-    result = await routeLk666Chat({ messages: [{ role: "user", content: prompt }] }, env, fetchImpl);
+    result = await withUsage(modelUsage, { userId: user.id, kind: "routine", billingTaskId: task.id, requestId: task.id },
+      () => routeLk666Chat({ messages: [{ role: "user", content: prompt }] }, env, fetchImpl));
   } catch {
     result = null;
   }
@@ -529,7 +541,7 @@ export async function handlePayRequest(method, path, body, authorization, now = 
     const memories = memoryContext(TABLES, account.user.id, typeof input.goalId === "string" ? input.goalId : "", now);
     let generated;
     try {
-      generated = await generateCorePlan({
+      generated = await withUsage(modelUsage, { userId: account.user.id, kind: "planner", requestId: reqKey ? sessionKey(reqKey) : crypto.randomUUID() }, () => generateCorePlan({
         sourceText,
         answers,
         agentContext: agent ? { name: agent.name, role: agent.role } : null,
@@ -539,7 +551,7 @@ export async function handlePayRequest(method, path, body, authorization, now = 
         fetchImpl: options.fetchImpl ?? fetch,
         signal: options.signal,
         chatFn: options.plannerChatFn,
-      });
+      }));
     } catch {
       if (reqKey) corePlanRequests.delete(reqKey);
       return { status: 503, body: { ok: false, unavailable: true, reason: "model_error", message: "规划模型服务暂不可用，请稍后重试。" } };
@@ -1013,7 +1025,7 @@ function spendPass(note) {
 
 /** Desktop harness and screen calls. Null for every other route.
  * The company key stays in `env`. The task is not given the conversation. */
-export async function handleDesktopModel(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch, pass = "", signal, onFrame } = {}) {
+export async function handleDesktopModel(method, path, body, authorization, now = Date.now(), { env = process.env, fetchImpl = fetch, pass = "", signal, onFrame, persist } = {}) {
   const harness = method === "POST" && path === "/api/cloud/harness";
   const screen = method === "POST" && path === "/api/cloud/screen";
   if (!harness && !screen) return null;
@@ -1027,14 +1039,17 @@ export async function handleDesktopModel(method, path, body, authorization, now 
   if (!(lqtDirectKey(runtime, route) ?? lk666Key(runtime))) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
   const spent = spendPass(note);
   if (spent) return { status: spent, body: { ok: false, message: "网络错误，稍后重试" } };
+  try { if (persist) await persist(); } catch { return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } }; }
+  const identity = { userId: note.uid, requestId: note.tid + "-" + note.n, billingTaskId: note.tid, kind: route.purpose,
+    botId: bill.botId, threadId: bill.threadId, taskId: bill.coreTaskId, assignmentId: bill.assignmentId };
   if (screen) {
     let action = null;
-    try { action = await domesticComputerAction(record, runtime, fetchImpl); } catch { action = null; }
+    try { action = await withUsage(modelUsage, identity, () => domesticComputerAction(record, runtime, fetchImpl)); } catch { action = null; }
     if (!action || typeof action !== "object") return { status: 502, body: { ok: false, message: "看屏幕的决定还没有接上。这一步没有点击，也没有打字。" } };
     return { status: 200, body: { ok: true, action: redactLk666Secret(action, lk666Key(runtime)) } };
   }
   let result;
-  try { result = await domesticHarnessCall(record, runtime, fetchImpl, signal, onFrame, route.botId); } catch { result = null; }
+  try { result = await withUsage(modelUsage, identity, () => domesticHarnessCall(record, runtime, fetchImpl, signal, onFrame, route.botId)); } catch { result = null; }
   if (!result?.ok) return { status: result?.status || 502, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
   return {
     status: 200,
@@ -1138,7 +1153,10 @@ export async function handleDomesticChat(method, path, body, authorization, now 
   const messages = [...opened.messages, { role: "user", content: prompt }];
   let result = null;
   try {
-    result = await routeLk666Chat({ messages, ...(manual.id ? { model: manual.id } : {}), ...(typeof onDelta === "function" ? { stream: true } : {}) }, env, fetchImpl, signal, onDelta);
+    result = await withUsage(modelUsage, { userId: signed.user.id, kind: "chat", requestId, billingTaskId: task.id }, async () => {
+      const reply = await routeLk666Chat({ messages, ...(manual.id ? { model: manual.id } : {}), ...(typeof onDelta === "function" ? { stream: true } : {}) }, env, fetchImpl, signal, onDelta);
+      return reply;
+    });
   } catch {
     result = null;
   }
@@ -1147,7 +1165,7 @@ export async function handleDomesticChat(method, path, body, authorization, now 
     task.chatOutcome = signal?.aborted ? "cancelled" : "failed";
     release(task, 0, now);
     task.status = "done";
-    return { status: 502, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
+    return { status: result?.problem === "rate_limit" ? 429 : 502, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
   }
   release(task, task.hold, now);
   task.billed = true;
@@ -1743,7 +1761,13 @@ function downloadHeaders(result) {
 
 export function useCompanyHostedCall(env = process.env, fetchImpl = fetch) {
   const converse = companyConverse(env, fetchImpl);
-  setHostedCall(converse, converse.ready);
+  setHostedCall(input => {
+    const user = usersById.get(input.userId);
+    if (!user) return { unavailable: true };
+    refreshBalance(user, Date.now());
+    if (!canStartChat(user)) return { unavailable: true };
+    return withUsage(modelUsage, { userId: user.id, kind: "hosted", taskId: input.taskId, requestId: crypto.randomUUID() }, () => converse(input));
+  }, converse.ready);
   return converse;
 }
 
@@ -1788,7 +1812,15 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
   computerClock.unref();
   const server = createServer(async (request, response) => {
     const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
+    const modelRequest = /^\/api\/(?:chat|cloud\/(?:harness|screen)|core-agent\/plans\/generate)(?:\?|$)/.test(request.url ?? "");
+    let size = 0;
+    try {
+      for await (const chunk of request) {
+        size += chunk.length;
+        if (modelRequest && size > 8_000_000) { response.writeHead(413); response.end(); return; }
+        chunks.push(chunk);
+      }
+    } catch { response.destroy(); return; }
     const raw = Buffer.concat(chunks).toString("utf8");
     const body = notifyFields(raw, request.headers["content-type"]);
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -1847,7 +1879,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
       };
       try {
         const harness = await handleDesktopModel("POST", url.pathname, body, request.headers.authorization, now, {
-          env, pass: typeof passHeader === "string" ? passHeader : "",
+          env, persist: () => store.write(paySnapshot()), pass: typeof passHeader === "string" ? passHeader : "",
           signal: abort.signal, onFrame: frame,
         });
         await store.write(paySnapshot());
@@ -1877,7 +1909,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
       return;
     }
     let result = await handleDesktopModel(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
-      env,
+      env, persist: () => store.write(paySnapshot()),
       pass: typeof passHeader === "string" ? passHeader : "",
     });
     if (!result && request.method === "POST" && url.pathname === "/api/chat" && /(?:^|,)\s*text\/event-stream(?:\s*;[^,]*)?(?:,|$)/i.test(String(request.headers.accept ?? ""))) {
@@ -1929,7 +1961,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
     result ??= await handleDomesticChat(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { env, persist: () => store.write(paySnapshot()) });
     result ??= await handleDomesticVideo(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, { media });
     result ??= await handlePayRequest(request.method ?? "GET", url.pathname, body, request.headers.authorization, now, {
-      testPhoneCodes,
+      env, testPhoneCodes,
       mail: Boolean(mailer),
       mailer,
       alipayPublicKey: alipayPublicKey(env.LINGQITU_ALIPAY_PUBLIC_KEY),
