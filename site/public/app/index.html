@@ -350,6 +350,7 @@
             <textarea id="draft" name="draft" placeholder="例如：帮我把这周要做的事排个先后"></textarea>
             <div class="row">
               <button class="btn" type="submit">发送</button>
+              <button class="ghost" id="cancel-chat" type="button" hidden>停止生成</button>
             </div>
             <p class="note" id="chat-note" role="status"></p>
           </form>
@@ -373,6 +374,9 @@
       const ends = endpoints(location.hostname)
       const history = []
       let conversationId = ""
+      let chatController = null
+      const cancelChat = document.querySelector("#cancel-chat")
+      cancelChat.onclick = () => chatController?.abort()
       let videoId = ""
       let token = readToken()
       let userId = ""
@@ -1032,6 +1036,9 @@
       }
 
       function clearChat() {
+        chatController?.abort()
+        chatController = null
+        cancelChat.hidden = true
         conversationId = ""
         history.length = 0
         log.replaceChildren()
@@ -1110,7 +1117,7 @@
       async function sendDraft() {
         const draft = document.querySelector("#draft")
         const text = draft.value.trim()
-        if (!text || !token) return
+        if (!text || !token || chatController) return
         if (!chatAllowed(board)) {
           chatNote.textContent = accountPaid(board) ? "额度用完了，这次没有扣额度。购买尚未开放。" : "还没有购买套餐，这次没有开始对话。"
           document.querySelector("#purchase-guidance").scrollIntoView({ behavior: "smooth", block: "start" })
@@ -1125,7 +1132,20 @@
           ? companyCatalogChoice(document.querySelector("#company-catalog").value)
           : null
         const node = appendTurn(picked ? picked.label : "灵启途", "", false)
-        const result = await continueDomesticThread({ fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId, model: picked ? picked.id : "" })
+        const controller = new AbortController()
+        const session = token
+        chatController = controller
+        cancelChat.hidden = false
+        const result = await continueDomesticThread({
+          fetchImpl: fetch, payOrigin: ends.pay, token, message: text, conversationId, model: picked ? picked.id : "",
+          requestId: crypto.randomUUID(), signal: controller.signal,
+          onDelta: part => {
+            if (controller === chatController && token === session) node.textContent += part
+          },
+        })
+        if (controller !== chatController || token !== session) return
+        chatController = null
+        cancelChat.hidden = true
         if (!result.ok) {
           node.textContent = result.message
           await refreshQuota()

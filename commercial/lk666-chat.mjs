@@ -17,6 +17,8 @@
  * `lk666ChatOrigin` selects. `lk666PublicChatOrigins` is the list a later
  * router can walk. */
 
+import { directConfig, lqtDirectKey } from "./model-gateway/registry.mjs";
+export { lqtDirectKey };
 import { readChatStream } from "./chat-stream.mjs";
 import { LK666_CHAT_ORIGINS, lk666ChatOrigin, lk666Key, redactLk666Secret } from "./lk666.mjs";
 
@@ -509,43 +511,24 @@ export async function sendLk666Chat(input, env = process.env, fetchImpl = fetch,
   return sendPrepared(lk666ChatRequest(input, env), chatKey(env), fetchImpl, signal, onDelta);
 }
 
-function directConfig(env) {
-  const provider = env?.LQT_DIRECT_PROVIDER;
-  if (provider === "openai" || provider === "anthropic") {
-    if (env.LQT_DIRECT_APPROVED !== provider) return {};
-    const model = env.LQT_DIRECT_MODEL;
-    const prefix = provider === "openai" ? "gpt-" : "claude-";
-    if (typeof model !== "string" || !model.startsWith(prefix) || !/^[a-z0-9][a-z0-9.-]{4,127}$/.test(model)) return {};
-    const key = provider === "openai" ? env.LQT_OPENAI_API_KEY : env.LQT_ANTHROPIC_API_KEY;
-    return { provider, model, key };
-  }
-  if (provider !== undefined && provider !== "deepseek") return {};
-  if (provider === undefined && [env?.LQT_DIRECT_MODEL, env?.LQT_DIRECT_APPROVED,
-    env?.LQT_OPENAI_API_KEY, env?.LQT_ANTHROPIC_API_KEY].some(value => value !== undefined)) return {};
-  const key = env?.LQT_DEEPSEEK_API_KEY;
-  if (provider === undefined && (key === undefined || key === "")) return null;
-  return { provider: "deepseek", model: "deepseek-flash", key };
-}
-
-export function lqtDirectKey(env) {
-  const config = directConfig(env);
-  if (config === null) return null;
-  const key = config.key;
-  return typeof key === "string" && /^[!-~]{8,512}$/.test(key) ? key : "";
-}
-
 export async function sendLqtDirect(input, env, fetchImpl, signal, onDelta) {
-  const key = lqtDirectKey(env);
+  const key = lqtDirectKey(env, input);
   if (!key) return unavailable("direct_config");
-  const config = directConfig(env);
+  const config = directConfig(env, input, true);
   const deepseek = config.provider === "deepseek";
   const model = input?.model || config.model;
-  if (model !== config.model && !(deepseek && model === "deepseek-v4-pro")) return unavailable("model");
+  if (model !== config.model) return unavailable("model");
   const protocol = input?.protocol || (deepseek ? "openai" : config.provider);
   if (deepseek ? !["openai", "anthropic"].includes(protocol) : protocol !== config.provider) return unavailable("protocol");
   const maxTokens = input?.maxTokens === undefined ? 2048 : maxTokensOf(input.maxTokens);
   if (!maxTokens || maxTokens > 4096) return unavailable("maxTokens");
-  const built = bodyFor(protocol, model, { ...input, maxTokens }, messagesOf(input));
+  const messages = messagesOf(input);
+  const images = messages?.some(row => Array.isArray(row.content) && row.content.some(part => part.type === "image_url"));
+  const caps = config.capabilities;
+  if (input.response_format !== undefined || input.responseFormat !== undefined || input.temperature !== undefined
+      || (images && (deepseek || caps?.images !== true)) || (input.tools?.length && caps?.tools === false)
+      || (input.stream && caps?.streaming === false)) return unavailable("unsupported_capability");
+  const built = bodyFor(protocol, model, { ...input, maxTokens }, messages);
   if (!built?.body) return unavailable("messages");
   const headers = headersFor(protocol, key);
   const body = built.body;
@@ -553,6 +536,7 @@ export async function sendLqtDirect(input, env, fetchImpl, signal, onDelta) {
   if (config.provider === "openai") {
     url = "https://api.openai.com/v1/chat/completions";
     body.max_completion_tokens = maxTokens;
+    if (body.stream) body.stream_options = { include_usage: true };
   } else if (config.provider === "anthropic") {
     url = "https://api.anthropic.com/v1/messages";
     delete headers.authorization;
@@ -564,11 +548,12 @@ export async function sendLqtDirect(input, env, fetchImpl, signal, onDelta) {
   }
   if (Buffer.byteLength(JSON.stringify(body)) > 524288) return unavailable("messages");
   const result = await sendPrepared({ url, method: "POST", headers, body, protocol }, key, fetchImpl, signal, onDelta);
-  return result.ok ? { ...result, model } : result;
+  return result.ok ? { ...result, model, provider: config.provider } : result;
 }
 
 async function sendPrepared(request, key, fetchImpl, signal, onDelta) {
   if (request.problem) return unavailable(request.problem);
+  if (signal?.aborted) return unavailable("cancelled");
   let response;
   const timeout = AbortSignal.timeout(120_000);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -589,7 +574,7 @@ async function sendPrepared(request, key, fetchImpl, signal, onDelta) {
   try {
     raw = incremental ? await readChatStream(response.body, { protocol: request.protocol, secret: key, onDelta, signal: stop }) : typeof response.text === "function" ? await response.text() : "";
   } catch { return unavailable("upstream", response.status); }
-  if (typeof raw !== "string" || raw.length > 8_000_000) return unavailable("upstream", response.status);
+  if (stop.aborted || typeof raw !== "string" || raw.length > 8_000_000) return unavailable("upstream", response.status);
   const streamed = request.body?.stream === true && /^(?:event:|data:)/.test(raw.trim());
   let parts;
   if (streamed) parts = streamParts(request.protocol, raw);

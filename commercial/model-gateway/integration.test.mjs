@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { keySettings } from "../keys.mjs";
+import { generateCorePlan } from "../core-planner.mjs";
+import { routeLk666Chat } from "../lk666-route.mjs";
+import { domesticHarnessCall } from "../lk666-desktop.mjs";
+import { companyConverse } from "../hosted-converse.mjs";
+import { credit, handlePay, handlePayRequest, startPayServer } from "../pay/server.mjs";
+import { continueDomesticThread } from "../../site/public/app/client.js";
+
+const models = [
+  { id: "gpt-fixture", provider: "openai", keys: ["LQT_OPENAI_API_KEY_A", "LQT_OPENAI_API_KEY_B"] },
+  { id: "claude-fixture", provider: "anthropic" },
+  { id: "deepseek-flash", provider: "deepseek" },
+].map(row => ({ ...row, enabled: true, approved: true }));
+function settings(overrides = {}) {
+  return {
+    LQT_OPENAI_API_KEY_A: "fake-primary", LQT_OPENAI_API_KEY_B: "fake-secondary",
+    LQT_ANTHROPIC_API_KEY: "fake-anthropic", LQT_DEEPSEEK_API_KEY: "fake-deepseek",
+    LQT_GATEWAY_ONLY: "1",
+    LQT_MODEL_REGISTRY: JSON.stringify({
+      version: 1, defaultModel: models[0].id, models, bots: { writer: models[2].id },
+      routes: { planner: models[1].id, hosted: models[2].id }, ...overrides,
+    }),
+  };
+}
+const messages = [{ role: "user", content: "hi" }];
+const sse = (data) => new Response(data, { headers: { "content-type": "text/event-stream" } });
+const frame = row => "data: " + JSON.stringify(row) + "\n\n";
+const end = "data: [DONE]\n\n";
+
+test("one process routes planning, hosted work and a named Bot without a legacy key", async () => {
+  const env = settings();
+  const seen = [];
+  const send = async (url, init) => {
+    seen.push([new URL(url).host, init.headers.authorization ?? init.headers["x-api-key"]]);
+    if (url.includes("anthropic")) return Response.json({ content: [{ type: "text", text: JSON.stringify({
+      kind: "clarification", questions: [{ key: "market", question: "目标市场是哪里？" }],
+    }) }] });
+    return Response.json({ choices: [{ message: { content: "done" } }] });
+  };
+  for (let i = 0; i < 2; i++) assert.ok((await routeLk666Chat({ messages }, env, send)).ok);
+  assert.notEqual(seen[0][1], seen[1][1]);
+  assert.equal((await generateCorePlan({ sourceText: "准备上线", env, fetchImpl: send })).kind, "clarification");
+  assert.deepEqual(await companyConverse(env, send)({ brief: "research" }), { text: "done" });
+  assert.ok((await domesticHarnessCall({ messages }, env, send, undefined, undefined, "writer")).ok);
+  assert.deepEqual(seen.map(row => row[0]), ["api.openai.com", "api.openai.com", "api.anthropic.com", "api.deepseek.com", "api.deepseek.com"]);
+  assert.equal(seen[2][1], env.LQT_ANTHROPIC_API_KEY);
+  env.LQT_ANTHROPIC_API_KEY = "rotated-secret";
+  await routeLk666Chat({ model: "claude-fixture", messages }, env, send);
+  assert.equal(seen.at(-1)[1], env.LQT_ANTHROPIC_API_KEY);
+});
+
+test("locked routes never fall back on invalid configuration, revocation or upstream failure", async () => {
+  let count = 0;
+  const send = async () => { count++; return new Response("fixture", { status: 503 }); };
+  for (const env of [
+    { LQT_GATEWAY_ONLY: "1" }, { LQT_MODEL_REGISTRY: "" },
+    ...[{ approved: false }, { enabled: false }, { keys: ["LQT_ANTHROPIC_API_KEY"] }]
+      .map(change => settings({ models: [{ ...models[0], ...change }] })),
+  ]) {
+    assert.equal((await routeLk666Chat({ messages }, { ...env, LK666_API_KEY: "legacy-fixture" }, send)).ok, false);
+  }
+  assert.equal(count, 0);
+  const failed = await routeLk666Chat({ model: "claude-fixture", messages }, settings(), send);
+  assert.equal(failed.status, 503);
+  assert.equal(count, 1);
+});
+
+for (const model of models) {
+  test(model.provider + " embedded SSE emits before completion and rejects interruption", { timeout: 5000 }, async () => {
+    const env = settings({ defaultModel: model.id });
+    const claude = model.provider === "anthropic";
+    const part = (text) => frame(claude ? { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }
+      : { choices: [{ delta: { content: text } }] });
+    let pipe;
+    const source = new ReadableStream({ start(controller) { pipe = controller; } });
+    const chunks = [];
+    const first = Promise.withResolvers();
+    const pending = routeLk666Chat({ messages, stream: true }, env, async () => sse(source), undefined,
+      text => { chunks.push(text); first.resolve(); });
+    const encoder = new TextEncoder();
+    pipe.enqueue(encoder.encode(part("你好")));
+    await first.promise;
+    assert.deepEqual(chunks, ["你好"]);
+    pipe.enqueue(encoder.encode(part("世界") + (claude ? frame({ type: "message_stop" }) : end)));
+    assert.equal((await pending).text, chunks.join(""));
+    const broken = await routeLk666Chat({ messages, stream: true }, env, async () => sse(part("incomplete")), undefined, () => {});
+    assert.equal(broken.ok, false);
+  });
+}
+
+test("web client consumes Pay HTTP deltas, final archive and original-session receipt", { timeout: 10000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lqt-stream-"));
+  const file = join(dir, "state.json");
+  const env = { ...settings(), ...keySettings().shenzhen, LINGQITU_PAY_STATE: file };
+  const server = await startPayServer(0, env);
+  const local = "http://127.0.0.1:" + server.address().port;
+  const network = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = network;
+    server.close();
+    await server.writerClosed;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const email = "stream@example.invalid";
+  const mail = handlePay("POST", "/api/auth/email-code", { email, purpose: "register" }, "", Date.now(), { mail: true });
+  const code = mail.mail.text.match(/验证码：(\d{6})/)[1];
+  const { user, token } = handlePay("POST", "/api/auth/register", { email, code, agreed: true, password: "fixture-only" }, "").body;
+  const blocked = await handlePayRequest("POST", "/api/core-agent/plans/generate", { sourceText: "hi" }, "Bearer " + token, Date.now(), { env });
+  assert.equal(blocked.status, 403);
+  credit(user.id, 1);
+  let pipe, calls = 0;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "https://api.openai.com/v1/chat/completions");
+    assert.equal(JSON.parse(init.body).stream, true);
+    calls++;
+    return sse(new ReadableStream({ start(controller) {
+      pipe = controller;
+      pipe.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "第一段" } }] })));
+    } }));
+  };
+  const parts = [];
+  const options = {
+    token, payOrigin: "http://127.0.0.1:8787", requestId: "test-http", message: "hello",
+    fetchImpl: async (url, init) => {
+      const response = await network(local + new URL(url).pathname, init);
+      return new Response(response.body, { status: response.status, headers: response.headers });
+    },
+    onDelta(part) {
+      parts.push(part);
+      if (parts.length === 1) pipe.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "\n```js\n1\n```" } }] }) + end));
+    },
+  };
+  const reply = await continueDomesticThread(options);
+  assert.ok(reply.ok);
+  assert.equal(parts.length, 2);
+  assert.equal(reply.text, parts.join(""));
+  assert.equal((await continueDomesticThread(options)).text, reply.text);
+  assert.equal(calls, 1);
+  const state = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(state.conversations[0][1].messages.at(-1).content, reply.text);
+  assert.equal(state.usersById[0][1].turns, 0);
+  assert.doesNotMatch(JSON.stringify(state), /fake-primary|fake-secondary/);
+});

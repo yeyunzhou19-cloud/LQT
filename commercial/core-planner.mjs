@@ -5,6 +5,7 @@
  * Does NOT import the AI SDK; routes model calls exclusively through LQT's `routeLk666Chat`.
  * Planning never executes tools, grants permissions, or auto-accepts goals. */
 
+import { lqtDirectKey } from "./model-gateway/registry.mjs";
 import { routeLk666Chat } from "./lk666-route.mjs";
 import { lk666Key, redactLk666Secret } from "./lk666.mjs";
 import { formatMemoryContext } from "./memory.mjs";
@@ -174,13 +175,13 @@ export async function generateCorePlan({
     }
     rawText = typeof res?.text === "string" ? res.text : "";
   } else {
-    const key = lk666Key(env);
+    const key = lqtDirectKey(env, { purpose: "planner" }) ?? lk666Key(env);
     if (!key) {
       return { ok: false, status: 503, unavailable: true, reason: "model_unavailable", message: "规划模型服务暂不可用，请稍后重试。" };
     }
     let res;
     try {
-      res = await routeLk666Chat({ messages }, env, fetchImpl, signal);
+      res = await routeLk666Chat({ messages, purpose: "planner" }, env, fetchImpl, signal);
     } catch {
       return { ok: false, status: 503, unavailable: true, reason: "model_error", message: "规划模型服务暂不可用，请稍后重试。" };
     }

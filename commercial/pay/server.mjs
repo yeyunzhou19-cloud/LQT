@@ -113,6 +113,7 @@ import { TASK_HOLD, awakeCharge, ensurePacks, freezeBalance, grantCredit, grantM
 import { missingSettings, readState, writeState } from "../state.mjs";
 import { appendExchange, CONVERSATION_TEXT_MAX, latestUserText, listConversations, openConversation, readConversation } from "../conversations.mjs";
 import { clearTaskExecutors, routeCoreAgent, storeGeneratedPlan } from "../core-agent.mjs";
+import { lqtDirectKey } from "../model-gateway/registry.mjs";
 import { generateCorePlan } from "../core-planner.mjs";
 import { deliverAccountNotices } from "../notice.mjs";
 import { companyConverse, memoryPrompt } from "../hosted-converse.mjs";
@@ -515,11 +516,13 @@ export async function handlePayRequest(method, path, body, authorization, now = 
       }
       return { status: saved.httpStatus, body: { ...saved.body, idempotent: true } };
     }
+    refreshBalance(account.user, now);
+    if (!canStartChat(account.user)) return { status: 403, body: chatRefusal(account.user).body };
     if (reqKey) {
       corePlanRequests.set(reqKey, { status: "in_progress", sourceText, answersKey, startedAt: now });
     }
     const registry = registryFor(TABLES, account.user.id, now, {
-      hostedReady: Boolean(lk666Key(options.env ?? process.env)),
+      hostedReady: companyConverse(options.env ?? process.env).ready(),
     });
     const capabilities = Array.isArray(registry) ? registry : [];
     const agent = [...coreAgents.values()].find((a) => a && a.ownerUserId === account.user.id) ?? null;
@@ -1019,7 +1022,9 @@ export async function handleDesktopModel(method, path, body, authorization, now 
   const note = desktopNote(authorization, pass, now);
   if (!note) return { status: 401, body: { ok: false, message: "网络错误，稍后重试" } };
   const runtime = modelEnv(env);
-  if (!lk666Key(runtime)) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
+  const bill = tasks.get(note.tid);
+  const route = { purpose: screen ? "screen" : "desktop", botId: bill?.botId };
+  if (!(lqtDirectKey(runtime, route) ?? lk666Key(runtime))) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
   const spent = spendPass(note);
   if (spent) return { status: spent, body: { ok: false, message: "网络错误，稍后重试" } };
   if (screen) {
@@ -1029,7 +1034,7 @@ export async function handleDesktopModel(method, path, body, authorization, now 
     return { status: 200, body: { ok: true, action: redactLk666Secret(action, lk666Key(runtime)) } };
   }
   let result;
-  try { result = await domesticHarnessCall(record, runtime, fetchImpl, signal, onFrame); } catch { result = null; }
+  try { result = await domesticHarnessCall(record, runtime, fetchImpl, signal, onFrame, route.botId); } catch { result = null; }
   if (!result?.ok) return { status: result?.status || 502, body: { ok: false, message: LK666_CHAT_UNAVAILABLE } };
   return {
     status: 200,
@@ -1096,7 +1101,7 @@ export async function handleDomesticChat(method, path, body, authorization, now 
   if (userText.length > CONVERSATION_TEXT_MAX) return { status: 400, body: { ok: false, message: "这句话太长了。" } };
   const opened = openConversation(conversations, signed.user.id, record.conversationId);
   if (opened.error) return { status: 404, body: { ok: false, message: "没有这组对话。" } };
-  if (!companyConverse(env, fetchImpl).ready()) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
+  if (!(lqtDirectKey(env, { purpose: "chat", model: manual.id }) ?? lk666Key(env))) return { status: 503, body: { ok: false, message: LK666_CHAT_UNAVAILABLE, turns: signed.user.turns, total: signed.user.total } };
   const frozen = freezeBalance(signed.user, TASK_HOLD, now);
   if (!frozen.ok) return chatRefusal(signed.user);
   const task = {
@@ -1519,6 +1524,12 @@ export function handlePay(method, path, body, authorization, now = Date.now(), {
       holdParts: frozen.parts,
     };
     tasks.set(task.id, task);
+    if (target) {
+      task.botId = target.issued.capabilityId.slice(4);
+      task.coreTaskId = target.issued.taskId;
+      task.assignmentId = target.issued.runtimeAssignmentId;
+      task.threadId = "bot-" + task.botId + "-task-" + task.coreTaskId;
+    }
     if (target?.work) {
       target.issued.billingId = task.id;
       target.work.billingIds.push(task.id);
@@ -1886,6 +1897,7 @@ export async function startPayServer(port = Number(process.env.LINGQITU_PAY_PORT
           started = true;
         }
         response.write("event: " + event + "\n" + "data: " + JSON.stringify(data) + "\n\n");
+        if (response.writableLength > 2_000_000) throw new Error("chat consumer too slow");
       };
       try {
         const chat = await handleDomesticChat("POST", url.pathname, body, request.headers.authorization, now, {

@@ -35,11 +35,11 @@ export function companyConverse(env = process.env, fetchImpl = fetch) {
     if (!call.ready()) return { unavailable: true };
     const content = promptOf({ brief, doneWhen, memories });
     if (!content) return null;
-    const result = await routeLk666Chat({ messages: [{ role: "user", content }] }, env, fetchImpl, signal);
+    const result = await routeLk666Chat({ purpose: "hosted", messages: [{ role: "user", content }] }, env, fetchImpl, signal);
     const spoken = redactLk666Secret(result?.ok === true && typeof result.text === "string" ? result.text.trim() : "", lk666Key(env));
     if (typeof spoken !== "string" || !spoken.trim()) return null;
     return { text: spoken };
   };
-  call.ready = () => Boolean(lqtDirectKey(env) ?? lk666Key(env));
+  call.ready = () => Boolean(lqtDirectKey(env, { purpose: "hosted" }) ?? lk666Key(env));
   return call;
 }
