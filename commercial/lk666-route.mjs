@@ -113,7 +113,7 @@ export async function routeLk666Chat(input, env = process.env, fetchImpl = fetch
     if (model === null) return failed({ problem: "model" });
     const result = await sendLqtDirect({ ...input, model }, env, fetchImpl, signal);
     if (!result.ok) return failed(result);
-    return finish({ ...result, model: model || "deepseek-flash" }, env);
+    return finish(result, env);
   }
   const plan = planOf(input);
   if (!plan.models.length) return finish(failed({ problem: plan.problem || "protocol" }), env);
