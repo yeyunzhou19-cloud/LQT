@@ -2,6 +2,25 @@
 
 ## 首选方式：嵌入 LQT 后端
 
+普通聊天使用自动模型，Core Agent 复用同一后端。每个后端实例只选一个供应商。仅在供应商允许的地区、主体和数据范围内启用。部署前核实 [OpenAI 支持地区](https://help.openai.com/en/articles/7947663) 和 [Anthropic 支持地区](https://www.anthropic.com/legal/supported-regions)。配置项只记录运维确认，无法验证服务资格。不得将密钥注入前端、日志或版本库。
+
+### OpenAI 或 Anthropic 官方接口
+
+在后端密钥管理中配置下表同一列的四个变量后重启。仅设置已获授权的供应商密钥。
+
+| 变量 | OpenAI | Anthropic |
+| --- | --- | --- |
+| LQT_DIRECT_PROVIDER | openai | anthropic |
+| LQT_DIRECT_APPROVED | openai | anthropic |
+| LQT_DIRECT_MODEL | 账户可用且支持 Chat Completions 的 gpt- 开头模型 ID | 账户可用的 claude- 开头模型 ID |
+| 密钥变量 | LQT_OPENAI_API_KEY | LQT_ANTHROPIC_API_KEY |
+
+请求固定发送到 https://api.openai.com/v1/chat/completions 或 https://api.anthropic.com/v1/messages。禁用重定向。选择官方接口后缺少配置、指定其他模型、协议不一致或供应商出错都会失败，不自动切换。未指定供应商但残留官方接口配置也会拒绝调用。现有前端手选目录未新增这些模型，使用自动模式。嵌入模式会汇总流式回复后返回，未实现逐字推送。
+
+上线前在获授权的隔离环境用测试账户发一条无敏感信息的消息，核对供应商用量、会话和余额。回滚时恢复之前整组配置并重启。清空全部直连配置会恢复旧路由。独立进程仍仅支持 DeepSeek。
+
+### DeepSeek
+
 在已有 LQT 后端的服务端密钥配置中添加 LQT_DEEPSEEK_API_KEY，重启后端。普通聊天选择自动模型，默认 deepseek-flash。Core Agent 的 companyConverse 共用同一调用路径。无需单独启动网关、开户、配内部令牌或数据库。不会新增对外路由。保留原有登录与余额检查，不改变扣费规则。只在已获得授权、允许把相关工作数据发往 DeepSeek 的服务环境中启用。
 
 该配置适用于共用 routeLk666Chat 的请求。设置后仅接受默认模型或显式 deepseek-flash、deepseek-v4-pro，前端模型选择仍受原有目录限制。其他模型明确失败。上游故障不会回退旧供应商。未设置或空字符串保持旧路由。桌面看屏、视频等专用入口仍可能需要旧配置。独立进程的日限、并发和 SQLite 日志不适用于嵌入模式。此处没有新增按 Token 结算。
@@ -12,7 +31,7 @@
 node --test commercial/hosted-converse.test.mjs commercial/lk666-chat.test.mjs commercial/lk666-route.test.mjs commercial/model-gateway/*.test.mjs
 ```
 
-嵌入模式使用模拟上游，未完成真实会员端到端验证。以下仅为备用独立进程，常规接入跳过后续步骤。
+嵌入模式使用模拟上游和模拟支付，未完成真实会员端到端验证。以下仅为备用独立进程，常规接入跳过后续步骤。
 
 Node 24.24，零第三方依赖。独立运行，默认关闭。仅接 DeepSeek 官方 HTTPS 服务，两种接口协议都返回 DeepSeek 的模型结果。没有 GPT 或 Claude 路由，不替换用户请求的模型，也不接受自定义目的地址。部署前核对供应商合同、数据处理范围及终端服务资格。
 
