@@ -74,9 +74,12 @@ export function FilesView() {
 
 function Unavailable() {
   const { dispatch } = useStore();
-  return <div className="flex flex-col items-start gap-3">
-    <p className="text-[14px] text-ink">{t("files.unavailable")}</p>
-    <button type="button" className="ui-button" onClick={() => dispatch(SETTINGS)}>{t("files.openSettings")}</button>
+  return <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
+    <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-raised text-ink-secondary">
+      <FolderOpen size={22} strokeWidth={1.5} aria-hidden="true" />
+    </div>
+    <p className="text-[15px] font-medium text-ink">{t("files.unavailable")}</p>
+    <button type="button" className="ui-button mt-5" onClick={() => dispatch(SETTINGS)}>{t("files.openSettings")}</button>
   </div>;
 }
 
@@ -124,7 +127,10 @@ function FilesPage({ bridge }: { bridge: CloudFilesBridge }) {
         ? <ul className="flex flex-col divide-y divide-hairline/40 rounded-xl bg-card">
           {state.shared.map((folder) => <FolderRow key={folder.id} folder={folder} bridge={bridge} busy={busy} run={run} onStop={() => setAsk({ kind: "stop", folder })} />)}
         </ul>
-        : <p className="text-[13px] text-ink-secondary">{t("files.empty")}</p>}
+        : <div className="flex flex-col items-center rounded-xl border border-dashed border-hairline/60 bg-card/40 px-4 py-8 text-center">
+          <Folder size={20} strokeWidth={1.5} aria-hidden="true" className="text-ink-tertiary" />
+          <p className="mt-2 text-[13px] text-ink-secondary">{t("files.empty")}</p>
+        </div>}
       <button type="button" disabled={busy} className="ui-button self-start"
         onClick={() => void run(async () => { const check = await bridge.pickFolder(); if (check) setAsk({ kind: "share", check }); })}>{t("files.add")}</button>
       {state.disk && <Storage disk={state.disk} busy={busy} onMore={moreSpace} />}
