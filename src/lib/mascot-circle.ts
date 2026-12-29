@@ -168,6 +168,9 @@ export function publishCircleRoster(bots: ReadonlyArray<CircleSubject>): void {
   const next = bots.map((bot) => ({ id: bot.id, color: bot.color }));
   if (sameRoster(next)) return;
   roster = next;
+}
+
+export function notifyCircleRoster(): void {
   for (const listener of rosterListeners) listener();
 }
 
