@@ -105,17 +105,22 @@ Electron 主进程还拥有窗口框、托盘、错误页、通话面板、出�
 - 官网静态页：5
 - 网页客户端：1 壳 + 8 个脚本模块
 
-合计按可打开界面计，后续验收表以本清单为底，打开一页记一页。当前已改代码但尚未用隔离客户端逐页截图的，仍算未验证。
+按可打开界面计，总数 48。已改源码 13。隔离预览已打开 25。安装后桌面已验收 0。仍未打开 23。逐页状态见 `08-final-acceptance.md`。
 
 ## 已在隔离预览里打开过的面
 
-隔离句柄来自 `control-lingqitu ui launch`，预览 `http://127.0.0.1:5173/__threads.html`。
+隔离句柄来自 `control-lingqitu ui launch`，预览 `http://127.0.0.1:5173/__threads.html`。这不是安装后桌面版验收。
 
 | 面 | 证据 | 结果 |
 | --- | --- | --- |
 | 对话 + 默认列表侧栏 | `screenshots/after/chat-list-sidebar.png` | 未置顶时 0 个大磁贴，列表行可见 |
 | 模板库吉祥物 | `screenshots/after/templates-mascot.png` | 16 张卡片，产品吉祥物，无另画外圈 |
-| 置顶后大磁贴 | `screenshots/after/sidebar-pinned-tile.png` | 置顶后出现大磁贴，未置顶行仍是列表。Pepper 青绿、Fixture Starter 银灰、Sunny 黄、Tango 红，四色不重复 |
-| 设置 General | `screenshots/after/settings.png` | 简易设置打开，账号与外观可见 |
+| 置顶后大磁贴 | `screenshots/after/sidebar-pinned-tile.png` | 置顶后出现大磁贴，未置顶行仍是列表 |
+| 设置 General / Computer / Usage / Updates / More | `screenshots/after/settings-*.png` | 简易设置可打开。预览没有桌面 offer 桥 |
+| 团队地图 | `screenshots/after/team-map.png` | 四个 Dot 使用产品吉祥物，颜色不重复 |
+| 自动化、收件箱、搜索、新建菜单 | `screenshots/after/automations.png` 等 | 已打开 |
+| 新建群聊、群聊设置、空群聊 | `screenshots/after/new-group-chat.png` 等 | 占位句完整可见 |
+| 登录门 | `screenshots/after/login-gate.png` | 紫色山景、左侧品牌、右侧注册表单仍在 |
+| 官网与网页客户端登录 | `screenshots/after/site-*.png` | 静态页可打开。购买仍关闭 |
 
-其余页面尚未用同一隔离客户端逐页打开，不记为已验证。基线 `22bb5503` 的 before 截图尚未补齐。
+基线 `22bb5503` 的 before 截图在 `screenshots/before/`。
