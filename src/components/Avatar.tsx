@@ -2,6 +2,8 @@ import {
   forwardRef,
   memo,
   useEffect,
+  useMemo,
+  useSyncExternalStore,
   useImperativeHandle,
   useRef,
   useState,
@@ -10,11 +12,11 @@ import {
 } from "react";
 import { cn } from "@/lib/cn";
 import { CHROME_EYES, CHROME_GRADIENT, LINGQITU_COLORS, type LingqituColor, type LingqituMotion, type LingqituState } from "@/lib/mascot";
+import { botCircleColors, circleGradient, circleRoster, namedCircleHex, persistBotCircleColors, PRODUCT_FACE_INK, subscribeCircleRoster } from "@/lib/mascot-circle";
 import { CursorAvatar, type CursorAvatarHandle } from "./CursorAvatar";
 import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, mascotFaceInk, type BotAvatarCrop, type MascotFaceColor } from "../../shared/bot-avatar";
 import { MASCOT_BODIES, botMascotBody } from "../../shared/mascot-bodies";
 import { isCarvedBody, type BotBodyId } from "../../shared/bot-body";
-import { useFestivalDress, wornBody } from "@/lib/festival-dress";
 import { t } from "@/lib/i18n";
 import { CarvedAvatar } from "./CarvedAvatar";
 import { steelBodyImage } from "@/lib/steel-body";
@@ -97,11 +99,14 @@ export type LingqituAvatarProps = {
   bodyId?: BotBodyId;
   gradient?: [string, string, string];
   faceColor?: MascotFaceColor | null;
+  /** Draw the product mascot: a coloured circle around a white face. The colour is the circle itself. */
+  product?: boolean;
+  circleHex?: string;
 };
 
 function LingqituAvatarComponent(props: LingqituAvatarProps, ref: React.Ref<LingqituAvatarHandle>) {
-  const { bodyId, color, size, state, motion, motionKey, gaze, trackPointer, animated, label } = props;
-  if (isCarvedBody(bodyId)) {
+  const { bodyId, color, size, state, motion, motionKey, gaze, trackPointer, animated, label, product } = props;
+  if (!product && isCarvedBody(bodyId)) {
     return (
       <CarvedAvatar
         ref={ref}
@@ -144,12 +149,15 @@ function GradientAvatarComponent(
     bodyId,
     gradient,
     faceColor,
+    product = false,
+    circleHex,
   }: LingqituAvatarProps,
   ref: React.Ref<LingqituAvatarHandle>,
 ) {
-  const silhouette = MASCOT_BODIES[botMascotBody(bodyId)];
-  const chrome = color === "chrome";
-  const faceInk = mascotFaceInk(faceColor);
+  const silhouette = MASCOT_BODIES[botMascotBody(product ? "circle" : bodyId)];
+  const chrome = !product && color === "chrome";
+  const faceInk = product ? PRODUCT_FACE_INK : mascotFaceInk(faceColor);
+  const fill = circleHex ?? namedCircleHex(color);
   const inner = useRef<CursorAvatarHandle>(null);
   useImperativeHandle(ref, () => ({
     blink: () => inner.current?.blink(),
@@ -194,18 +202,19 @@ function GradientAvatarComponent(
         expression={expression}
         size={size}
         silhouette={silhouette}
-        gradient={gradient ?? gradientFor(color)}
-        picture={silhouette.id === "cursor"
+        gradient={gradient ?? (product ? circleGradient(fill) : gradientFor(color))}
+        picture={product ? null : silhouette.id === "cursor"
           ? "/app-icon-512.png"
-          : chrome && !faceInk ? steelBodyImage(silhouette.id, size, globalThis.devicePixelRatio ?? 1) : null}
+          : chrome && !mascotFaceInk(faceColor) ? steelBodyImage(silhouette.id, size, globalThis.devicePixelRatio ?? 1) : null}
         eyeColor={faceInk ?? (chrome ? CHROME_EYES : undefined)}
+        facePlate={product}
         title={label ?? null}
         lookAround={lookAround ?? (forward ? 0 : 1)}
         gaze={{ x: (gaze?.x ?? 0) + pointer.x, y: (gaze?.y ?? 0) + pointer.y }}
         turn={turn}
         spring={spring}
         eyeScale={eyeScale}
-        showMouth={showMouth}
+        showMouth={product ? false : showMouth}
         mouthStroke={mouthStroke}
         paused={!animated}
       />
@@ -222,6 +231,7 @@ export type BotAvatarProps = Omit<LingqituAvatarProps, "color" | "gradient"> & {
   bot: {
     name?: string;
     color: LingqituColor;
+    id?: string;
     avatarUrl?: string | null;
     avatarCrop?: BotAvatarCrop;
     avatarZoom?: number;
@@ -247,9 +257,21 @@ export function resolveBotAvatarOutcome(params: {
   return "flatImage";
 }
 
+function useBotCircleHex(bot: { id?: string; color: LingqituColor }): string {
+  const roster = useSyncExternalStore(subscribeCircleRoster, circleRoster, circleRoster);
+  const hex = useMemo(() => {
+    if (!bot.id || roster.length === 0) return namedCircleHex(bot.color);
+    return botCircleColors(roster)[bot.id] ?? namedCircleHex(bot.color);
+  }, [bot.color, bot.id, roster]);
+  useEffect(() => {
+    if (roster.length) persistBotCircleColors(roster);
+  }, [roster]);
+  return hex;
+}
+
 export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotProps }: BotAvatarProps) {
   const profile = botAvatarProfile(bot);
-  const festival = useFestivalDress();
+  const circleHex = useBotCircleHex(bot);
   const [imageFailed, setImageFailed] = useState(false);
 
   useEffect(() => setImageFailed(false), [profile.avatarUrl]);
@@ -263,11 +285,11 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
   if (outcome !== "flatImage") {
     return (
       <LingqituAvatar
-        bodyId={wornBody(bot.mascotBody, bot.color, festival)}
         {...mascotProps}
+        product
         color={bot.color}
-        faceColor={bot.mascotFaceColor}
-        gradient={readable ? roomAvatarGradient(bot.color) : undefined}
+        circleHex={circleHex}
+        gradient={readable ? circleGradient(circleHex) : undefined}
         size={size}
         label={label ?? bot.name}
       />

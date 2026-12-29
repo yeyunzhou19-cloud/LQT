@@ -46,32 +46,31 @@ describe("LingqituAvatar body", () => {
 });
 
 describe("mascot facial feature colors", () => {
-  it.each(["white", "black"] as const)("uses %s for both eyes and mouth on every body type", (mascotFaceColor) => {
-    const ink = mascotFaceColor === "white" ? "#ffffff" : "#000000";
-    for (const mascotBody of ["cursor", "star", "pumpkin", "vampire"] as const) {
-      for (const color of ["green", "chrome"] as const) {
-        const markup = renderBot({ color, mascotBody, mascotFaceColor });
-        if (mascotBody === "cursor") {
-          expect(markup).toContain('href="/app-icon-512.png"');
-          continue;
-        }
-        expect(markup).toContain(`fill="${ink}"`);
-        expect(markup).toContain(`stroke="${ink}"`);
-        expect(markup).not.toContain('visibility="hidden"');
-      }
-    }
-  });
-
-  it("keeps default inks when an override is reset or comes from an older profile", () => {
-    expect(renderBot({ color: "chrome", mascotFaceColor: null })).toContain('stroke="#1E2833"');
-    expect(renderBot({ mascotBody: "pumpkin" })).toContain('stroke="#0d0a10"');
-    expect(renderBot({})).toContain('stroke="#ffffff"');
+  it("draws a user-created bot as the product mascot: coloured circle, white face, dark eyes", () => {
+    const markup = renderBot({ id: "atlas", color: "blue", mascotBody: "star" });
+    expect(markup).not.toContain("data-template-ring");
+    expect(markup).not.toContain('href="/app-icon-512.png"');
+    expect(markup).toContain(MASCOT_BODIES.circle.fit);
+    expect(markup).toContain('fill="#ffffff"');
+    expect(markup).toContain('fill="#2A2433"');
+    expect(markup).toContain("#377fe6");
   });
 
   it("does not paint features over an uploaded image", () => {
     const markup = renderBot({ mascotFaceColor: "black", avatarUrl: "/api/attachments/photo.png", avatarCrop: "circle" });
     expect(markup).toContain("<img");
     expect(markup).not.toContain("<svg");
+  });
+});
+
+describe("LingqituAvatar product mark", () => {
+  it("recolours the mascot's own circle and keeps the white face", () => {
+    const markup = render({ product: true, circleHex: "#e5634e", color: "coral" });
+    expect(markup).not.toContain('href="/app-icon-512.png"');
+    expect(markup).toContain("#e5634e");
+    expect(markup).toContain('fill="#ffffff"');
+    expect(markup).toContain('fill="#2A2433"');
+    expect(markup).not.toContain("border-[2.5px]");
   });
 });
 
@@ -103,13 +102,14 @@ describe("BotAvatar's two avatar outcomes", () => {
     expect(markup).not.toContain("radialGradient");
   });
 
-  it("renders the gradient mascot when the crop is mascot, image or not", () => {
+  it("renders the product mascot when the crop is mascot, image or not", () => {
     const markup = renderBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "mascot" });
     expect(markup).not.toContain("<img");
     expect(markup).toContain("<svg");
+    expect(markup).toContain('fill="#ffffff"');
   });
 
-  it("falls back to the gradient mascot when a flat crop has no valid image", () => {
+  it("falls back to the product mascot when a flat crop has no valid image", () => {
     const markup = renderBot({ avatarUrl: undefined, avatarCrop: "circle" });
     expect(markup).not.toContain("<img");
     expect(markup).toContain("<svg");

@@ -45,11 +45,12 @@ describe("lazyScreen", () => {
     expect(render(createElement(Screen, { text: "Settings" }))).toBe("<div><p>Settings</p></div>");
   });
 
-  it("renders nothing before its chunk arrives, then the screen", async () => {
+  it("shows a loading status before its chunk arrives, then the screen", async () => {
     let arrive!: (component: typeof Label) => void;
     const load = vi.fn((): Loaded => new Promise((resolve) => (arrive = resolve)));
     const Screen = lazyScreen("Routines", load);
-    expect(render(createElement(Screen, { text: "Routines" }))).toBe("<div></div>");
+    expect(render(createElement(Screen, { text: "Routines" }))).toContain("data-screen-loading");
+    expect(document.body.textContent).toContain("Opening");
     arrive(Label);
     await settle();
     expect(document.body.innerHTML).toBe("<div><p>Routines</p></div>");

@@ -106,6 +106,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     return new Proxy({}, { get(_target, prop) {
       if (prop === "state") return idle;
       if (prop === "close" || prop === "quiesce") return () => {};
+      if (prop === "offer") return async () => null;
       return async () => ({ outcome: "unsupported", state: idle() });
     } });
   }

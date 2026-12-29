@@ -6876,6 +6876,7 @@
   "botAccess.cloud.serverNoDefault": "No default server is set. Type an SSH alias from your SSH config, or set one in Settings → API keys.",
   "botAccess.cloud.serverPlaceholder": "my-vps",
   "botAccess.cloud.serverSave": "Save",
+  "screenLoad.loading": "Opening…",
   "screenLoad.failed": "This screen couldn’t load. Reload the window to open it.",
   "screenLoad.reload": "Reload",
   "data.loading": "Loading data…",

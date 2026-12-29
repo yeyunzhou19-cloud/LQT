@@ -228,7 +228,7 @@ export const WORDS = Object.freeze({
   }),
   "zh-tw": Object.freeze({
     "lending.activity.title": "這台電腦上的活動",
-    "lending.activity.empty": "尚無活動。那裡的機器人提出的每項要求都會列在這裡，包括被拒絕的要求。",
+    "lending.activity.empty": "還沒有活動。那裡的機器人提出的每項要求都會列在這裡，包括被拒絕的要求。",
     "lending.activity.refused": "已拒絕",
     "lending.action.listFiles": "列出資料夾內容",
     "lending.action.readFile": "讀取檔案",
@@ -244,7 +244,7 @@ export const WORDS = Object.freeze({
   }),
   "zh": Object.freeze({
     "lending.activity.title": "这台电脑上的活动",
-    "lending.activity.empty": "暂无活动。那里的机器人发出的每个请求都会列在这里，包括被拒绝的请求。",
+    "lending.activity.empty": "还没有活动。那里的机器人发出的每个请求都会列在这里，包括被拒绝的请求。",
     "lending.activity.refused": "已拒绝",
     "lending.action.listFiles": "列出了一个文件夹",
     "lending.action.readFile": "读取了一个文件",

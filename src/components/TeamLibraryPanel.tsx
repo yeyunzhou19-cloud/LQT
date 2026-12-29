@@ -7,12 +7,14 @@ import { orgCardAction, orgPackagePreview, type OrgLibraryListing, type OrgLibra
 import type { PackageDocument } from "../../shared/package-format";
 import type { Routine } from "@/lib/routines";
 import { api, useStore, type Bot, type Group } from "@/state/store";
-import { ArrowLeft, Check, Compass, ExternalLink, FolderOpen, Github, Loader2, Search, Share2, UploadCloud, Users, X } from "lucide-react";
+import { ArrowLeft, Check, Compass, ExternalLink, FolderOpen, Github, Loader2, Search, Share2, UploadCloud, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { catalogCopy, catalogMatches, type TeamCatalog, type TeamCatalogEntry } from "@/lib/team-catalog";
+import { uniqueCircleColors } from "@/lib/mascot-circle";
 
-import { TEAM_GLYPHS, TeamImportDetails } from "./TeamImportDetails";
+import { TeamImportDetails } from "./TeamImportDetails";
+import { LingqituAvatar } from "./Avatar";
 import { ReadyBotGallery } from "./ReadyBotGallery";
 import { ShareTeamDialog } from "./ShareTeamDialog";
 import { OrgLibraryTab } from "./TeamLibraryPanelOrg";
@@ -77,11 +79,11 @@ export function shareableTeamList(sections: readonly string[], bots: ReadonlyArr
   return [...order, ""].flatMap((name) => (counts.get(name) ? [{ name, bots: counts.get(name)! }] : []));
 }
 
-function TeamGlyph({ index }: { index: number }) {
+function TeamGlyph({ id, color }: { id: string; color: string }) {
   return (
-    <div className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", TEAM_GLYPHS[index % TEAM_GLYPHS.length])}>
-      <Users size={20} />
-    </div>
+    <span data-template-mascot={id} className="inline-flex size-11 shrink-0 items-center justify-center">
+      <LingqituAvatar product circleHex={color} color="purple" size={40} animated={false} trackPointer={false} label="" />
+    </span>
   );
 }
 
@@ -436,6 +438,8 @@ export function TeamLibraryPanel({
 
   const normalizedSearch = search.trim().toLowerCase();
   const visibleTeams = (catalog?.teams ?? []).filter((entry) => !normalizedSearch || catalogMatches(entry, normalizedSearch));
+  const catalogCircles = uniqueCircleColors((catalog?.teams ?? []).map((entry) => ({ id: entry.slug })));
+  const shareCircles = uniqueCircleColors(shareableTeams.map((team) => ({ id: team.name || "general" })));
 
   return createPortal(
     // Dim only: a full-window backdrop blur is redrawn every frame without a GPU and keeps the page laggy while it is open.
@@ -681,11 +685,11 @@ export function TeamLibraryPanel({
                   )}
                   {!catalogLoading && catalog && (
                     <div className="grid grid-cols-1 gap-x-10 md:grid-cols-2">
-                      {visibleTeams.map((entry, index) => {
+                      {visibleTeams.map((entry) => {
                         const copy = catalogCopy(entry);
                         return (
                         <article key={entry.slug} className="flex min-h-[104px] items-center gap-3 border-b border-hairline/35 px-1 py-4">
-                          <TeamGlyph index={index} />
+                          <TeamGlyph id={entry.slug} color={catalogCircles[entry.slug] ?? "#8057c8"} />
                           <div className="min-w-0 flex-1">
                             <h3 className="truncate text-[14px] font-medium text-ink">{copy.name}</h3>
                             <p className="mt-0.5 truncate text-[13px] text-ink-secondary">{copy.outcome ?? copy.summary}</p>
@@ -792,9 +796,9 @@ export function TeamLibraryPanel({
                     <p className="mt-6 text-[13px] text-ink-secondary">{t("teamLibrary.shareEmpty")}</p>
                   ) : (
                     <div className="mt-4 grid grid-cols-1 gap-x-10 md:grid-cols-2">
-                      {shareableTeams.map((team, index) => (
+                      {shareableTeams.map((team) => (
                         <article key={team.name || "general"} className="flex min-h-[84px] items-center gap-3 border-b border-hairline/35 px-1 py-4">
-                          <TeamGlyph index={index} />
+                          <TeamGlyph id={team.name || "general"} color={shareCircles[team.name || "general"] ?? "#8057c8"} />
                           <div className="min-w-0 flex-1">
                             <h3 className="truncate text-[14px] font-medium text-ink">{team.name || t("teamLibrary.general")}</h3>
                             <p className="mt-0.5 text-[13px] text-ink-secondary">{t("teamLibrary.shareBots", { count: team.bots })}</p>
@@ -869,21 +873,22 @@ export function TeamLibraryPanel({
 
                       <div className="mt-5 text-[12px] font-medium text-ink-secondary">{t("templates.suggestedTeam")}</div>
                       <div className="mt-1 grid grid-cols-1 gap-x-10 md:grid-cols-2">
-                        {scouted.suggestion.manifest.team.members.map((member, index) => (
-                          <div key={member.key} className="flex min-h-[64px] items-center gap-3 border-b border-hairline/35 px-1 py-3">
-                            <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg text-[13px] font-semibold", TEAM_GLYPHS[index % TEAM_GLYPHS.length])}>
-                              {member.name.slice(0, 1).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="truncate text-[14px] font-medium text-ink">
-                                {member.name} <span className="font-normal text-ink-secondary">· {member.title}</span>
+                        {scouted.suggestion.manifest.team.members.map((member) => {
+                          const scoutCircles = uniqueCircleColors(scouted.suggestion.manifest.team.members.map((entry) => ({ id: entry.key, color: entry.appearance.color })));
+                          return (
+                            <div key={member.key} className="flex min-h-[64px] items-center gap-3 border-b border-hairline/35 px-1 py-3">
+                              <LingqituAvatar product circleHex={scoutCircles[member.key]} color="purple" size={36} animated={false} trackPointer={false} label="" />
+                              <div className="min-w-0">
+                                <div className="truncate text-[14px] font-medium text-ink">
+                                  {member.name} <span className="font-normal text-ink-secondary">· {member.title}</span>
+                                </div>
+                                <div className="mt-0.5 truncate text-[12px] text-ink-secondary">
+                                  {scouted.suggestion.reasons[member.key] ?? ""}
+                                </div>
                               </div>
-                              <div className="mt-0.5 truncate text-[12px] text-ink-secondary">
-                                {scouted.suggestion.reasons[member.key] ?? ""}
-                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       {directory && directory.length > 0 && (

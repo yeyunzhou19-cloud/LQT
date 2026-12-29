@@ -35,7 +35,7 @@ export function ProSettingsCard() {
   const { view } = plan;
   if (offering) {
     const trial = offerTrialDays(offer) !== null, moneyBack = moneyBackLine(offer);
-    const cheapest = offer ? Math.min(...offer.plans.map(entry => entry.amount)) : null;
+    const cheapest = offer?.plans.length ? Math.min(...offer.plans.map(entry => entry.amount)) : null;
     return <section aria-label={t("pro.name")} data-cloud-offer={trial ? "trial" : offer ? "plans" : "none"} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline/50 p-3">
       <div className="flex items-center gap-3">
         <Crown className="text-ink-secondary" size={18} aria-hidden="true" />
@@ -76,7 +76,7 @@ export function CloudPlanRow({ place, usage = null, upgrade }: { place: "account
   if (!plan) return null;
   if (offering) {
     const trial = offerTrialDays(offer) !== null;
-    const cheapest = offer && offer.plans.length ? Math.min(...offer.plans.map((entry) => entry.amount)) : null;
+    const cheapest = offer?.plans.length ? Math.min(...offer.plans.map((entry) => entry.amount)) : null;
     return (
       <SettingRow title={t("pro.name")} subtitle={place === "plan" && cheapest !== null ? t("pro.fromPrice", { price: usd(cheapest / 100) }) : t("pro.settingsSummary")}>
         <div className="flex items-center gap-3">

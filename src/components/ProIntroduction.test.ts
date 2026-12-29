@@ -12,7 +12,7 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
 }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ dispatch: f.dispatch }),
   CLOUD_LINK_SETTINGS: { type: "toggleAppSettings", open: true, section: "cloudAccount", cloudLink: true } }));
-import { ProSettingsCard, proOfferAvailable } from "./ProIntroduction";
+import { CloudPlanRow, ProSettingsCard, proOfferAvailable } from "./ProIntroduction";
 
 const PLANS = [{ tier: "starter", label: "Starter", amount: 1500, trialDays: 7 }, { tier: "pro", label: "Pro", amount: 4900, trialDays: 7 }];
 const TRIAL: CloudOffer = { plans: PLANS, recommended: "pro", creditUsd: 5, refundDays: 14 };
@@ -90,6 +90,16 @@ it("someone with a plan sees that plan and the way to it, never an offer, and Cl
   await card(plan({ entitlement: paid("max") }));
   press("灵启途 Cloud settings");
   expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
+});
+
+it("keeps settings open when the desktop offer call returns an unsupported signed-out result", async () => {
+  offer = { outcome: "unsupported", state: { status: "signed-out" } } as unknown as CloudOffer;
+  const row = await card(signedOut, function AccountPlanRow() { return createElement(CloudPlanRow, { place: "account" }); });
+  expect(row).toContain("灵启途 Cloud");
+  expect(row).not.toContain("plans from");
+  const advanced = await card(signedOut);
+  expect(advanced).toContain("Compare plans");
+  expect(advanced).not.toContain("plans from");
 });
 
 it("never offers a plan to anyone who pays, may pay, or whose state is unknown; and never in a browser or on another server", async () => {

@@ -47,6 +47,23 @@ describe("ready-made bots gallery", () => {
     expect(host.textContent).toContain("Includes a paused routine");
   });
 
+  it("draws the product mascot on every card, with a unique circle colour and no extra outer ring", () => {
+    render();
+    const seen = new Set<string>();
+    for (const bot of READY_BOTS) {
+      const card = host.querySelector(`[data-ready-bot="${bot.id}"]`)!;
+      expect(card.querySelector("[data-template-ring]")).toBeNull();
+      expect(card.querySelector("image")).toBeNull();
+      expect(card.innerHTML).toContain('fill="#ffffff"');
+      const svg = card.querySelector("svg");
+      const hex = [...(svg?.innerHTML.matchAll(/#([0-9a-f]{6})/gi) ?? [])].map((match) => `#${match[1]!.toLowerCase()}`);
+      const circle = hex.find((value) => value !== "#ffffff" && value !== "#2a2433" && value !== "#f4a8b8");
+      expect(circle).toBeTruthy();
+      seen.add(circle!);
+    }
+    expect(seen.size).toBe(READY_BOTS.length);
+  });
+
   it("narrows to a category and back to all", () => {
     render();
     flushSync(() => button("Design").click());

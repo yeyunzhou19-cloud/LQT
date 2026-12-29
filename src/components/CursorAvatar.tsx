@@ -17,6 +17,7 @@ import {
 } from "./cursor-face-data"
 import { GLYPH_EASE_MS, MOTION, VIEW_SPAN, bodyTransform, faceTravelUnits, frameFloorMs, morphUnitsPerMs, nextFrameAt, nextMascotFrame, type BodyMotion } from "./mascot-motion"
 import { mascotClock, usePrefersReducedMotion, type MascotTicket } from "./mascot-clock"
+import { mascotBody } from "./mascot-face-plate"
 
 export { MOTION, bodyTransform, type BodyMotion }
 export {
@@ -31,7 +32,6 @@ export {
   mouthFrame,
 }
 export type { Ring }
-
 
 export interface CursorSilhouette {
   name: string
@@ -904,7 +904,7 @@ export interface CursorAvatarProps {
   silhouette?: CursorSilhouette
   gradient?: [string, string, string]
   picture?: string | null
-  eyeColor?: string
+  eyeColor?: string; facePlate?: boolean
   title?: string | null
   className?: string
   style?: React.CSSProperties
@@ -938,7 +938,7 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
       paused = false,
       silhouette = DEFAULT_SILHOUETTE,
       gradient = DEFAULT_GRADIENT, picture,
-      eyeColor = "#ffffff",
+      eyeColor = "#ffffff", facePlate = false,
       title,
       className,
       style,
@@ -1270,7 +1270,7 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
           <g ref={trailLayer} />
           <g ref={bodyGroup}>
           <g ref={bodyContent}>
-          {picture ? <image href={picture} x="-15" y="-15" width={VIEW_SPAN} height={VIEW_SPAN} preserveAspectRatio="none" /> : <g transform={silhouette.fit || undefined} dangerouslySetInnerHTML={{ __html: body }} />}
+          {picture ? <image href={picture} x="-15" y="-15" width={VIEW_SPAN} height={VIEW_SPAN} preserveAspectRatio="none" /> : mascotBody(body, silhouette.fit, facePlate)}
           <g clipPath={`url(#${uid}-clip)`} visibility={picture ? 'hidden' : undefined}>
             <g transform={anchorTransform(silhouette.anchor)}>
               <path ref={eye0} fill={eyeColor} />

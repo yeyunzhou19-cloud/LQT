@@ -40,9 +40,22 @@ export function lazyScreen<Props>(
       };
     }, [Loaded]);
     if (Loaded) return <Loaded {...props} />;
-    return failed ? <ScreenUnavailable /> : null;
+    return failed ? <ScreenUnavailable /> : <ScreenLoading />;
   }
   return Object.assign(Screen, { preload });
+}
+
+function ScreenLoading() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-screen-loading
+      className="flex h-full min-h-[12rem] min-w-0 flex-1 items-center justify-center bg-app px-6 text-[13px] text-ink-secondary"
+    >
+      {t("screenLoad.loading")}
+    </div>
+  );
 }
 
 function ScreenUnavailable() {
